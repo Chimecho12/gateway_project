@@ -11,6 +11,7 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   vm-prepare        실제 VM 만: node 메모리(설정 model 이 gpt2 면 2048MB, gemma3 면 3072MB), gw 관리망(host-only) 어댑터, 다섯 VM 켜기(headless)
   build [-Force]    이미지·가중치·VM 별 묶음(dist\vm-bundles\<역할>\)과 관리 PC 폴더(dist\pc-state\)
   push [VM ...]     묶음을 VM 으로 복사하고 VM 안에서 설치(옛 실습 보존, 이전 배포 한 세대 보관)
+  recover <VM> [-Unlock]   미완 설치 폴더 복구(-Unlock: 다른 push 가 끝났음을 확인한 뒤 남은 잠금 해제)
   backups           다섯 VM 의 배포 보관 폴더 크기 확인
   up | down         켜기(gw → relay → node → term1 → term2) | 끄기(반대 순서)
   status            VM 별 컨테이너 상태·건강, 모델, 운영 중 정책
@@ -37,6 +38,7 @@ param(
   [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Rest = @(),
   [string]$Config = "",
   [switch]$Force,
+  [switch]$Unlock,
   [switch]$Stop,
   [switch]$NoBrowser,
   [switch]$Hidden,
@@ -48,10 +50,26 @@ param(
 $ErrorActionPreference = "Continue"
 Set-StrictMode -Version 1
 if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }  # 자동 점검(가이드 따라 하기 기록)에서 브라우저를 띄우지 않는다
+# 콘솔 입출력을 BOM 없는 UTF-8 로 맞춘다(ssh 로 넘기는 토큰 줄 앞에 BOM 이 붙지 않게). 5.1 은 첫 출력 때 쓰기 인코딩을
+# 정하므로 어떤 출력보다 먼저 바꾼다. 같은 창의 다른 도구를 위해 끝날 때(Die 포함) 원래 값으로 되돌린다.
 $Utf8 = New-Object System.Text.UTF8Encoding $false
-try { [Console]::InputEncoding = $Utf8 } catch { }
-try { [Console]::OutputEncoding = $Utf8 } catch { }
+$priorOutputEncoding = $OutputEncoding
+$priorConsoleInput = $null
+$priorConsoleOutput = $null
+try {
+  $priorConsoleInput = [Console]::InputEncoding
+  [Console]::InputEncoding = $Utf8
+} catch { }
+try {
+  $priorConsoleOutput = [Console]::OutputEncoding
+  [Console]::OutputEncoding = $Utf8
+} catch { }
 $OutputEncoding = $Utf8
+function Restore-Console {
+  $script:OutputEncoding = $priorOutputEncoding
+  if ($null -ne $priorConsoleInput) { try { [Console]::InputEncoding = $priorConsoleInput } catch { } }
+  if ($null -ne $priorConsoleOutput) { try { [Console]::OutputEncoding = $priorConsoleOutput } catch { } }
+}
 $Root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot "..\..")).Path
 $VmOrder = @("gw", "relay", "node", "term1", "term2")
 $VmSh = "bash n2sf-lab/deploy/vm/common/n2sf-vm.sh"
@@ -77,7 +95,7 @@ function Say([string]$m) { Write-Host $m }
 function Ok([string]$m) { Write-Host "[정상] $m" -ForegroundColor Green }
 function Warn([string]$m) { Write-Host "[주의] $m" -ForegroundColor Yellow }
 function Bad([string]$m) { Write-Host "[문제] $m" -ForegroundColor Red; $script:Problems++ }
-function Die([string]$m, [int]$code = 1) { Write-Host "실패: $m" -ForegroundColor Red; exit $code }
+function Die([string]$m, [int]$code = 1) { Write-Host "실패: $m" -ForegroundColor Red; Restore-Console; exit $code }
 function Step([string]$m) { Write-Host ""; Write-Host "== $m" -ForegroundColor Cyan }
 
 # ---------------------------------------------------------------- 설정
@@ -158,17 +176,23 @@ function Assert-RemoteCommand([string]$remote) {
   # PowerShell 5.1 의 네이티브 인자 변환에서 큰따옴표가 손실될 수 있다.
   if ($remote.Contains([char]34)) { throw "SSH 원격 명령에 큰따옴표를 쓸 수 없다" }
 }
+function Ssh-Args([string]$vm, [string]$remote, [switch]$WithInput, [switch]$Batch) {
+  # 입력을 넘기지 않는 호출은 -n(표준 입력을 넘기지 않음)을 붙인다. 앞선 ssh -t(push 의 설치) 뒤에 콘솔 입력을
+  # 물려받으면 원격 명령이 끝나도 Windows OpenSSH 의 ssh.exe 가 연결을 닫지 않고 멈춘다(실제 콘솔에서 확인).
+  Assert-RemoteCommand $remote
+  $a = Ssh-Opts $vm -Batch:$Batch
+  if (-not $WithInput) { $a += "-n" }
+  return ($a + @("$User@$SshHost", $remote))
+}
 function Invoke-Vm([string]$vm, [string]$remote, $InputLines = $null, [switch]$Quiet) {
   # VM 에서 명령을 돌리고 출력을 들여 써서 보인다. 반환값: 종료 코드
-  Assert-RemoteCommand $remote
-  $a = (Ssh-Opts $vm) + @("$User@$SshHost", $remote)
+  $a = Ssh-Args $vm $remote -WithInput:($null -ne $InputLines)
   if ($null -ne $InputLines) { $InputLines | & $Ssh @a 2>&1 | ForEach-Object { if (-not $Quiet) { Write-Host "  $_" } } }
   else { & $Ssh @a 2>&1 | ForEach-Object { if (-not $Quiet) { Write-Host "  $_" } } }
   return $LASTEXITCODE
 }
 function Get-VmOutput([string]$vm, [string]$remote, $InputLines = $null) {
-  Assert-RemoteCommand $remote
-  $a = (Ssh-Opts $vm) + @("$User@$SshHost", $remote)
+  $a = Ssh-Args $vm $remote -WithInput:($null -ne $InputLines)
   if ($null -ne $InputLines) { $out = $InputLines | & $Ssh @a 2>&1 } else { $out = & $Ssh @a 2>&1 }
   $script:LastRc = $LASTEXITCODE
   return @($out | ForEach-Object { "$_" })
@@ -176,6 +200,7 @@ function Get-VmOutput([string]$vm, [string]$remote, $InputLines = $null) {
 function Invoke-VmTty([string]$vm, [string]$remote) {
   # sudo 비밀번호를 그 자리에서 받을 수 있게 터미널을 붙여 실행(대화형 창일 때만)
   if (-not $Interactive) { return (Invoke-Vm $vm $remote) }
+  Assert-RemoteCommand $remote
   $a = (Ssh-Opts $vm) + @("-t", "$User@$SshHost", $remote)
   $p = Start-Process -FilePath $Ssh -ArgumentList (Join-Args $a) -NoNewWindow -Wait -PassThru
   return $p.ExitCode
@@ -403,7 +428,7 @@ function Cmd-Doctor {
     $out = @(Get-VmOutput $vm $probe)
     if (-not ($out -match '^host=')) { Bad "${vm}(포트 $(Vm-Port $vm)) SSH 접속 실패: $(($out | Select-Object -First 2) -join ' / ')"; continue }
     if ($Interactive -and $vm -eq $VmOrder[0]) {
-      $null = & $Ssh @((Ssh-Opts $vm -Batch) + @("$User@$SshHost", "true")) 2>&1
+      $null = & $Ssh @(Ssh-Args $vm "true" -Batch) 2>&1
       if ($LASTEXITCODE -ne 0) { Bad "SSH 열쇠를 묻지 않고 쓸 수 없다(열쇠 암호). push 의 동시 복사가 실패한다: ssh-agent 를 켜고 ssh-add 로 열쇠를 넣는다" }
     }
     $kv = @{}
@@ -573,6 +598,7 @@ function Cmd-Push {
   $targets = $VmOrder
   if ($Rest.Count -gt 0) { $targets = $Rest }
   $fail = 0
+  $upload = "n2sf-bundle.$([Guid]::NewGuid().ToString('N'))"
   New-Item -ItemType Directory -Force -Path $RunDir | Out-Null
   # 1) 복사는 VM 마다 동시에 시작한다(node 묶음이 가장 크다). 2) 설치는 순서대로(sudo 비밀번호를 이 창에서 받는다)
   Step "묶음 복사 시작(VM 마다 동시에)"
@@ -580,12 +606,12 @@ function Cmd-Push {
   foreach ($vm in $targets) {
     $role = $Cfg.vms.$vm.role
     $src = Join-Path $Bundles $role
-    $rc = Invoke-Vm $vm "rm -rf n2sf-bundle && mkdir -p n2sf-bundle"
+    $rc = Invoke-Vm $vm "umask 077 && mkdir -- $upload"
     if ($rc -ne 0) { Bad "$vm 에 접속하지 못했다"; continue }
     $files = @(Get-ChildItem -LiteralPath $src -File | ForEach-Object { $_.FullName })
     $mb = [math]::Round(((Get-ChildItem -LiteralPath $src -File | Measure-Object -Property Length -Sum).Sum) / 1MB)
-    $err = Join-Path $RunDir "push-$vm.err"
-    $copies[$vm] = @{ p = (Start-Copy $vm $files "n2sf-bundle/" $err); err = $err }
+    $err = Join-Path $RunDir "push-$vm-$upload.err"
+    $copies[$vm] = @{ p = (Start-Copy $vm $files "$upload/" $err); err = $err }
     Say "  $vm ← 묶음 $role (${mb}MB)"
   }
   foreach ($vm in $targets) {
@@ -596,23 +622,39 @@ function Cmd-Push {
     $c = $copies[$vm]
     $c.p.WaitForExit()
     $msg = ""; if (Test-Path -LiteralPath $c.err) { $msg = ((Get-Content -LiteralPath $c.err -Encoding UTF8) -join " / ").Trim(); Remove-Item -LiteralPath $c.err -Force }
-    if ($c.p.ExitCode -ne 0) { Bad "$vm 복사 실패(종료 코드 $($c.p.ExitCode)) $msg (열쇠에 암호가 있으면 ssh-agent 에 넣는다)"; $fail++; continue }
-    $remote = "bash n2sf-bundle/install-bundle.sh $role"
+    if ($c.p.ExitCode -ne 0) {
+      Bad "$vm 복사 실패(종료 코드 $($c.p.ExitCode)) $msg (열쇠에 암호가 있으면 ssh-agent 에 넣는다)"
+      [void](Invoke-Vm $vm "rm -rf -- $upload")
+      $fail++
+      continue
+    }
+    $remote = "bash $upload/install-bundle.sh $role"
     $addr = Get-Opt $Cfg.vms.$vm "term_addr" ""
     if ($addr) { $remote += " --term-addr $addr" }
     $extra = Get-Opt $Cfg.vms.$vm "compose_extra" ""
     if ($extra) { $remote += " --compose-extra $extra" }
     $rc = Invoke-VmTty $vm $remote
+    if ((Invoke-Vm $vm "rm -rf -- $upload") -ne 0) { Warn "$vm 에 전송 폴더가 남았다: ~/$upload" }
     if ($rc -ne 0) { Bad "$vm 설치 실패(종료 코드 $rc)"; $fail++; continue }
     Ok "$vm 설치 끝($([int]((Get-Date) - $t0).TotalSeconds)초)"
   }
-  if ($fail -gt 0) { Say "push: 실패 $fail 대(그 VM 만 다시: push <VM>)"; return 1 }
+  if ($fail -gt 0) { Say "push: 실패 $fail 대(미완 설치 또는 잠금이면 가이드 3-3 에 따라 먼저 recover, 그 뒤 push <VM>)"; return 1 }
   Say "push 끝. 다음: up"
   return 0
 }
 
+function Cmd-Recover {
+  if ($Rest.Count -ne 1 -or $Rest[0] -notin $VmOrder) { Die "사용: recover <gw|relay|node|term1|term2> [-Unlock]" 2 }
+  # 복사 실패나 예전 묶음의 잔재가 있어도 PC 에 있는 복구 코드를 사용한다.
+  $scriptPath = Join-Path $Root "deploy\vm\common\install-bundle.sh"
+  $encoded = [Convert]::ToBase64String([IO.File]::ReadAllBytes($scriptPath))
+  $remote = "base64 -di | bash -s -- --recover"
+  if ($Unlock) { $remote += " --unlock" }
+  return (Invoke-Vm $Rest[0] $remote $encoded)
+}
+
 function Cmd-Backups {
-  $remote = 'find -P ~ -maxdepth 1 -type d \( -name ''n2sf-lab.old-*'' -o -name ''n2sf-lab.previous'' -o -name ''n2sf-lab.replacing'' -o -name ''n2sf-lab.failed-*'' \) -exec sudo du -shl -- {} +'
+  $remote = 'find -P ~ -maxdepth 1 -type d \( -name ''n2sf-lab.old-*'' -o -name ''n2sf-lab.previous'' -o -name ''n2sf-lab.replacing'' -o -name ''n2sf-lab.failed-*'' -o -name ''n2sf-audit-archive'' \) -exec sudo du -shl -- {} +'
   $failed = 0
   foreach ($vm in $VmOrder) {
     Step "$vm 보관 폴더 크기(폴더가 없으면 출력 없음)"
@@ -1132,33 +1174,38 @@ function Cmd-Clip {
 }
 
 # ---------------------------------------------------------------- 실행
-$code = 0
-switch ($Command.ToLower()) {
-  "help" { $code = Cmd-Help }
-  "doctor" { $code = Cmd-Doctor }
-  "vm-prepare" { $code = Cmd-VmPrepare }
-  "build" { $code = Cmd-Build }
-  "push" { $code = Cmd-Push }
-  "backups" { $code = Cmd-Backups }
-  "up" { $code = Cmd-Up }
-  "down" { $code = Cmd-Down }
-  "status" { $code = Cmd-Status }
-  "logs" { $code = Cmd-Logs }
-  "check" { $code = Cmd-Check }
-  "regress" { $code = Cmd-Regress }
-  "token" { $code = Cmd-Token }
-  "ui" { $code = Cmd-Ui }
-  "attack" { $code = Cmd-Attack }
-  "send" { $code = Cmd-Send }
-  "observe" { $code = Cmd-Observe }
-  "path2" { $code = Cmd-Path2 }
-  "resume" { $code = Cmd-Resume }
-  "wait" { $code = Cmd-Wait }
-  "reset" { $code = Cmd-Reset }
-  "model" { $code = Cmd-Model }
-  "clip" { $code = Cmd-Clip }
-  "open" { $code = Cmd-Open }
-  "hf-token" { $code = Cmd-HfToken }
-  default { Write-Host "모르는 명령: $Command"; Cmd-Help | Out-Null; $code = 2 }
+try {
+  $code = 0
+  switch ($Command.ToLower()) {
+    "help" { $code = Cmd-Help }
+    "doctor" { $code = Cmd-Doctor }
+    "vm-prepare" { $code = Cmd-VmPrepare }
+    "build" { $code = Cmd-Build }
+    "push" { $code = Cmd-Push }
+    "recover" { $code = Cmd-Recover }
+    "backups" { $code = Cmd-Backups }
+    "up" { $code = Cmd-Up }
+    "down" { $code = Cmd-Down }
+    "status" { $code = Cmd-Status }
+    "logs" { $code = Cmd-Logs }
+    "check" { $code = Cmd-Check }
+    "regress" { $code = Cmd-Regress }
+    "token" { $code = Cmd-Token }
+    "ui" { $code = Cmd-Ui }
+    "attack" { $code = Cmd-Attack }
+    "send" { $code = Cmd-Send }
+    "observe" { $code = Cmd-Observe }
+    "path2" { $code = Cmd-Path2 }
+    "resume" { $code = Cmd-Resume }
+    "wait" { $code = Cmd-Wait }
+    "reset" { $code = Cmd-Reset }
+    "model" { $code = Cmd-Model }
+    "clip" { $code = Cmd-Clip }
+    "open" { $code = Cmd-Open }
+    "hf-token" { $code = Cmd-HfToken }
+    default { Write-Host "모르는 명령: $Command"; Cmd-Help | Out-Null; $code = 2 }
+  }
+} finally {
+  Restore-Console
 }
 exit ([int]($code | Select-Object -Last 1))

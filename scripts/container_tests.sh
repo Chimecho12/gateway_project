@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # 단말 소켓과 노드 모델 시험을 기존 서비스 이미지에서 실행한다.
+# pytest 설치에 인터넷이 필요하다. 이미지가 없으면 빌드하므로 발표 직전에는 실행하지 않는다.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 export MSYS_NO_PATHCONV=1
@@ -33,6 +34,7 @@ finish() {
 trap finish EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+echo '[사전 점검] pytest 설치에 인터넷이 필요하다. 이미지가 없으면 빌드하므로 발표 직전에는 실행하지 않는다.'
 docker info --format '{{.ServerVersion}}' >/dev/null || exit 1
 containers=$(docker ps -aq --filter "$FILTER") || exit 1
 networks=$(docker network ls -q --filter "$FILTER") || exit 1
@@ -49,7 +51,10 @@ if command -v cygpath >/dev/null; then root=$(cygpath -m "$root") || exit 1; fi
 ensure_image() {
   local image=$1
   shift
-  docker image inspect "$image" >/dev/null 2>&1 || docker build -t "$image" "$@" .
+  if ! docker image inspect "$image" >/dev/null 2>&1; then
+    echo "[사전 점검] 시험 이미지 $image 가 없어 빌드한다."
+    docker build -t "$image" "$@" .
+  fi
 }
 
 run_tests() {
@@ -59,6 +64,9 @@ run_tests() {
     -v "$root:/work:ro" -w /work -e PYTHONDONTWRITEBYTECODE=1 -e OMP_NUM_THREADS=1 -e MKL_NUM_THREADS=1 \
     "$image" sh -s -- "$suite" "$tests" <<'SH' | tee "$WORK/$suite.log"
 set -eu
+if ! python -c 'import pytest' >/dev/null 2>&1; then
+  echo '[사전 점검] 이미지에 pytest 가 없다. 인터넷에서 받아 컨테이너 임시 폴더에 설치한다.'
+fi
 if [ "$1" = node ]; then
   python -c 'from transformers import Gemma3ForCausalLM; import torch'
   weights=/work/lab/models/hf/gemma-3-270m-it

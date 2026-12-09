@@ -32,7 +32,7 @@ PS1 = ROOT / "deploy" / "virtualbox" / "n2sf.ps1"
 INSTALL = ROOT / "deploy" / "vm" / "common" / "install-bundle.sh"
 VMSH = ROOT / "deploy" / "vm" / "common" / "n2sf-vm.sh"
 REHEARSAL = ROOT / "deploy" / "vm" / "sim" / "rehearsal"
-SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
+SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "recover", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
                "attack", "send", "observe", "path2", "wait", "resume", "reset", "model", "clip", "hf-token", "open")
 VM_PORTS = {"gw": 2231, "term1": 2232, "term2": 2233, "relay": 2234, "node": 2235}
 
@@ -72,8 +72,14 @@ def test_pc_tool_is_utf8_bom_without_powershell7_only_syntax():
     code = "\n".join(line for line in data[3:].decode("utf-8").splitlines() if not line.lstrip().startswith("#"))
     for ps7 in ("??", "?.", "-Parallel", "$PSStyle", "Join-String", "-AsHashtable", "ConvertFrom-Json -Depth", "clean {"):
         assert ps7 not in code, ps7
-    assert re.search(r"\$Utf8 = New-Object System\.Text\.UTF8Encoding \$false\n"
-                     r"try \{ \[Console\]::InputEncoding = \$Utf8 \} catch \{ \}", code)
+    assert "$Utf8 = New-Object System.Text.UTF8Encoding $false" in code
+    # 5.1 은 첫 출력 때 쓰기 인코딩을 정하므로 어떤 출력보다 먼저 바꾼다(G6-1). 끝날 때와 Die 에서 되돌린다(N-L1).
+    assert code.index("[Console]::InputEncoding = $Utf8") < code.index("Write-Host")
+    assert code.index("[Console]::OutputEncoding = $Utf8") < code.index("Write-Host")
+    assert "[Console]::InputEncoding = $priorConsoleInput" in code
+    assert "[Console]::OutputEncoding = $priorConsoleOutput" in code
+    assert re.search(r"function Die\(.*Restore-Console; exit \$code", code)
+    assert re.search(r"\} finally \{\n  Restore-Console\n\}\nexit ", code)
 
 
 def test_pc_tool_parses_with_windows_powershell_5():
@@ -92,7 +98,7 @@ $ast = [System.Management.Automation.Language.Parser]::ParseFile($env:N2SF_PS1, 
 $calls = $ast.FindAll({
   param($node)
   $node -is [System.Management.Automation.Language.CommandAst] -and
-    $node.GetCommandName() -in @('Invoke-Vm', 'Get-VmOutput', 'Invoke-VmTty')
+    $node.GetCommandName() -in @('Invoke-Vm', 'Get-VmOutput', 'Invoke-VmTty', 'Ssh-Args')
 }, $true)
 if ($calls.Count -lt 10 -or $e.Count) { exit 2 }
 foreach ($call in $calls) {
@@ -108,6 +114,41 @@ foreach ($call in $calls) {
                        env={**os.environ, "N2SF_PS1": str(PS1)}, capture_output=True,
                        encoding="utf-8", errors="replace", check=False, timeout=120)
     assert r.returncode == 0, r.stdout + r.stderr
+
+
+def test_pc_tool_ssh_without_input_does_not_inherit_the_console():
+    # 실제 콘솔에서 push 의 ssh -t(설치) 뒤 입력 없는 ssh 가 콘솔 입력을 물려받아 끝나지 않았다. -n 으로 막는다.
+    script = """
+$t = $null; $e = $null
+$ast = [System.Management.Automation.Language.Parser]::ParseFile($env:N2SF_PS1, [ref]$t, [ref]$e)
+if ($e.Count) { exit 2 }
+$defs = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+  $n.Name -in @('Get-Opt', 'Vm-Port', 'Ssh-Opts', 'Assert-RemoteCommand', 'Ssh-Args') }, $true)
+foreach ($d in $defs) { . ([scriptblock]::Create($d.Extent.Text)) }
+$Cfg = [pscustomobject]@{ vms = [pscustomobject]@{ gw = [pscustomobject]@{ port = 2231 } } }
+$Key = 'k'; $KnownHosts = 'kh'; $User = 'u'; $SshHost = 'h'; $Interactive = $true
+'none=' + (@(Ssh-Args gw 'true') -join ' ')
+'with=' + (@(Ssh-Args gw 'cat' -WithInput) -join ' ')
+'batch=' + (@(Ssh-Args gw 'true' -Batch) -join ' ')
+$users = $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and
+  $n.GetCommandName() -eq 'Ssh-Opts' }, $true) | ForEach-Object {
+  $p = $_.Parent
+  while ($p -and $p -isnot [System.Management.Automation.Language.FunctionDefinitionAst]) { $p = $p.Parent }
+  $p.Name
+}
+'opts=' + ((@($users) | Sort-Object -Unique) -join ' ')
+"""
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    r = subprocess.run([_powershell(), "-NoProfile", "-EncodedCommand", encoded],
+                       env={**os.environ, "N2SF_PS1": str(PS1)}, capture_output=True,
+                       encoding="utf-8", errors="replace", check=False, timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    out = dict(line.split("=", 1) for line in r.stdout.splitlines() if "=" in line and line.split("=", 1)[0].isalpha())
+    assert out["none"].split()[-3:] == ["-n", "u@h", "true"], out
+    assert "-n" not in out["with"].split() and out["with"].split()[-2:] == ["u@h", "cat"], out
+    assert "BatchMode=yes" in out["batch"].split() and out["batch"].split()[-3:] == ["-n", "u@h", "true"], out
+    # 입력 없는 ssh 는 모두 Ssh-Args 를 거친다. -t(sudo 비밀번호)와 별도 창의 -N 전달만 Ssh-Opts 를 직접 쓴다.
+    assert out["opts"].split() == ["Cmd-Ui", "Invoke-VmTty", "Ssh-Args"], out
 
 
 def test_pc_tool_help_lists_every_subcommand_and_reports_config_errors(tmp_path):
@@ -216,6 +257,47 @@ def test_guide_points_only_at_command_blocks_that_exist_and_covers_every_scene()
         assert (LIVE_DEMO / img).is_file(), img
     assert not re.search(r"C:\\Users\\(?!<)", guide)
     assert not re.search(r"eyJ[A-Za-z0-9_-]{10,}|BEGIN [A-Z ]*PRIVATE KEY", guide)
+
+
+def test_live_demo_native_argument_literals_keep_their_value_in_windows_powershell(tmp_path):
+    exe = _powershell()
+    script = """
+$names = @('ssh', 'scp', 'ssh-keygen', 'ssh-add', 'git', 'docker', 'icacls', 'powershell', 'bash', 'VBoxManage')
+foreach ($file in Get-ChildItem -LiteralPath $env:N2SF_PS_BLOCKS -Filter '*.ps1') {
+  $tokens = $null
+  $errors = $null
+  $ast = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+  if ($errors.Count) { Write-Output "$($file.Name): $errors"; exit 2 }
+  $calls = $ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.CommandAst] }, $true)
+  foreach ($call in $calls) {
+    $cmd = $call.CommandElements[0]
+    $name = $call.GetCommandName() -replace '\\.exe$', ''
+    if ($name -notin $names -and $cmd -isnot [System.Management.Automation.Language.VariableExpressionAst] -and
+        $cmd.Value -notmatch '\\.exe$') { continue }
+    foreach ($arg in $call.CommandElements | Select-Object -Skip 1) {
+      if (($arg -is [System.Management.Automation.Language.StringConstantExpressionAst] -or
+           $arg -is [System.Management.Automation.Language.ExpandableStringExpressionAst]) -and $arg.Value.Contains([char]34)) {
+        Write-Output "$($file.Name):$($arg.Extent.StartLineNumber)"
+        exit 1
+      }
+    }
+  }
+}
+"""
+    sources = {bid: code for bid, code in _command_blocks().items() if "# 실행 위치: [PC PowerShell" in code}
+    guide = (LIVE_DEMO / "GUIDE.md").read_text(encoding="utf-8")
+    sources.update({f"guide-{i}": code for i, code in enumerate(
+        re.findall(r"^\s*\x60{3}(?:powershell|ps1)\n(.*?)^\s*\x60{3}", guide, re.I | re.M | re.S))})
+    for bid, code in sources.items():
+        (tmp_path / f"{bid}.ps1").write_text(code, encoding="utf-8-sig")
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
+    command = [exe, "-NoProfile", "-EncodedCommand", encoded]
+    env = {**os.environ, "N2SF_PS_BLOCKS": str(tmp_path)}
+    r = subprocess.run(command, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+    assert r.returncode == 0, r.stdout + r.stderr
+    (tmp_path / "bad.ps1").write_text("""ssh host 'tr -d "\\r"'\n""", encoding="utf-8-sig")
+    r = subprocess.run(command, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=120)
+    assert r.returncode == 1 and "bad.ps1:1" in r.stdout
 
 
 def _keys(obj) -> set[str]:
@@ -517,10 +599,10 @@ if [ "$1" = -n ]; then
   exit 1
 fi
 case "$1" in
+  du|mv|rm) "$@"; exit $? ;;
   -v) exit 1 ;;
   test) shift; test "$@"; exit $? ;;
   install) shift; while [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; -d) shift ;; *) mkdir -p "$1"; shift ;; esac; done ;;
-  rm) "$@"; exit $? ;;
 esac
 exit 0
 """
@@ -545,6 +627,7 @@ def fakes(tmp_path):
     fakes_ = [("docker", FAKE_DOCKER), ("sudo", FAKE_SUDO), ("python3", FAKE_PYTHON)]
     if os.name == "nt":
         fakes_.append(("install", FAKE_INSTALL))
+        fakes_.append(("flock", "#!/usr/bin/env bash\nexit 0\n"))  # 실제 커널 잠금은 리눅스 VM 에서 사용한다
     for name, text in fakes_:
         (bin_dir / name).write_text(text, encoding="utf-8", newline="\n")
         (bin_dir / name).chmod(0o755)
@@ -688,6 +771,45 @@ def test_install_reports_recovery_and_preserves_old_lab_if_image_load_fails(tmp_
     assert (lab / ".n2sf-installing").is_file() and not (lab / ".n2sf-bundle.json").exists()
     r = _sh(script, "term", env=env)
     assert r.returncode == 1 and "미완 설치가 남아 있다" in r.stderr
+    lock = lab.with_name("n2sf-lab.install-lock")
+    lock.mkdir()
+    r = _sh(script, "--recover", env=env)
+    assert r.returncode == 1 and "설치 잠금이 남아 있다" in r.stderr
+    assert lock.is_dir() and (lab / ".n2sf-installing").is_file()
+    r = _sh(script, "--recover", "--unlock", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert not lock.exists() and (lab / "old.txt").is_file()
+    failed, = lab.parent.glob("n2sf-lab.failed-*")
+    assert (failed / ".n2sf-installing").is_file() and not (failed / ".n2sf-installed").exists()
+    r = _sh(script, "term", env=env)
+    assert r.returncode == 0 and (lab / ".n2sf-installed").is_file(), r.stdout + r.stderr
+
+
+def test_gw_rotation_keeps_sealed_records_and_the_last_successful_previous(tmp_path, fakes):
+    env, _ = fakes
+    lab = _old_lab(env)
+    script = _bundle(tmp_path / "bundle", "gw")
+    previous = lab.with_name("n2sf-lab.previous")
+    sealed = Path("secure/sealed_audit")
+    for _ in range(2):
+        r = _sh(script, "gw", "--keep", env=env)
+        assert r.returncode == 0 and (lab / ".n2sf-installed").is_file(), r.stdout + r.stderr
+    (previous / sealed / "sample").write_bytes(b"sealed test record")
+    r = _sh(script, "gw", "--keep", env=env)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert r.stdout.index("삭제할 배포(폴더와 크기)") < r.stdout.index("봉인 판정 기록 보관")
+    archive = lab.parent / "n2sf-audit-archive"
+    old_record, = archive.glob("*/sealed_audit/sample")
+    assert old_record.read_bytes() == b"sealed test record"
+    assert not list(archive.glob("*/state")) and not (previous / sealed / "sample").exists()
+    (previous / "known-good").touch()
+    (lab / ".n2sf-installed").unlink()
+    (lab / sealed / "sample").write_bytes(b"second record")
+    r = _sh(script, "gw", "--keep", env=env)
+    assert r.returncode == 0 and "마지막 정상 배포 유지" in r.stdout, r.stdout + r.stderr
+    assert (previous / "known-good").is_file() and (lab / ".n2sf-installed").is_file()
+    assert sorted(p.read_bytes() for p in archive.glob("*/sealed_audit/sample")) == [b"sealed test record", b"second record"]
+    assert not lab.with_name("n2sf-lab.replacing").exists()
 
 
 def test_install_refuses_a_damaged_or_foreign_bundle_without_touching_the_old_lab(tmp_path, fakes):

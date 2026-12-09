@@ -182,12 +182,21 @@ foreach ($p in 2231, 2232, 2233, 2234, 2235) {
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $PORT = Permission denied 가 나온 포트(2231~2235 중 하나). 포트마다 이 블록을 한 번씩
 # =====================================================================
-$PORT = 2231
-$utf8 = New-Object System.Text.UTF8Encoding $false
-[Console]::InputEncoding = $utf8
-$OutputEncoding = $utf8
-$pub = (Get-Content -LiteralPath "$env:USERPROFILE\.ssh\id_ed25519_n2sf.pub" -ErrorAction Stop).Trim()
-("no-agent-forwarding,no-X11-forwarding " + $pub) | ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -p $PORT n2sflab@127.0.0.1 'umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d "\r" >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
+& {
+  $PORT = 2231
+  $utf8 = New-Object System.Text.UTF8Encoding $false
+  $inputEncoding = [Console]::InputEncoding
+  try {
+    [Console]::InputEncoding = $utf8
+    $OutputEncoding = $utf8
+    $pub = (Get-Content -LiteralPath "$env:USERPROFILE\.ssh\id_ed25519_n2sf.pub" -Encoding UTF8 -ErrorAction Stop).Trim()
+    if ($pub -cnotmatch '^ssh-ed25519 [A-Za-z0-9+/]+={0,2}([ \t][^\r\n]*)?$') { throw "시연 전용 공개키 파일을 확인한다" }
+    # Windows PowerShell 5.1 네이티브 인자에는 안쪽 큰따옴표를 쓰지 않는다.
+    ("no-agent-forwarding,no-X11-forwarding " + $pub) | ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new -p $PORT n2sflab@127.0.0.1 'umask 077 && mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d ''\015'' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys'
+  } finally {
+    [Console]::InputEncoding = $inputEncoding
+  }
+}
 
 
 # =====================================================================
@@ -311,6 +320,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [3-3] 묶음을 다섯 VM 에 복사하고 설치(push). VM 마다 sudo 비밀번호를 물을 수 있다(VM 사용자 비밀번호, 화면에 안 보이는 것이 정상)
 # 실제 VM 에서는 다섯 대 모두 새 배포 전 스냅샷을 확인한 뒤에만 실행한다.
 # 묶음의 SHA256SUMS 는 전송 손상을 확인한다. 별도 서명은 없다.
+# 두 번째 교체부터 삭제하는 배포의 이름과 크기가 나온다. gw 봉인 판정 기록은 ~/n2sf-audit-archive/ 로 옮긴다.
+# 미완 설치나 잠금이 나오면 [7-5] 또는 [7-6] 으로 복구하고 [7-7] 로 실패한 VM 만 다시 올린다.
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -643,6 +654,7 @@ foreach ($n in "n2sf-gw", "n2sf-term1", "n2sf-term2", "n2sf-relay", "n2sf-node")
 
 # =====================================================================
 # [6-7] VM 마다 보관 폴더 크기 보기(backups). 실제 VM 에서는 sudo 비밀번호를 물을 수 있다
+# gw 에서는 두 번째 교체부터 삭제한 배포의 봉인 판정 기록 보관 위치(~/n2sf-audit-archive)도 확인한다.
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -713,6 +725,40 @@ icacls $K
 
 
 # =====================================================================
+# [7-5] 미완 설치(.n2sf-installing, .replacing)가 남은 VM 폴더 복구. 완료 뒤 [7-7]
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더), $VM (실패한 VM: gw, relay, node, term1, term2)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+$VM = "gw"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 recover $VM
+
+
+# =====================================================================
+# [7-6] 강제 종료 뒤 남은 .install-lock 해제와 폴더 복구. 완료 뒤 [7-7]
+# 다른 창이나 다른 사람이 해당 VM 에 push 중인지 확인한다. 진행 중인 작업이 모두 끝난 뒤에만 실행한다.
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더), $VM (실패한 VM: gw, relay, node, term1, term2)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+$VM = "gw"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 recover $VM -Unlock
+
+
+# =====================================================================
+# [7-7] 실패 원인을 해결하고 필요한 복구([7-5] 또는 [7-6])를 마친 뒤 해당 VM 만 다시 설치
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더), $VM (실패한 VM: gw, relay, node, term1, term2)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+$VM = "gw"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 push $VM
+
+
+# =====================================================================
 # [8-1] 리허설 모의 띄우기: VM 5대 대신 Docker 컨테이너 5대("옛 실습이 깔린 VM" 상태). 1~3분
 # 모의 호스트는 특권 컨테이너이며 Docker Desktop 커널을 공유한다. 연습 뒤 [8-3] 으로 정리한다.
 # 실행 위치: [PC PowerShell]
@@ -757,6 +803,7 @@ Set-Location $REPO
 # [9-1] (Gemma 3) 모델 페이지 열기: 로그인한 뒤 약관 동의 단추를 누른다
 # Gemma Terms of Use https://gemma.ai/resources/terms/
 # Gemma Prohibited Use Policy https://gemma.ai/resources/prohibited-use/
+# Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: 없음
 # =====================================================================

@@ -4,6 +4,7 @@
 #   그래서 질문은 terminal 과 똑같이 gateway_core(10.10.1.10)로만 가고, gw·term 에 방화벽 허용·NIC 주소가 늘지 않는다.
 # - 화면: TCP 로 듣지 않고 ~/n2sf-lab/run/ui/termui.sock(컨테이너 /run/n2sf-ui/termui.sock)에만. PC 는 기존 NAT SSH(127.0.0.1:2232)의
 #   유닉스 소켓 전달(ssh -L 127.0.0.1:<포트>:<소켓>)로 연다(deploy/virtualbox/n2sf.ps1 ui).
+# - Host 허용 목록을 늘리려면 컨테이너 환경 변수 N2SF_UI_ALLOWED_HOSTS 에 쉼표로 구분한 호스트 이름만 쓴다.
 # - 권한: 폴더 run/ui 는 SSH 사용자 소유 2770, 컨테이너(uid 10001)는 그 사용자 그룹(N2SF_UI_GID)을 받아 소켓을 0660 으로 만든다.
 #   SSH 사용자(와 root)만 소켓을 연다. 토큰 파일 run/ui/token.json(0640)은 PC 가 n2sf.ps1 token 으로 넣는다.
 services:

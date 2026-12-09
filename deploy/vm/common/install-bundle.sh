@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# VM 안에서 배포 묶음을 설치한다. PC 의 deploy/virtualbox/n2sf.ps1 push 가 묶음(dist/vm-bundles/<역할>/)을 ~/n2sf-bundle 로
-# 복사하고 SSH 로 실행한다. VM 에서 직접 실행해도 된다:
+# VM 안에서 배포 묶음을 설치한다. PC 의 deploy/virtualbox/n2sf.ps1 push 가 묶음(dist/vm-bundles/<역할>/)을 VM 의 전송 폴더로
+# 복사하고 SSH 로 실행한다. ~/n2sf-bundle 에 묶음을 수동 복사했다면 VM 에서 직접 실행해도 된다:
 #   bash ~/n2sf-bundle/install-bundle.sh <역할 gw|term|relay|node> [--term-addr 10.10.1.22] [--compose-extra <파일>] [--keep]
 # 순서: sha256 확인 → 옛 서비스 내리기(gw 는 옛 gocryptfs 저장소 닫기까지) → 옛 실습 또는 이전 배포 보관
 #       → 새 코드 풀기 → docker load → state 배치·소유자 10001 → 그 VM 의 .env(COMPOSE_FILE 덮어쓰기) → compose 문법 확인
@@ -9,6 +9,73 @@
 # 비밀번호·열쇠·토큰 값은 출력하지 않는다. 서비스는 켜지 않는다(PC 의 up 이 gw → relay → node → term 순서로 켠다).
 set -euo pipefail
 export LC_ALL=C.UTF-8
+L="${N2SF_LAB_DIR:-$HOME/n2sf-lab}"
+previous="$L.previous"
+replacing="$L.replacing"
+lock="$L.install-lock"
+journal="$L.install-state"
+say() { echo "[설치 $ROLE] $*"; }
+die() { echo "[설치 $ROLE] 실패: $*" >&2; exit "${2:-1}"; }
+
+install_guard() {
+  mkdir -p -- "$(dirname "$L")"
+  # 별도 파일의 잠금은 강제 종료에도 커널이 해제한다. 같은 파일을 계속 사용한다.
+  exec 9>>"$L.install-guard"
+  flock -n 9 || die "다른 설치 또는 복구가 진행 중이다. 끝날 때까지 기다린다"
+}
+
+unused_backup() {
+  local path="$L.$1-$(date +%Y%m%d-%H%M%S)"
+  while [ -e "$path" ] || [ -L "$path" ]; do path="$path-1"; done
+  printf '%s\n' "$path"
+}
+
+recover_install() {
+  local old="" failed
+  if [ -e "$lock" ] || [ -L "$lock" ]; then
+    [ "${1:-}" = --unlock ] || die "설치 잠금이 남아 있다. 다른 push 가 끝난 것을 확인한 뒤 recover <VM> -Unlock"
+    rmdir -- "$lock" || die "빈 설치 잠금 폴더가 아니다: $lock"
+    say "남은 설치 잠금 해제: $lock"
+  fi
+  [ ! -L "$L" ] && [ ! -L "$journal" ] || die "배포 폴더 또는 설치 상태 파일이 링크다: $L"
+  if [ -f "$journal" ]; then
+    IFS= read -r old < "$journal" || die "설치 상태 파일을 읽을 수 없다: $journal"
+    case "$old" in
+      ""|"$replacing") ;;
+      "$L".old-*) [[ "${old#"$L".old-}" =~ ^[0-9]{8}-[0-9]{6}(-1)*$ ]] || die "이전 실습 폴더 이름이 올바르지 않다: $journal" ;;
+      *) die "설치 상태 파일에 알 수 없는 폴더가 있다: $journal" ;;
+    esac
+  elif [ -e "$replacing" ] || [ -L "$replacing" ]; then
+    old="$replacing"
+  fi
+  if [ -n "$old" ] && { [ -L "$old" ] || { [ -e "$old" ] && [ ! -d "$old" ]; }; }; then
+    die "이전 폴더를 확인할 수 없다: $old"
+  fi
+  if [ -e "$L/.n2sf-installing" ] || { [ -n "$old" ] && [ -d "$old" ]; } ||
+     { [ -f "$journal" ] && [ -z "$old" ] && [ ! -f "$L/.n2sf-installed" ]; }; then
+    if [ -e "$L" ]; then
+      failed=$(unused_backup failed)
+      mv -T -- "$L" "$failed"
+      say "미완 폴더 보관: $failed"
+    fi
+    if [ -n "$old" ] && [ -d "$old" ]; then
+      mv -T -- "$old" "$L"
+      say "이전 폴더 복구: $L"
+    fi
+  fi
+  rm -f -- "$journal" "$journal.tmp"
+  say "복구 확인 완료. 다음: PC 에서 push <VM>"
+}
+
+if [ "${1:-}" = --recover ]; then
+  ROLE=복구
+  shift
+  if [ "$#" -gt 1 ] || { [ "$#" -eq 1 ] && [ "$1" != --unlock ]; }; then die "사용: install-bundle.sh --recover [--unlock]"; fi
+  install_guard
+  recover_install "$@"
+  exit 0
+fi
+
 ROLE="${1:-}"
 shift || true
 TERM_ADDR=10.10.1.21
@@ -24,9 +91,6 @@ while [ $# -gt 0 ]; do
 done
 case "$ROLE" in gw|term|relay|node) ;; *) echo "사용: install-bundle.sh <gw|term|relay|node> [--term-addr 주소]" >&2; exit 2 ;; esac
 B="$(cd "$(dirname "$0")" && pwd)"
-L="${N2SF_LAB_DIR:-$HOME/n2sf-lab}"
-say() { echo "[설치 $ROLE] $*"; }
-die() { echo "[설치 $ROLE] 실패: $*" >&2; exit "${2:-1}"; }
 manifest() { python3 -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); v=d.get(sys.argv[2]); print(' '.join(v) if isinstance(v, list) else ('' if v is None else v))" "$B/manifest.json" "$1"; }
 
 # 1) 무결성
@@ -55,11 +119,8 @@ if ! sudo -n true 2>/dev/null; then
   fi
 fi
 
-previous="$L.previous"
-replacing="$L.replacing"
-lock="$L.install-lock"
-mkdir -p -- "$(dirname "$L")"
-mkdir -- "$lock" || die "다른 설치가 진행 중이거나 잠금이 남아 있다: $lock"
+install_guard
+mkdir -- "$lock" 2>/dev/null || die "설치 잠금이 남아 있다: $lock (PC 에서 recover <VM> -Unlock)"
 old=""
 installing=0
 finish_install() {
@@ -68,12 +129,8 @@ finish_install() {
     printf '[설치 %s] 새 폴더 미완: %s\n' "$ROLE" "$L" >&2
     if [ -n "$old" ]; then
       printf '옛 폴더: %s\n' "$old" >&2
-      printf '폴더 복구: { [ ! -e %q ] || mv -T -- %q %q; } && mv -T -- %q %q\n' \
-        "$L" "$L" "$L.failed-$(date +%Y%m%d-%H%M%S)" "$old" "$L" >&2
-    else
-      printf '복구: mv -T -- %q %q   # 미완 폴더를 옮긴 뒤 PC 에서 push 재실행\n' \
-        "$L" "$L.failed-$(date +%Y%m%d-%H%M%S)" >&2
     fi
+    printf '폴더 복구: PC PowerShell 에서 n2sf.ps1 recover <VM> (가이드 3-3)\n' >&2
   fi
   rmdir -- "$lock"
   exit "$rc"
@@ -81,8 +138,8 @@ finish_install() {
 trap finish_install EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-if [ -e "$replacing" ] || [ -L "$replacing" ] || [ -e "$L/.n2sf-installing" ]; then
-  die "미완 설치가 남아 있다. 앞선 설치의 폴더 복구 안내를 따른다: $L"
+if [ -e "$replacing" ] || [ -L "$replacing" ] || [ -e "$L/.n2sf-installing" ] || [ -e "$journal" ] || [ -L "$journal" ]; then
+  die "미완 설치가 남아 있다: $L (PC 에서 recover <VM>)"
 fi
 if [ -L "$L" ] || [ -L "$previous" ] || { [ -e "$previous" ] && [ ! -f "$previous/.n2sf-bundle.json" ]; }; then
   die "배포 폴더 또는 이전 배포 표식을 확인할 수 없다"
@@ -103,18 +160,26 @@ if [ "$ROLE" = gw ] && mountpoint -q "$L/secure/s_plain" 2>/dev/null; then
   if mountpoint -q "$L/secure/s_plain"; then die "옛 저장소가 아직 열려 있다"; fi
 fi
 
-# 5) 표식 없는 옛 실습은 날짜를 붙여 보존하고, 표시된 배포는 한 세대만 유지한다.
+# 5) 옮길 위치를 먼저 기록해 강제 종료 뒤에도 복구할 수 있게 한다.
 if [ -e "$L" ]; then
   if [ -f "$L/.n2sf-bundle.json" ]; then
     old="$replacing"
   else
-    old="$L.old-$(date +%Y%m%d-%H%M%S)"
-    while [ -e "$old" ] || [ -L "$old" ]; do old="$old-1"; done
+    old=$(unused_backup old)
   fi
-  mv -T -- "$L" "$old"
-  say "옛 폴더 보관: $old"
 fi
+rm -f -- "$journal.tmp"
+printf '%s\n' "$old" > "$journal.tmp"
+mv -T -- "$journal.tmp" "$journal"
 installing=1
+if [ -n "$old" ]; then
+  mv -T -- "$L" "$old"
+  if [ "$old" = "$replacing" ]; then
+    say "교체 중인 이전 배포: $old"
+  else
+    say "옛 폴더 보관: $old"
+  fi
+fi
 
 # 6) 새 코드
 mkdir -p "$L"
@@ -206,13 +271,38 @@ if [ "$ROLE" = gw ] && [ "$(sysctl -n net.ipv4.ip_forward 2>/dev/null || echo 0)
   say "알림: gw 의 net.ipv4.ip_forward 가 0 이 아니다(deploy/vm/gw/90-n2sf.conf)"
 fi
 
-if [ "$old" = "$replacing" ]; then
-  if [ -d "$previous" ]; then sudo rm -rf --one-file-system -- "$previous"; fi
-  mv -T -- "$replacing" "$previous"
-  old="$previous"
-  say "이전 배포 보관: $previous"
-fi
-rm -- "$L/.n2sf-installing"
-installing=0
+discard_deployment() {
+  local folder="$1" size seal archive target
+  size=$(sudo du -shl -- "$folder")
+  say "삭제할 배포(폴더와 크기): $size"
+  if [ "$ROLE" = gw ]; then
+    seal="$folder/secure/sealed_audit"
+    if sudo test -L "$folder/secure" || sudo test -L "$seal"; then die "판정 기록 경로가 링크다: $seal"; fi
+    if sudo test -d "$seal"; then
+      archive="$(dirname "$L")/n2sf-audit-archive"
+      [ ! -L "$archive" ] || die "판정 기록 보관 위치가 링크다: $archive"
+      (umask 077 && mkdir -p -- "$archive")
+      target=$(mktemp -d "$archive/$(date -u +%Y%m%d-%H%M%S)-XXXXXX")
+      sudo mv -T -- "$seal" "$target/sealed_audit"
+      say "봉인 판정 기록 보관: $target/sealed_audit"
+    fi
+  fi
+  sudo rm -rf --one-file-system -- "$folder"
+}
+
 if [ "$KEEP" = 0 ]; then rm -f "$B/images.tar.gz" "$B/models.tar" "$B/code.tar.gz" "$B/state.tar.gz"; fi
+if [ "$old" = "$replacing" ]; then
+  if [ -f "$previous/.n2sf-installed" ] && [ ! -f "$replacing/.n2sf-installed" ]; then
+    say "마지막 정상 배포 유지: $previous"
+    discard_deployment "$replacing"
+  else
+    if [ -d "$previous" ]; then discard_deployment "$previous"; fi
+    mv -T -- "$replacing" "$previous"
+    say "이전 배포 보관: $previous"
+  fi
+  old="$previous"
+fi
+mv -T -- "$L/.n2sf-installing" "$L/.n2sf-installed"
+installing=0
+rm -- "$journal"
 say "설치 완료(서비스는 아직 켜지 않음). 다음: PC 에서 up"

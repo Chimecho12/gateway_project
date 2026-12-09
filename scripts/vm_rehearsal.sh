@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 리허설 모의(실제 VM 이 아님): 실제 VM 5대 대신 "VM 호스트" 특권 컨테이너 5개(deploy/vm/sim/rehearsal)를 띄우고,
 # 실제 VM 에 쓰는 PC 도구(deploy/virtualbox/n2sf.ps1, Windows PowerShell 5.1)를 설정 파일만 바꿔 그대로 돌린다.
-#   모의 호스트 이미지 → 5대 기동(옛 실습 자리표시 포함) → doctor → build → push → up → check → regress(22 일치) → token
+#   모의 호스트 이미지 → 5대 기동(옛 실습 자리표시 포함) → doctor → build → push → gw 교체·복구 → up → check → regress(22 일치) → token
 #   → [단말 화면 L1·L2: termui 가 커밋돼 있을 때만] → attack R01 → send R01(D-DRF) → wait suspended → send APV(B-APV)
 #   → resume(관리자 A 요청 → 관리자 B 승인) → send OK(PASS) → observe relay(암호문만) → attack off → down → 정리
 #   (중간에 model mock → send OK → model gpt2 로 열쇠를 바꾸지 않는 모델 바꾸기를 한 번 오간다. GPT-2 로 돌 때만.
@@ -169,6 +169,34 @@ for h in $HOSTS; do
 done
 host gw sh -c '! mountpoint -q /home/n2sflab/n2sf-lab.old-*/secure/s_plain' || bad=1
 step "옛 실습 → 새 배포 전환(옛 서비스 내림, gw 옛 저장소 닫힘, 옛 폴더 보관, 관리 PC 열쇠 없음)" $bad
+
+# gw 저장소에 합성 표식만 넣어 두 번째 교체의 기록 보관과 정상 배포 보존을 실제 설치 경로에서 확인한다.
+if [ "$FAIL" -eq 0 ]; then
+  host gw touch /home/n2sflab/n2sf-lab/secure/sealed_audit/rehearsal-first
+  step "gw 봉인 폴더에 첫 배포 확인용 표식 준비" $?
+  pc "gw 첫 교체(직전 배포 보관)" push gw
+  host gw test -f /home/n2sflab/n2sf-lab.previous/.n2sf-installed
+  step "gw 직전 배포 성공 표식 확인" $?
+  pc "gw 두 번째 교체(더 오래된 배포의 봉인 기록 보관)" push gw
+  last_has "삭제할 배포(폴더와 크기)" && last_has "봉인 판정 기록 보관:" &&
+    host gw sh -c 'cd /home/n2sflab && test -f n2sf-audit-archive/*/sealed_audit/rehearsal-first && test ! -e n2sf-lab.previous/secure/sealed_audit/rehearsal-first'
+  step "gw 오래된 배포 삭제 전 크기 출력과 봉인 기록 보관 확인" $?
+
+  host gw runuser -u n2sflab -- sh -ec 'cd /home/n2sflab
+    touch n2sf-lab.previous/rehearsal-last-good
+    rm n2sf-lab/.n2sf-installed
+    mv n2sf-lab n2sf-lab.replacing
+    mkdir n2sf-lab n2sf-lab.install-lock
+    touch n2sf-lab/.n2sf-installing'
+  step "gw 강제 종료와 성공 표식 없는 교체 대상 준비" $?
+  pc "gw 남은 잠금 해제와 미완 설치 복구" recover gw -Unlock
+  last_has "복구 확인 완료" && host gw sh -c 'cd /home/n2sflab && test -d n2sf-lab.failed-* && test ! -e n2sf-lab.install-lock && test ! -e n2sf-lab.replacing'
+  step "gw 미완 폴더 보관과 설치 잠금 해제 확인" $?
+  pc "gw 복구 뒤 재시도(마지막 정상 배포 보존)" push gw
+  last_has "마지막 정상 배포 유지:" && last_has "봉인 판정 기록 보관:" &&
+    host gw sh -c 'cd /home/n2sflab && test -f n2sf-lab.previous/rehearsal-last-good && test -f n2sf-lab.previous/.n2sf-installed && test -f n2sf-lab/.n2sf-installed'
+  step "gw 마지막 정상 배포와 새 배포 성공 표식 확인" $?
+fi
 pc "up(gw → relay → node → term1 → term2)" up
 pc "status" status
 GPT2=0

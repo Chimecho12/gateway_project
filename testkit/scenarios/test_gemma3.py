@@ -234,8 +234,11 @@ def test_gm07_bundle_holds_only_pinned_model_files_and_no_token(tmp_path):
         data = b"".join(tar.extractfile(m).read() for m in tar.getmembers() if m.isfile())
         notice = tar.extractfile("lab/models/hf/NOTICE").read().decode("utf-8")
     assert set(names) == {"lab/models/hf/NOTICE", *(f"lab/models/hf/gemma-3-270m-it/{f}" for f in GEMMA3_FILES)}
-    assert "Gemma is provided under and subject to the Gemma Terms of Use" in notice
-    assert "https://gemma.ai/resources/terms/" in notice
+    assert notice.splitlines() == [
+        "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms",
+        "https://gemma.ai/resources/terms/",
+        "https://gemma.ai/resources/prohibited-use/",
+    ]
     assert FAKE_TOKEN.encode() not in data
     ws = vm_bundle.weights_status(models)
     assert ws["gemma3"] == {"present": True, "ok": False, "sha256": ws["gemma3"]["sha256"], "revision": PINS["gemma3"].revision,
@@ -245,6 +248,17 @@ def test_gm07_bundle_holds_only_pinned_model_files_and_no_token(tmp_path):
     assert vm_bundle.base_variants("mock") == []
     with pytest.raises(ValueError):
         vm_bundle.base_variants("llama")
+
+
+def test_gm07b_terms_notice_and_links_are_one_value_across_the_docs():
+    # 옛 주소 ai.google.dev/gemma/terms 는 gemma.ai/resources/terms/ 로 옮겨진다(301). 고지·주소를 한 값으로 둔다.
+    notice = "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms"
+    files = ("deploy/vm/node/NOTICE", "deploy/README.md", "docs/live_demo/GUIDE.md", "docs/live_demo/COMMANDS.txt")
+    for f in files:
+        text = (ROOT / f).read_text(encoding="utf-8")
+        assert notice in text, f
+        assert "https://gemma.ai/resources/terms/" in text and "https://gemma.ai/resources/prohibited-use/" in text, f
+        assert "ai.google.dev/gemma" not in text, f
 
 
 def test_gm08_token_goes_only_by_env_name_or_readonly_mount():

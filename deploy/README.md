@@ -208,7 +208,7 @@ bash scripts/vm_rehearsal.sh  # 실제 VM 배포 도구 리허설 모의(multivm
   - `n2sf.ps1 build` 는 컨테이너에 환경 변수 이름이나 읽기 전용 파일 마운트로만 넘기고, 출력에서 토큰 꼴을 가린다.
   - 이미지 층, VM 묶음, 로그, 커밋에는 토큰이 없다. 401·403 이면 "모델 페이지에서 약관에 동의하고 Read 토큰을 저장하세요" 라고 알린다.
 - 라이선스는 Gemma Terms of Use 다.
-  - 재배포할 때는 약관 3.1 을 따른다. 사용 제한 조항을 함께 넘기고, 약관 사본을 주고, 고친 파일에는 고쳤다는 표시를 하고, "Gemma is provided under and subject to the Gemma Terms of Use found at ai.google.dev/gemma/terms" 고지를 붙인다.
+  - 재배포할 때는 약관 3.1 을 따른다. 사용 제한 조항을 함께 넘기고, 약관 사본을 주고, 고친 파일에는 고쳤다는 표시를 하고, "Gemma is provided under and subject to the Gemma Terms of Use found at gemma.ai/resources/terms" 고지를 붙인다.
   - 이 저장소에는 가중치를 넣지 않는다(`.gitignore`). VM 묶음은 팀 내부 VM 으로만 보낸다.
 
 ### GPT-2 계열로 버티는 대안(이번에는 구현하지 않음)
@@ -223,4 +223,4 @@ bash scripts/vm_rehearsal.sh  # 실제 VM 배포 도구 리허설 모의(multivm
 
 - DeepProve 논문: IACR Cryptology ePrint Archive 2026/1112(표 2 증명 용량, 12비트 코사인, one-shot 대상 모델).
 - 모델 카드: Hugging Face `google/gemma-3-270m-it`(벤치마크 값, chat template, 끝 토큰).
-- Gemma Terms of Use(ai.google.dev/gemma/terms) 3.1 재배포 조건.
+- [Gemma Terms of Use](https://gemma.ai/resources/terms/) 3.1 재배포 조건과 [Gemma Prohibited Use Policy](https://gemma.ai/resources/prohibited-use/).

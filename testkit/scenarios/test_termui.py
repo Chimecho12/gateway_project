@@ -262,15 +262,18 @@ def test_tu04c_accepts_same_origin_on_browser_ports(tu, host, origin):
     assert response.status_code == 200 and len(FakeTerminal.calls) == 1
 
 
-def test_tu04d_adds_configured_hosts_without_replacing_loopback(monkeypatch):
+def test_tu04d_adds_configured_hosts_without_replacing_loopback(monkeypatch, caplog):
     from backend.common.service import make_app
 
-    monkeypatch.setenv("N2SF_UI_ALLOWED_HOSTS", " demo.example , ")
+    monkeypatch.setenv("N2SF_UI_ALLOWED_HOSTS", " demo.example , wrong.example:9000, ")
     app = make_app("test", allowed_hosts=termui.allowed_hosts())
+    assert "N2SF_UI_ALLOWED_HOSTS 에 호스트 이름만" in caplog.text
+    assert "wrong.example" not in caplog.text
     with TestClient(app) as client:
         assert client.get("/", headers={"host": "demo.example:8000"}).status_code == 404
         assert client.get("/", headers={"host": "127.0.0.1:8090"}).status_code == 404
         assert client.get("/", headers={"host": "www.demo.example"}).status_code == 421
+        assert client.get("/", headers={"host": "wrong.example:9000"}).status_code == 421
 
 
 def test_ask_cli_converts_escaped_newlines(tu, monkeypatch):

@@ -87,8 +87,10 @@ TRANSPORT_LABELS = (
 )
 
 def allowed_hosts() -> tuple[str, ...]:
-    extra = (host.strip() for host in os.environ.get("N2SF_UI_ALLOWED_HOSTS", "").split(","))
-    return ("127.0.0.1", "localhost", *(host for host in extra if host))
+    extra = [item.strip() for item in os.environ.get("N2SF_UI_ALLOWED_HOSTS", "").split(",")]
+    if any(":" in host for host in extra):
+        log.warning("N2SF_UI_ALLOWED_HOSTS 에 호스트 이름만 쓴다. 포트가 포함된 항목은 무시한다.")
+    return ("127.0.0.1", "localhost", *(host for host in extra if host and ":" not in host))
 
 
 app = make_app("termui", max_body=MAX_BODY, ui_headers=True, allowed_hosts=allowed_hosts())

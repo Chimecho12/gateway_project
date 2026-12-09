@@ -74,8 +74,9 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `doctor` | ssh·scp, Docker Desktop, 설정, 열쇠, PC 디스크, 화면 자산, 가중치. 실제 VM 이면 VBoxManage, VM 5대 존재·켜짐, node 메모리, gw 4번 어댑터. 다섯 VM 의 SSH·Docker·Compose·디스크·sudo 비밀번호 여부·sshd 소켓 전달, 열쇠 암호 여부, control 접속 | `[문제]` 줄마다 고칠 방법, 끝에 `doctor: 문제 N건`, 종료 1 |
 | `vm-prepare` | 실제 VM 만. node 메모리 2048MB, gw 4번 어댑터 host-only(주소 192.168.60.1 인 어댑터를 쓰거나 만들고 무차별 모드 모두 허용. create-vms.ps1 과 같은 방식), 다섯 대 headless 켜기. 이미 맞으면 `(건너뜀)` | 바꿀 VM 이 ACPI 종료로 120초 안에 꺼지지 않으면 멈추고 안내 |
 | `build [-Force]` | 화면 자산(없을 때만, node:22 컨테이너), 이미지 4종(`n2sf-lab`·`n2sf-terminal`·`n2sf-relay-test`·`n2sf-node`), GPT-2·distilgpt2 가중치(고정 리비전, 해시 확인, 없을 때만 받음), `docker save`(VM 마다 그 VM 이 쓰는 이미지만), 묶음. 묶음이 있으면 묻지 않고 `-Force` 일 때만 다시 만든다. 다시 만들면 provision 을 새로 해 열쇠가 모두 바뀌므로 다섯 VM 모두 `push` → `up` 한다 | 인터넷·Docker 필요. 해시가 다른 가중치는 넣지 않는다 |
-| `push [VM ...]` | 묶음을 다섯 VM 에 동시에 복사(창 없이)하고, VM 마다 차례로 `install-bundle.sh` 실행 | `push: 실패 N 대(그 VM 만 다시: push <VM>)` |
-| `backups` | 다섯 VM 의 보관 폴더별 크기 조회. sudo 비밀번호를 물을 수 있다 | |
+| `push [VM ...]` | 묶음을 VM 마다 새 전송 폴더에 동시에 복사(창 없이)하고, VM 마다 차례로 `install-bundle.sh` 실행. 끝나면 전송 폴더를 지운다 | `push: 실패 N 대(…먼저 recover, 그 뒤 push <VM>)` |
+| `recover <VM> [-Unlock]` | 미완 설치(`.n2sf-installing`, `.replacing`, 설치 상태 파일)를 `.failed-<시각>` 으로 보존하고 이전 폴더를 되돌린다. `-Unlock` 은 강제 종료로 남은 `.install-lock` 도 푼다. 다른 설치가 도는 중이면(커널 파일 잠금) 아무것도 바꾸지 않고 거부한다. PC 의 `install-bundle.sh` 를 표준 입력으로 보내 실행하므로 VM 셸에 들어가지 않는다 | `-Unlock` 없이 잠금이 남았으면 종료 1 과 안내 |
+| `backups` | 다섯 VM 의 보관 폴더(`old-*`, `previous`, `replacing`, `failed-*`, gw 의 `~/n2sf-audit-archive`)별 크기 조회. sudo 비밀번호를 물을 수 있다 | |
 | `up`, `down` | gw → relay → node → term1 → term2 순서로 건강해질 때까지 켬(VM 마다 걸린 초), 끌 때는 반대 순서 | `<vm> 이 건강해지지 않았다(logs <vm> 로 본다)` |
 | `status` | VM 별 서비스 상태·건강, node 모델(GPT-2 또는 모의 모델로 물러남), gw 운영 중 정책, term 소켓·토큰 파일, control, 전달 | 건강하지 않은 서비스가 있으면 종료 1 |
 | `logs <VM> [서비스] [-Tail N]` | `docker compose logs` | |
@@ -111,10 +112,10 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 
 term 의 `terminal_ui` 는 `deploy/vm/term/compose.ui.yml` 로 단말 컨테이너의 망 이름공간을 함께 쓰고(`network_mode: service:terminal`, 새 NIC 주소 없음) TCP 대신 유닉스 소켓 `~/n2sf-lab/run/ui/termui.sock`(0660, 그룹 `N2SF_UI_GID` = SSH 사용자 그룹)으로만 듣는다. 폴더 `run/`(0750)과 `run/ui/`(2770)는 SSH 사용자와 그 그룹만 연다. PC 는 기존 NAT SSH 로 그 소켓을 127.0.0.1:<ui_port> 에 전달한다. gw·term 에 방화벽 허용이나 포트 공개를 더하지 않고, TCP 공개 중계 `terminal_ui_gate` 는 VM 에 두지 않는다. docker-compose.yml 에 `terminal_ui` 가 없는 판이면 install 이 이 덮어쓰기를 붙이지 않는다.
 
-단말 화면은 모든 포트에서 `127.0.0.1` 과 `localhost` 를 Host 로 허용한다. 별도 주소가 필요한 환경에서는 `N2SF_UI_ALLOWED_HOSTS` 에 쉼표로 구분한 호스트 이름을 추가할 수 있다. 브라우저가 보낸 Origin 은 Host 의 포트와 요청 스킴까지 일치해야 한다.
+단말 화면은 모든 포트에서 `127.0.0.1` 과 `localhost` 를 Host 로 허용한다. 별도 주소가 필요한 환경에서는 `N2SF_UI_ALLOWED_HOSTS` 에 쉼표로 구분한 호스트 이름만 쓴다. 포트가 포함된 항목은 서버 시작 때 경고하고 무시한다. 브라우저가 보낸 Origin 은 Host 의 포트와 요청 스킴까지 일치해야 한다.
 
 ### 묶음과 열쇠
 
 `build` 는 `dist\vm-bundles\<gw|term|relay|node>\` 에 `code.tar.gz`(저장소 코드, 화면 자산은 gw 만), `images.tar.gz`(그 VM 이미지만), `state.tar.gz`(그 VM 상태: 비밀 0700/0600, `state/` 0711, 운영 중 정책 0755/0644), `models.tar`(node 만, GPT-2·distilgpt2), `install-bundle.sh`, `manifest.json`, `SHA256SUMS` 를 만든다. 정책 묶음 서명 열쇠(`admin/`)와 시험 발급자 열쇠(`issuer/`)는 어느 묶음에도 넣지 않고 `dist\pc-state\` 에만 둔다. `build` 끝의 검사가 역할마다 `자기 열쇠 N개, 다른 VM 열쇠 0건, 관리 PC 전용 0건` 을 확인한다. gw 묶음의 운영 중 정책은 처음부터 GPT-2 를 승인한 판이다(가중치가 없어 모의 모델로 물러나도 모의 모델은 원래 승인돼 있다).
 
-VM 안 `install-bundle.sh` 순서: sha256 → manifest 역할 → docker·compose·디스크 → sudo 이유 → 옛 서비스 내리기(옛 compose, 남은 n2sf-lab 컨테이너·망, gw 는 서비스 뒤 옛 저장소 닫기) → 옛 폴더를 `~/n2sf-lab.old-<날짜>` 로 보관(지우지 않음) → 코드 → `docker load` → 가중치 → 상태(소유자 10001, 운영 중 정책은 SSH 사용자 소유) → `.env`(COMPOSE_FILE) → `docker compose config` → 알림(sshd 소켓 전달, n2sf_guard, gw ip_forward) → 묶음 파일 정리. 다시 `push` 하면 이전 배포가 같은 방식으로 보관된다.
+VM 안 `install-bundle.sh` 순서: sha256 → manifest 역할 → docker·compose·디스크 → sudo 이유 → 옛 서비스 내리기(옛 compose, 남은 n2sf-lab 컨테이너·망, gw 는 서비스 뒤 옛 저장소 닫기) → 옛 폴더를 `~/n2sf-lab.old-<날짜>` 로 보관(지우지 않음) → 코드 → `docker load` → 가중치 → 상태(소유자 10001, 운영 중 정책은 SSH 사용자 소유) → `.env`(COMPOSE_FILE) → `docker compose config` → 알림(sshd 소켓 전달, n2sf_guard, gw ip_forward) → 묶음 파일 정리 → 성공 표식(`.n2sf-installed`). 표식 있는 배포를 다시 `push` 하면 이전 배포를 `~/n2sf-lab.previous` 한 세대로 둔다. 두 번째 교체부터 그 전 배포 폴더는 이름과 크기를 출력한 뒤 지우고, gw 는 지우기 전에 `secure/sealed_audit`(봉인 판정 기록)만 `~/n2sf-audit-archive/<시각>-<구분값>/` 으로 옮겨 경로를 출력한다(열쇠·토큰은 옮기지 않는다). 교체되는 배포에 성공 표식이 없고 `.previous` 에 있으면 마지막 정상 배포 `.previous` 를 남긴다. 표식 없는 옛 실습(`.old-<날짜>`)은 회전하지 않는다.
