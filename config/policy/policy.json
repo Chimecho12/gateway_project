@@ -1,10 +1,11 @@
 {
   "typ": "n2sf-policy-bundle",
-  "bundle_version": "5",
+  "bundle_version": "6",
   "issue": 1,
   "policy_version": "p-2026-12-04-lab-1",
   "scope_version": "s-2026-12-04-test",
-  "description": "실습 정책 묶음 원본. 기본 경로는 OHTTP 필수다. 경로 ①은 별도 서명된 평문 비교 정책에서만 허용한다.",
+  "scope_sha256": "provision",
+  "description": "실습 정책 묶음 원본(기준 판). 기본 경로는 OHTTP 필수다. 경로 ①은 별도 서명된 평문 비교 정책에서만 허용한다. 운영 중 바꾸는 판은 초안 → 2인 승인 → 관리 PC 서명을 거친다.",
   "transport": {
     "mode": "ohttp_required",
     "relays": [{"relay_id": "relay-lab-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
@@ -24,7 +25,8 @@
       "route": "ohttp",
       "request_models": ["ext-ai"],
       "approved_node_kids": ["NODE-EXT-01"],
-      "approved_models": [{"model_id": "mock-llm-1", "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a", "deepprove_commitment": null}]
+      "node_provenance": {"NODE-EXT-01": {"source": "실습 프로비저닝이 만든 외부 노드 증거 키(NODE-EXT-01)", "registered_by": "provision", "approved_by": "provision", "approved_in": "provision"}},
+      "approved_models": [{"model_id": "mock-llm-1", "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a", "deepprove_commitment": null, "provenance": {"source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)", "registered_by": "provision", "approved_by": "provision", "approved_in": "provision"}}]
     },
     {
       "dest_id": "int-ai",
@@ -35,7 +37,8 @@
       "route": "internal",
       "request_models": ["int-ai"],
       "approved_node_kids": ["NODE-INT-01"],
-      "approved_models": [{"model_id": "mock-llm-1", "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a", "deepprove_commitment": null}]
+      "node_provenance": {"NODE-INT-01": {"source": "실습 프로비저닝이 만든 내부 노드 증거 키(NODE-INT-01)", "registered_by": "provision", "approved_by": "provision", "approved_in": "provision"}},
+      "approved_models": [{"model_id": "mock-llm-1", "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a", "deepprove_commitment": null, "provenance": {"source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)", "registered_by": "provision", "approved_by": "provision", "approved_in": "provision"}}]
     }
   ],
   "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},

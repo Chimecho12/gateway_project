@@ -1,8 +1,18 @@
 // control·pathmon 읽기 API 응답 타입. 스키마 파일이 있는 자료는 생성 타입(./generated)을 그대로 쓰고,
 // 여기에는 스키마가 없는 관제·승인·관측 응답만 둔다(w2-dev-b 보고서 (다) 형식). 같은 필드를 다시 정의하지 않는다.
-import type { AdminAuditRow, EmitterStats, EvidenceExport, PolicyBundle, TelemetryEvent, VerdictRecord } from "./generated";
+import type {
+  AdminAuditRow,
+  EmitterStats,
+  EvidenceExport,
+  PolicyApproval,
+  PolicyBundle,
+  PolicyDraft,
+  TelemetryEvent,
+  VerdictRecord,
+} from "./generated";
+import type { Provenance } from "./generated/policy_bundle";
 
-export type { AdminAuditRow, EmitterStats, EvidenceExport, VerdictRecord, TelemetryEvent, PolicyBundle };
+export type { AdminAuditRow, EmitterStats, EvidenceExport, VerdictRecord, TelemetryEvent, PolicyBundle, PolicyApproval, PolicyDraft, Provenance };
 
 export type Health = "ok" | "warn" | "bad";
 export type Transport = NonNullable<TelemetryEvent["transport"]>;
@@ -18,12 +28,42 @@ export interface VerdictList {
 type Destination = PolicyBundle["destinations"][number];
 type BundleTransport = PolicyBundle["transport"];
 
-/** GET /v1/policy(control): 서명된 정책 묶음에서 화면에 필요한 칸만, 목적지는 실효 상태와 함께 */
+/** 운영 중 묶음에 든 2인 승인서 요약(서명 값 뺌). 기준 판(provision)은 null */
+export type ApprovalSummary = Pick<
+  PolicyApproval,
+  "draft_id" | "draft_hash" | "base_issue" | "base_policy_version" | "author_ref" | "approver_ref" | "approved_at" | "expires_at"
+> & { key_id: string | null };
+
+/** control 의 묶음 적재 상태(정책 묶음 상태 Rejected, NFR-AVL-03): 거부한 묶음은 적재하지 않고 이전 판을 유지한다 */
+export interface PolicyLoader {
+  policy_version: string;
+  issue: number;
+  bundle_hash: string;
+  rejected: number;
+  rollbacks: number;
+  last_rejection: {
+    at: number;
+    kind: "verify" | "rollback";
+    reason: string | null;
+    file_sha256: string | null;
+    issue: number | null;
+    policy_version: string | null;
+    draft_id: string | null;
+  } | null;
+}
+
+/** GET /admin/policy(control, 옛 경로 /v1/policy): 서명된 정책 묶음에서 화면에 필요한 칸만, 목적지는 실효 상태와 함께 */
 export interface PolicyView {
   policy_version: PolicyBundle["policy_version"];
+  issue: number;
   scope_version: PolicyBundle["scope_version"];
   bundle_hash: string;
   signer_key_id: string;
+  bundle_version: PolicyBundle["bundle_version"];
+  /** 판 6 묶음이 묶은 범위표 내용 해시(판 4·5 는 null) */
+  scope_sha256: string | null;
+  approval: ApprovalSummary | null;
+  loader?: PolicyLoader;
   transport: {
     mode: BundleTransport["mode"];
     relays: BundleTransport["relays"];
@@ -44,8 +84,84 @@ export interface PolicyView {
     route: Destination["route"];
     status: "active" | "suspended" | null;
     approved_node_kids: Destination["approved_node_kids"];
-    approved_models: { model_id: string; file_sha256: string }[];
+    /** 승인 노드 키별 근거(GOV-REF-01). 판 4·5 묶음은 provenance 가 null */
+    approved_nodes?: { kid: string; provenance: Provenance | null }[];
+    approved_models: { model_id: string; file_sha256: string; deepprove_commitment?: string | null; provenance?: Provenance | null }[];
   }[];
+}
+
+/** GET /admin/policy/drafts(control): 정책 초안 목록(최근 것부터) */
+export interface PolicyDraftList {
+  drafts: PolicyDraft[];
+  base: { issue: number; policy_version: string };
+  approval_ttl_seconds: number;
+}
+
+/** 초안 내용: 묶음에서 발행 번호·승인서·서명을 뺀 것 */
+export type PolicyContent = Omit<PolicyBundle, "issue" | "approval" | "sig">;
+
+/** GET /admin/policy/drafts/{id}: 요약, 내용(승인됐으면 근거를 채운 최종 내용), 승인서(승인 전 null) */
+export interface PolicyDraftDetail {
+  draft: PolicyDraft;
+  proposed: PolicyContent;
+  approval: PolicyApproval | null;
+}
+
+/** GET /admin/policy/draft-template: 지금 적재된 판의 초안 내용(편집기 시작점) */
+export interface PolicyDraftTemplate {
+  base_issue: number;
+  base_policy_version: string;
+  proposed: PolicyContent;
+}
+
+/** GET /admin/policy/versions: control 이 적재한 판 이력(GOV-POL-02) */
+export interface PolicyVersionRow {
+  issue: number;
+  policy_version: string | null;
+  bundle_hash: string | null;
+  bundle_version: string | null;
+  loaded_at: number | null;
+  draft_id: string | null;
+  scope_version: string | null;
+  scope_sha256: string | null;
+  archived: boolean;
+  scope_archived: boolean;
+  author_ref: string | null;
+  approver_ref: string | null;
+}
+
+export interface PolicyVersions {
+  count: number;
+  versions: PolicyVersionRow[];
+}
+
+/** GET /admin/dlp-scope: 검사 범위표 현황(FR-OPS-08). defaults_used 는 그 기본값 칸으로 판정된 건수(core 에 닿지 않으면 null) */
+export interface DlpScopeView {
+  scope_version: string;
+  approved_by: string | null;
+  scope_sha256: string;
+  bundle: { policy_version: string; scope_version: string; scope_sha256: string | null };
+  matches: { version: boolean; sha256: boolean | null };
+  counts: { blank: number; default: number; filled: number; fixed: number; na: number };
+  items: { item: string; title: string }[];
+  cells: {
+    item: string;
+    target: string;
+    status: "filled" | "default" | "fixed" | "na";
+    apply: string;
+    threshold: number | null;
+    basis: string;
+    defaults_used: number | null;
+  }[];
+  usage: {
+    records: number;
+    with_defaults: number;
+    by_cell: Record<string, number>;
+    by_scope_version: Record<string, number>;
+    since: number | null;
+    until: number | null;
+  } | null;
+  usage_error: string | null;
 }
 
 export interface StatBlock {

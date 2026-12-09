@@ -4,18 +4,40 @@ import { setToken } from "../shared/auth";
 import actions from "./fixtures/actions.json";
 import approvals from "./fixtures/approvals.json";
 import delivery from "./fixtures/delivery.json";
+import dlpScope from "./fixtures/dlp_scope.json";
 import experiments from "./fixtures/experiments.json";
 import flow from "./fixtures/flow.json";
 import observations from "./fixtures/observations.json";
 import ohttp from "./fixtures/ohttp.json";
 import policy from "./fixtures/policy.json";
+import policyDraft from "./fixtures/policy_draft.json";
+import policyDrafts from "./fixtures/policy_drafts.json";
+import policyVersions from "./fixtures/policy_versions.json";
 import requests from "./fixtures/requests.json";
 import rules from "./fixtures/rules.json";
 import trace from "./fixtures/trace.json";
 import verdict from "./fixtures/verdict.json";
 import verdicts from "./fixtures/verdicts.json";
 
-export const FIXTURES = { actions, approvals, delivery, experiments, flow, observations, ohttp, policy, requests, rules, trace, verdict, verdicts };
+export const FIXTURES = {
+  actions,
+  approvals,
+  delivery,
+  dlpScope,
+  experiments,
+  flow,
+  observations,
+  ohttp,
+  policy,
+  policyDraft,
+  policyDrafts,
+  policyVersions,
+  requests,
+  rules,
+  trace,
+  verdict,
+  verdicts,
+};
 
 /** 서명 검증은 control 이 하므로 화면 시험에서는 형식만 맞는 토큰을 쓴다. */
 export const TEST_TOKEN = [
@@ -49,6 +71,11 @@ export function mockFetch(extra?: Handler): Call[] {
     "/v1/pathmon/actions": actions,
     "/v1/approvals": approvals,
     "/v1/policy": policy,
+    "/admin/policy": policy,
+    "/admin/policy/drafts": policyDrafts,
+    [`/admin/policy/drafts/${policyDraft.draft.draft_id}`]: policyDraft,
+    "/admin/policy/versions": policyVersions,
+    "/admin/dlp-scope": dlpScope,
     "/v1/experiments": experiments,
     [`/v1/pathmon/requests/${trace.request_ref}`]: trace,
     [`/v1/verdicts/${verdict.request_ref}`]: verdict,

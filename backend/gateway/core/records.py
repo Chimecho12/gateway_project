@@ -77,6 +77,8 @@ class IndexEntry:
     path_mode: str | None
     location: RowLocation | None
     labeled: bool = False  # 반입 라벨을 붙여 전달한 기록(판 3)
+    defaults_used: tuple[str, ...] = ()  # 기관이 정하지 않은 범위표 칸(status default)을 쓴 판정의 "항목@대상"(FR-OPS-08)
+    scope_version: str | None = None
 
     def matches(self, action: str | None, code: str | None, dest_id: str | None, path_mode: str | None, since: float | None) -> bool:
         return not ((action and self.action != action) or (code and code not in self.codes) or (dest_id and self.dest_id != dest_id)
@@ -85,7 +87,8 @@ class IndexEntry:
 
 def _entry(record: dict, location: RowLocation | None = None) -> IndexEntry:
     return IndexEntry(float(record["ts"]), record.get("request_ref"), record["action"], tuple(record.get("codes", [])),
-                      record.get("dest_id"), record.get("path_mode"), location, isinstance(record.get("response_label"), dict))
+                      record.get("dest_id"), record.get("path_mode"), location, isinstance(record.get("response_label"), dict),
+                      tuple(str(c)[:64] for c in (record.get("defaults_used") or ())[:64]), record.get("scope_version"))
 
 
 class VerdictStoreLockError(SealedError):
@@ -454,6 +457,25 @@ class VerdictStore:
         with self._lock:
             entry = self._by_ref.get(request_ref)
             return self._read_verdict(entry) if entry else None
+
+    def scope_usage(self, *, since: float | None = None, until: float | None = None) -> dict:
+        """범위표 기본값 칸으로 판정된 건수(FR-OPS-08). 색인만 쓴다: 기록 수, 기본값을 하나라도 쓴 기록 수, 칸("항목@대상")별 건수,
+        범위표 판별 건수."""
+        with self._lock:
+            entries = list(self._index) if self._dir is not None else [_entry(r) for r in self._memory]
+        picked = [e for e in entries if (since is None or e.ts >= since) and (until is None or e.ts < until)]
+        by_cell: dict[str, int] = {}
+        by_version: dict[str, int] = {}
+        with_defaults = 0
+        for e in picked:
+            if e.defaults_used:
+                with_defaults += 1
+            for cell in set(e.defaults_used):
+                by_cell[cell] = by_cell.get(cell, 0) + 1
+            version = e.scope_version or "-"
+            by_version[version] = by_version.get(version, 0) + 1
+        return {"records": len(picked), "with_defaults": with_defaults, "by_cell": dict(sorted(by_cell.items())),
+                "by_scope_version": dict(sorted(by_version.items())), "since": since, "until": until}
 
     def evidence(self, *, since: float | None = None, until: float | None = None, recent: int = 5) -> dict:
         """통제 ID 별 판정 건수·처리별 건수·코드별 건수·최근 사례·기록 위치(FR-LOG-07). 색인만 쓰고 봉인 행은 열지 않는다.

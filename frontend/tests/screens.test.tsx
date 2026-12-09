@@ -126,6 +126,69 @@ describe("관리 대시보드", () => {
     expect(screen.getAllByRole("img", { name: /등급/ }).length).toBeGreaterThan(0);
   });
 
+  it("정책 화면은 /admin 정본 경로로 판·승인서·근거·초안·판 이력·범위표 현황을 보인다", async () => {
+    login();
+    const calls = mockFetch();
+    window.location.hash = "#/policy";
+    render(<AdminApp />);
+    expect(await screen.findByText("목적지 승인 목록")).toBeTruthy();
+    expect(calls.some((c) => c.path === "/admin/policy")).toBe(true);
+    expect(calls.some((c) => c.path.startsWith("/v1/policy"))).toBe(false);
+    const approval = FIXTURES.policy.approval;
+    expect(approval).toBeTruthy();
+    expect((await screen.findByTestId("approval-summary")).textContent).toContain(approval?.draft_id ?? "?");
+    expect(screen.getByText("정상 적재(거부 없음)")).toBeTruthy();
+    // 근거: 기준 판 항목과 승인 초안으로 더한 공개 모델
+    expect(screen.getAllByText(/기준 판\(프로비저닝\)/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(new RegExp(`초안 ${approval?.draft_id}`)).length).toBeGreaterThan(0);
+    // 초안 목록 → 승인됨 초안을 고르면 차이와 관리 PC 서명 명령(서명 단추 없음)
+    const drafts = FIXTURES.policyDrafts.drafts;
+    const approvedId = FIXTURES.policyDraft.draft.draft_id;
+    expect(await screen.findByRole("button", { name: `초안 ${approvedId}` })).toBeTruthy();
+    expect(drafts.some((d) => d.status === "pending")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: `초안 ${approvedId}` }));
+    const detail = await screen.findByTestId("draft-detail");
+    expect(within(detail).getByText("transport.mode")).toBeTruthy();
+    expect((await screen.findByTestId("sign-on-pc")).textContent).toContain(`policy-sign ${approvedId}`);
+    expect(screen.queryByRole("button", { name: /서명/ })).toBeNull();
+    // 판 이력과 범위표(기본값 칸 판정 건수)
+    expect(await screen.findByText("정책 판 이력")).toBeTruthy();
+    expect((await screen.findByTestId("defaults-used")).textContent).toContain(`${FIXTURES.dlpScope.usage?.with_defaults}건`);
+    expect(screen.getAllByText("기본값").length).toBeGreaterThan(0);
+  });
+
+  it("정책 화면의 승인 단추는 /admin 승인 API 를 부르고 GOV-POL-01 거부를 설명한다", async () => {
+    login();
+    const pending = FIXTURES.policyDrafts.drafts.find((d) => d.status === "pending");
+    expect(pending).toBeTruthy();
+    const id = pending?.draft_id ?? "D0000";
+    const calls = mockFetch((path, method) => {
+      if (path === `/admin/policy/drafts/${id}`) return { body: { ...FIXTURES.policyDraft, draft: pending, approval: null } };
+      if (path === `/admin/policy/drafts/${id}/approve` && method === "POST")
+        return { status: 403, body: { error: { code: "GOV-POL-01", message: "작성자와 승인자가 같은 계정" } } };
+      return undefined;
+    });
+    window.location.hash = "#/policy";
+    render(<AdminApp />);
+    fireEvent.click(await screen.findByRole("button", { name: `초안 ${id}` }));
+    fireEvent.click(await screen.findByRole("button", { name: /승인\(작성자와 다른 관리자\)/ }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === `/admin/policy/drafts/${id}/approve`)).toBe(true));
+    expect((await screen.findByRole("alert")).textContent).toContain("GOV-POL-01");
+  });
+
+  it("적재 거부(Rejected)면 이전 판을 쓴다고 알린다", async () => {
+    login();
+    const rejected = {
+      ...FIXTURES.policy,
+      loader: { ...FIXTURES.policy.loader, rejected: 1, last_rejection: { at: 1796845700, kind: "verify", reason: "서명 확인 실패", file_sha256: "f".repeat(64), issue: 9, policy_version: "p-x", draft_id: null } },
+    };
+    mockFetch((path) => (path === "/admin/policy" ? { body: rejected } : undefined));
+    window.location.hash = "#/policy";
+    render(<AdminApp />);
+    const alert = await screen.findByText(/정책 묶음 거부\(Rejected/);
+    expect(alert.textContent).toContain(`이전 판(${FIXTURES.policy.policy_version}`);
+  });
+
   it("판정 기록 상세는 고른 단계에 보인 코드를 다른 칸에 되풀이하지 않는다", () => {
     const r = FIXTURES.verdict as unknown as VerdictRecord;
     const stage = r.stages.find((s) => s.codes.length > 0);

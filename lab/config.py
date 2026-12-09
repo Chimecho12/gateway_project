@@ -35,6 +35,10 @@ CONTROL_DATA = os.environ.get("N2SF_CONTROL_DATA", "/data/control")  # control �
 RESUME_KEY_FILE = "resume_signing.json"  # control/keys/
 RESUME_RING_FILE = "policy_resume.json"  # core·pathmon·control 의 rings/(재개 검증 공개키)
 POLICY_ISSUE_FILE = "policy_issue.json"  # admin/: 관리자 도구가 마지막으로 쓴 정책 묶음 발행 번호
+# 정책 초안 승인서는 승인 전용 열쇠(control 상태 폴더 keys/policy_approval_signing.json, POL-APPROVE-01)로만 서명한다(결정 4).
+# 관리 PC 도구는 admin/rings/policy_approval.json 공개키로 승인서를 확인한 뒤에만 정책 묶음에 서명한다.
+APPROVAL_KEY_FILE = "policy_approval_signing.json"  # control/keys/
+APPROVAL_RING_FILE = "policy_approval.json"  # control·admin 의 rings/(승인서 검증 공개키)
 CONTROL_URL = os.environ.get("N2SF_CONTROL_URL", "")  # 관리망 control(8087). 수집기가 관측 기록을 올리는 곳
 TERMINAL_ID = os.environ.get("N2SF_TERMINAL_ID", "TERM-LAB-001")
 

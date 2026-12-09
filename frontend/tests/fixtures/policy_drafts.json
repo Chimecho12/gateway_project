@@ -1,0 +1,129 @@
+{
+  "drafts": [
+    {
+      "draft_version": "1",
+      "draft_id": "D0003",
+      "status": "pending",
+      "created_at": 1796845790.178,
+      "author_ref": "e71552c44e98c18e",
+      "origin": "dashboard",
+      "proposal_id": null,
+      "reason": "경로 ② 실험",
+      "base_issue": 2,
+      "base_policy_version": "p-2026-12-04-lab-1-gpt2",
+      "policy_version": "p-2026-12-04-lab-1-gpt2-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "proposed_hash": "fdafbb938d32bce265be8355eda67781a89947b419f6c11ee71d44cabfa08b4b",
+      "draft_hash": null,
+      "changes": [
+        {
+          "path": "experiments.ohttp_only",
+          "change": "changed",
+          "before": "false",
+          "after": "true"
+        },
+        {
+          "path": "policy_version",
+          "change": "changed",
+          "before": "\"p-2026-12-04-lab-1-gpt2\"",
+          "after": "\"p-2026-12-04-lab-1-gpt2-ohttp-only\""
+        }
+      ],
+      "changes_total": 2,
+      "approver_ref": null,
+      "decided_at": null,
+      "decision_reason": null,
+      "expires_at": null,
+      "approval_key_id": null,
+      "deployed_issue": null,
+      "loaded_at": null
+    },
+    {
+      "draft_version": "1",
+      "draft_id": "D0002",
+      "status": "approved",
+      "created_at": 1796845790.136,
+      "author_ref": "e71552c44e98c18e",
+      "origin": "dashboard",
+      "proposal_id": null,
+      "reason": "평문 허용 비교 실험",
+      "base_issue": 2,
+      "base_policy_version": "p-2026-12-04-lab-1-gpt2",
+      "policy_version": "p-2026-12-04-lab-1-gpt2-plain",
+      "scope_version": "s-2026-12-04-test",
+      "proposed_hash": "da82e66d59bb8db50a4ff1c3ec0cb5952012c496e5374f17aea8d37d22a9bdc9",
+      "draft_hash": "da82e66d59bb8db50a4ff1c3ec0cb5952012c496e5374f17aea8d37d22a9bdc9",
+      "changes": [
+        {
+          "path": "policy_version",
+          "change": "changed",
+          "before": "\"p-2026-12-04-lab-1-gpt2\"",
+          "after": "\"p-2026-12-04-lab-1-gpt2-plain\""
+        },
+        {
+          "path": "transport.mode",
+          "change": "changed",
+          "before": "\"ohttp_required\"",
+          "after": "\"plain_allowed\""
+        }
+      ],
+      "changes_total": 2,
+      "approver_ref": "9687de9a1b877d93",
+      "decided_at": 1796845790.157,
+      "decision_reason": null,
+      "expires_at": 1796932190,
+      "approval_key_id": "POL-APPROVE-01",
+      "deployed_issue": null,
+      "loaded_at": null
+    },
+    {
+      "draft_version": "1",
+      "draft_id": "D0001",
+      "status": "deployed",
+      "created_at": 1796845789.946,
+      "author_ref": "4df75f37dfbc569c",
+      "origin": "tool",
+      "proposal_id": null,
+      "reason": "관리 PC 도구 판: gpt2",
+      "base_issue": 1,
+      "base_policy_version": "p-2026-12-04-lab-1",
+      "policy_version": "p-2026-12-04-lab-1-gpt2",
+      "scope_version": "s-2026-12-04-test",
+      "proposed_hash": "7ce59ca3c64c967221097da1955da47c11ee57389d1c97cda576be1b959fd0a6",
+      "draft_hash": "d62c8268c7403be71068a444cfb308cb6af3ee7f843b06796c809e0d9f104553",
+      "changes": [
+        {
+          "path": "description",
+          "change": "changed",
+          "before": "\"실습 정책 묶음 원본(기준 판). 기본 경로는 OHTTP 필수다. 경로 ①은 별도 서명된 평문 비교 정책에서만 허용한다. 운영 중 바꾸는 판은 초안 → 2인 승인 → 관리 PC 서명을 거친다.\"",
+          "after": "\"실험 정책 판(gpt2). 관리 PC 도구(lab/tools/policy.py)가 2인 승인 뒤 서명했다.\""
+        },
+        {
+          "path": "destinations[ext-ai].approved_models[gpt2@248dfc391186]",
+          "change": "added",
+          "before": null,
+          "after": "{\"deepprove_commitment\":null,\"file_sha256\":\"248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707\",\"model_id\":\"gpt2\",\"provenance\":{\"approved_by\":nul…"
+        },
+        {
+          "path": "policy_version",
+          "change": "changed",
+          "before": "\"p-2026-12-04-lab-1\"",
+          "after": "\"p-2026-12-04-lab-1-gpt2\""
+        }
+      ],
+      "changes_total": 3,
+      "approver_ref": "1838734bf1955115",
+      "decided_at": 1796845789.993,
+      "decision_reason": null,
+      "expires_at": 1796932189,
+      "approval_key_id": "POL-APPROVE-01",
+      "deployed_issue": 2,
+      "loaded_at": 1796845790.11
+    }
+  ],
+  "base": {
+    "issue": 2,
+    "policy_version": "p-2026-12-04-lab-1-gpt2"
+  },
+  "approval_ttl_seconds": 86400
+}

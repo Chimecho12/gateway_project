@@ -75,6 +75,8 @@ docker 모드에서는 control 만 호스트 127.0.0.1:8087 로 열린다(contro
 
 끝내기: `bash scripts/local_down.sh`. 실험 정책을 바꿨으면 먼저 `python -m lab.tools.policy apply default --live state/policy_live`.
 
+정책 판 바꾸기(D3): `lab.tools.policy apply <판>` 은 control(기본 127.0.0.1:8087, `N2SF_CONTROL_URL`)에 초안을 관리자 A(작성자)로 내고 관리자 B 로 승인받은 뒤, 승인서를 확인하고 관리 PC 의 정책 서명 키로 서명한다(시험용 자동 2인 승인. 토큰은 `N2SF_TOKEN_ADMIN_AUTHOR`·`N2SF_TOKEN_ADMIN`, 없으면 시험 발급자 폴더에서 만든다). 사람이 하는 흐름은 관리 대시보드 정책 화면에서 초안 → 다른 관리자 승인 → `python -m lab.tools.policy sign <초안 번호>` 다. control 이 떠 있지 않으면 서명하지 않는다.
+
 ### 1-1. 업무 단말 화면과 실시간 관제로 시연하기(단일 PC)
 
 발표장에서 사람이 그 자리에서 입력한 질문을 업무 단말 화면(termui)으로 보내고, 같은 요청이 실시간 관제에 나타나는 것을 보인다. termui 는 기존 단말 클라이언트(`lab.terminal.client.Terminal`, 자유 입력 TPL-FREE-01·문서 질의 TPL-QA-DOC-01)로 core 에만 보낸다. 게이트웨이를 거치지 않는 길은 없고, 판정은 dlp-svc 와 게이트웨이가 그때그때 한다.

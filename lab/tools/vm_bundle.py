@@ -7,8 +7,10 @@ PC 에 파이썬을 따로 깔지 않도록 서비스 이미지 컨테이너에�
   build   --dist D --model gpt2|gemma3|mock [--rev R]   provision → vm_state split → 묶음(D/vm-bundles/<역할>/)과 관리 PC 폴더(D/pc-state/)
   check   --dist D                              묶음 검사: sha256 목록, 역할마다 자기 열쇠만, 관리 PC 전용 열쇠 없음
   weights --dir lab/models/hf                   GPT-2·distilgpt2·Gemma 3 가중치 해시 대조(JSON)
-  policy  --pc-state P [--base gpt2|gemma3|mock|gpt2,gemma3] [판 ...]  정책 묶음 서명(기본 판 + 주어진 판) → P/policy_live/policy_bundle.json
+  policy-draft --pc-state P [--base gpt2|gemma3|mock|gpt2,gemma3] [판 ...]  정책 초안 요청 본문(기본 판 + 주어진 판, 망 없이)
+                                                → P/policy_drafts/outgoing.json. n2sf.ps1 이 control 에 초안(관리자 A)·승인(관리자 B)을 보낸다
                                                 --base: 운영 중 node 모델에 맞춰 기본 판을 바꾼다(n2sf.ps1 model)
+  policy-sign --pc-state P --draft-file F       control 의 승인된 초안 상세(F)를 승인서 확인 뒤 서명 → P/policy_live/policy_bundle.json
   token   --pc-state P --kinds user,experimenter --ttl N   토큰 JSON({"user": ...})을 표준 출력으로(PowerShell 이 받아 화면에 찍지 않고 넘긴다)
   token-env --pc-state P --ttl N                 회귀·한 요청용 사용자·실험자 토큰 'NAME=값' 두 줄(표준 출력, 화면에 찍지 않는다)
   admin-tokens --pc-state P --ttl N              관리자 A(작성자)·B(승인자) 토큰을 P/tokens/admin-{a,b}.txt 로(값은 출력하지 않음)
@@ -16,6 +18,9 @@ PC 에 파이썬을 따로 깔지 않도록 서비스 이미지 컨테이너에�
 
 열쇠 배치(deploy/README.md 'VM 별로 받는 열쇠', provision.KEY_PLACEMENT): 각 역할 묶음의 state.tar.gz 에는 그 VM 이 받는
 구성요소 폴더만 들어가고, 정책 묶음 서명 열쇠(admin)와 시험 발급자 열쇠(issuer)는 어느 묶음에도 넣지 않고 pc-state 에만 둔다.
+정책 판(결정 4): 이 도구는 망 없이 돈다(--network none). 초안 요청 본문을 만들고(policy-draft), n2sf.ps1 이 관리망 control 에
+초안·2인 승인을 보낸 뒤 받은 승인 초안을 이 도구가 확인·서명한다(policy-sign). 기동 때 판은 build 가 운영 모델에 맞춘 원본으로
+provision 해 승인서 없는 기준 판 하나만 둔다(build 때 따로 서명하지 않는다).
 값(열쇠·토큰)은 출력하지 않는다. 파일 이름과 개수만 출력한다.
 """
 from __future__ import annotations
@@ -35,6 +40,7 @@ from backend.node.serving.engine import HF_BACKENDS, PINS, WEIGHTS_FILE
 from backend.node.weights import weights_sha256
 from lab import config
 from lab.tools import vm_state
+from lab.store import read_json
 from lab.tools.provision import POLICY_SOURCE
 from lab.tools.provision import provision as run_provision
 
@@ -246,13 +252,34 @@ def set_policy_base(pc: Path, model: str) -> None:
     (pc / "policy_base.json").write_text(json.dumps({"variants": variants}), encoding="utf-8", newline="\n")
 
 
-def sign_policy(pc: Path, variants: list[str]) -> dict:
-    """기본 판(pc/policy_base.json, 예: gpt2) + 주어진 판을 관리 PC 의 정책 열쇠로 서명해 pc/policy_live 에 쓴다."""
+DRAFT_OUT = "policy_drafts/outgoing.json"
+
+
+def policy_order(pc: Path, variants: list[str]) -> list[str]:
+    """주어진 판 + 기본 판(pc/policy_base.json, 예: gpt2)."""
+    base = json.loads((pc / "policy_base.json").read_text(encoding="utf-8")).get("variants", []) if (pc / "policy_base.json").is_file() else []
+    return [v for v in variants if v != "default"] + [v for v in base if v not in variants]
+
+
+def policy_draft(pc: Path, variants: list[str]) -> tuple[dict, Path]:
+    """초안 요청 본문({"proposed", "reason", "origin": "tool"})을 pc/policy_drafts/outgoing.json 에 쓴다(망 없이)."""
     from lab.tools import policy as policy_tool
 
-    base = json.loads((pc / "policy_base.json").read_text(encoding="utf-8")).get("variants", []) if (pc / "policy_base.json").is_file() else []
-    order = [v for v in variants if v != "default"] + [v for v in base if v not in variants]
-    return policy_tool.apply(pc, pc / "policy_live", order, POLICY_SOURCE)
+    order = policy_order(pc, variants)
+    proposed = policy_tool.proposed_content(pc, order, POLICY_SOURCE)
+    body = {"proposed": proposed, "reason": f"관리 PC(n2sf.ps1) 판: {', '.join(order) or 'default'}", "origin": "tool"}
+    out = pc / DRAFT_OUT
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8", newline="\n")
+    return body, out
+
+
+def policy_sign(pc: Path, draft_file: Path) -> dict:
+    """control 의 승인된 초안 상세를 승인서 확인 뒤 서명해 pc/policy_live 에 쓴다(lab.tools.policy.sign_approved)."""
+    from lab.tools import policy as policy_tool
+
+    detail = json.loads(draft_file.read_text(encoding="utf-8-sig"))
+    return policy_tool.sign_approved(pc, pc / "policy_live", detail, actor="pc-admin")
 
 
 def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
@@ -272,7 +299,15 @@ def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
         if d.exists():
             shutil.rmtree(d)
     t0 = time.monotonic()
-    run_provision(ROOT / "lab" / "datasets", work / "master")
+    # 기동 때 판(기준 판)을 운영 모델에 맞춘 원본으로 provision 한다(gpt2·gemma3 면 그 고정 해시를 승인 모델에 더한 판).
+    # 승인서 없이 서명되는 판은 이것 하나뿐이고, 운영 중 판은 모두 control 초안 → 2인 승인 → 관리 PC 서명을 거친다(결정 4)
+    from lab.tools import policy as policy_tool
+
+    work.mkdir(parents=True, exist_ok=True)
+    source = work / "policy_source.json"
+    source.write_text(json.dumps(policy_tool.baseline_source(read_json(POLICY_SOURCE), base_variants(model)), ensure_ascii=False),
+                      encoding="utf-8", newline="\n")
+    summary = run_provision(ROOT / "lab" / "datasets", work / "master", source)
     vm_state.split(work / "master", work / "vms")
     make_pc_state(work / "master", pc)
     models = ROOT / MODELS_DIR
@@ -280,12 +315,7 @@ def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
     hf = model in HF_BACKENDS
     use_hf = hf and ws[model]["ok"]
     set_policy_base(pc, model)
-    policy_version = ""
-    if hf:
-        # 그 모델 해시를 승인 모델에 더한 판을 기동 때부터 gw 의 운영 중 정책으로 둔다(가중치가 없어 모의 모델로 물러나도 모의 모델은 원래 승인돼 있다)
-        bundle = sign_policy(pc, [])
-        policy_version = bundle["policy_version"]
-        shutil.copy2(pc / "policy_live" / "policy_bundle.json", work / "vms" / "gw" / "policy_live" / "policy_bundle.json")
+    policy_version = summary["policy_version"]  # 가중치가 없어 모의 모델로 물러나도 모의 모델은 원래 승인돼 있다
     created = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     for role in ROLES:
         t_role = time.monotonic()
@@ -408,10 +438,13 @@ def main() -> None:
     s.add_argument("--dist", required=True, type=Path)
     s = sub.add_parser("weights")
     s.add_argument("--dir", default=str(MODELS_DIR), type=Path)
-    s = sub.add_parser("policy")
+    s = sub.add_parser("policy-draft")
     s.add_argument("--pc-state", required=True, type=Path)
-    s.add_argument("--base", help="기본 판을 이 모델에 맞춰 바꾼 뒤 서명(n2sf.ps1 model): gpt2 | gemma3 | mock | gpt2,gemma3(바꾸는 동안)")
+    s.add_argument("--base", help="기본 판을 이 모델에 맞춰 바꾼 뒤 초안(n2sf.ps1 model): gpt2 | gemma3 | mock | gpt2,gemma3(바꾸는 동안)")
     s.add_argument("variants", nargs="*")
+    s = sub.add_parser("policy-sign")
+    s.add_argument("--pc-state", required=True, type=Path)
+    s.add_argument("--draft-file", required=True, type=Path)
     s = sub.add_parser("token")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--kinds", default="user,experimenter", help="쉼표 구분: user, experimenter, admin-author(관리자 A), admin(관리자 B)")
@@ -432,15 +465,21 @@ def main() -> None:
         sys.exit(check(a.dist))
     elif a.cmd == "weights":
         print(json.dumps(weights_status(a.dir)))
-    elif a.cmd == "policy":
+    elif a.cmd == "policy-draft":
         if a.base:
             try:
                 set_policy_base(a.pc_state, a.base)
             except ValueError as exc:
                 sys.exit(f"{exc} (gpt2 | gemma3 | mock | gpt2,gemma3)")
-        b = sign_policy(a.pc_state, list(a.variants))
+        body, _ = policy_draft(a.pc_state, list(a.variants))
+        b = body["proposed"]
         models = ",".join(m["model_id"] for d in b.get("destinations", []) if d.get("dest_id") == "ext-ai" for m in d.get("approved_models", []))
-        print(f"서명: {b['policy_version']} 발행 번호 {b['issue']} (transport.mode={b['transport']['mode']}, "
+        print(f"초안 요청: {b['policy_version']} (transport.mode={b['transport']['mode']}, ohttp_only={b['experiments']['ohttp_only']}, "
+              f"ext-ai 승인 모델 {models or '-'}) → {DRAFT_OUT}")
+    elif a.cmd == "policy-sign":
+        b = policy_sign(a.pc_state, a.draft_file)
+        models = ",".join(m["model_id"] for d in b.get("destinations", []) if d.get("dest_id") == "ext-ai" for m in d.get("approved_models", []))
+        print(f"서명: {b['policy_version']} 발행 번호 {b['issue']} 초안 {b['approval']['draft_id']} (transport.mode={b['transport']['mode']}, "
               f"ohttp_only={b['experiments']['ohttp_only']}, ext-ai 승인 모델 {models or '-'})")
     elif a.cmd == "token":
         kinds = [k.strip() for k in a.kinds.split(",") if k.strip()]

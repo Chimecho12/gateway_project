@@ -3,7 +3,9 @@
 # 실제 VM 에 쓰는 PC 도구(deploy/virtualbox/n2sf.ps1, Windows PowerShell 5.1)를 설정 파일만 바꿔 그대로 돌린다.
 #   모의 호스트 이미지 → 5대 기동(옛 실습 자리표시 포함) → doctor → build → push → gw 교체·복구 → up → check → regress(22 일치) → token
 #   → [단말 화면 L1·L2: termui 가 커밋돼 있을 때만] → attack R01 → send R01(D-DRF) → wait suspended → send APV(B-APV)
-#   → resume(관리자 A 요청 → 관리자 B 승인) → send OK(PASS) → observe relay(암호문만) → attack off → down → 정리
+#   → resume(관리자 A 요청 → 관리자 B 승인) → send OK(PASS) → observe relay(암호문만) → attack off
+#   → 정책 초안(관리자 A, policy-draft) → 자기 승인 403 → 관리자 B 승인(대시보드 승인 API) → policy-sign(PC 확인·서명 → gw) → 배포됨
+#   → reset(기본 판, 자동 2인 승인) → down → 정리
 #   (중간에 model mock → send OK → model gpt2 로 열쇠를 바꾸지 않는 모델 바꾸기를 한 번 오간다. GPT-2 로 돌 때만.
 #    Gemma 3 가중치(lab/models/hf/gemma-3-270m-it, 해시 일치)가 PC 에 있으면 node 메모리를 3072m 로 두고 model gemma3 로 바꿔
 #    단말 화면·R01·재개를 Gemma 3 위에서 한 뒤 끝에 model gpt2 로 되돌린다)
@@ -283,6 +285,27 @@ pc "send OK → PASS(정상 복귀)" send OK
 pc "observe relay" observe relay
 last_has "판단: 암호문만 보였다"; step "중계자가 본 것: 암호문만(내용·기관 식별 필드 없음)" $?
 pc "attack off" attack off
+
+# 6) 대시보드 정책 흐름(결정 4, GOV-POL-01): 관리자 A 초안 → 같은 계정 승인 거부 → 관리자 B 승인(화면 승인 버튼과 같은 API)
+#    → PC 에서 승인서 확인·서명(policy-sign) → gw 적재 → control 초안 상태 '배포됨'. 토큰은 token 이 쓴 파일에서 표준 입력 헤더로만
+admin_api() { printf 'authorization: Bearer %s\n' "$(cat "$WORK/dist/pc-state/tokens/$1")" | curl -s -m 15 -o "$WORK/api.out" -w '%{http_code}' -H @- "${@:3}" "http://127.0.0.1:18087$2"; }
+pc "policy-draft current_certificate(관리자 A 초안, 승인 대기)" policy-draft current_certificate
+did=$(sed -n 's/.*정책 초안 \(D[0-9]*\) 을 만들었다.*/\1/p' "$WORK/last.out" | head -1)
+code=$(admin_api admin-a.txt "/admin/policy/drafts/$did/approve" -X POST); [ -n "$did" ] && [ "$code" = 403 ]
+step "정책 초안 ${did:-?}: 작성자(관리자 A) 자기 승인 403" $?
+code=$(admin_api admin-b.txt "/admin/policy/drafts/$did/approve" -X POST); [ "$code" = 200 ] && grep -q '"status": *"approved"' "$WORK/api.out"
+step "정책 초안 ${did:-?}: 관리자 B 승인(승인서 서명)" $?
+pc "policy-sign ${did:-?}(PC 에서 승인서 확인·서명 → gw)" policy-sign "$did"
+deployed=1
+for _ in $(seq 1 20); do
+  code=$(admin_api admin-b.txt "/admin/policy/drafts/$did")
+  [ "$code" = 200 ] && grep -q '"status": *"deployed"' "$WORK/api.out" && { deployed=0; break; }
+  sleep 1
+done
+step "control 정책 초안 ${did:-?} 상태: 배포됨(gw 적재)" "$deployed"
+pc "send OK → PASS(새 판)" send OK
+pc "reset(공격 끄기, 기본 판: 자동 2인 승인 → PC 서명)" reset
+rm -f "$WORK/api.out"
 if [ "$GPT2" = 1 ] && [ "$GEMMA" = 1 ]; then
   pc "model gpt2(Gemma 3 → GPT-2 되돌리기)" model gpt2
   last_has "(GPT-2 124M)" && last_has "승인 모델(ext-ai) mock-llm-1,gpt2$"; step "node GPT-2, gw 승인 모델에 GPT-2 만" $?

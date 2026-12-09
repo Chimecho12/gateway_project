@@ -160,11 +160,15 @@ def test_op03b_runtime_refuses_a_resume_ring_holding_the_bundle_key(tmp_path):
         runtime.load_resume_ring(state)
 
 
-def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_path):
+def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_path, monkeypatch):
+    from testkit.fixtures import in_process_control, policy_client
+
     out = tmp_path / "state"
     provision_mod.provision(ROOT / "lab" / "datasets", out)
     control_keys = sorted(p.name for p in (out / "control" / "keys").iterdir())
     assert "resume_signing.json" in control_keys and "policy_signing.json" not in control_keys
+    assert "policy_approval_signing.json" in control_keys  # 2인 승인서 열쇠는 control 에만(서명 열쇠는 관리 PC 에만)
+    assert not any(p.name == "policy_approval_signing.json" for p in out.rglob("*.json") if "control" not in p.parts)
     assert not any(p.name == "policy_signing.json" for p in out.rglob("*.json") if "admin" not in p.parts)
     for comp in ("core", "pathmon", "control"):
         ids = {k["key_id"] for k in json.loads((out / comp / "rings" / "policy_resume.json").read_text(encoding="utf-8"))}
@@ -173,8 +177,11 @@ def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_pa
 
     live = out / "policy_live"
     assert policy_tool.next_issue(out, live) == 2
-    first = policy_tool.apply(out, live, ["plain_allowed"])
-    second = policy_tool.apply(out, live, ["default"])  # 기본 판으로 돌아갈 때도 새 번호로 서명한다(롤백 아님)
+    ctl = policy_client(out, in_process_control(monkeypatch, out, live, tmp_path / "control"))
+    first = policy_tool.apply(out, live, ["plain_allowed"], client=ctl)
+    second = policy_tool.apply(out, live, ["default"], client=ctl)  # 기본 판으로 돌아갈 때도 새 번호로 서명한다(롤백 아님)
+    assert first["approval"]["draft_id"] != second["approval"]["draft_id"]
+    assert first["approval"]["author_ref"] != first["approval"]["approver_ref"]
     issues = [json.loads((live / "policy_bundle.json").read_text(encoding="utf-8"))["issue"], policy_tool.next_issue(out, live)]
     assert issues == [3, 4] and first is not None and second is not None
 

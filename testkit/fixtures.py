@@ -15,7 +15,7 @@ from backend.catalog.store import CatalogStore
 from backend.common.canonical import derive_key, sha256_hex
 from backend.common.grade import Grade
 from backend.common.oidc import EXPERIMENTER_ROLE
-from backend.common.policy import PolicyBundle, load_bundle, sign_bundle
+from backend.common.policy import PolicyBundle, load_bundle, scope_digest, sign_bundle
 from backend.common.refs import InstitutionRefs
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing, SigningKey, sign_object
@@ -163,15 +163,26 @@ class World:
 XCERT_DEST_ID = "node-01"  # 외부 노드 공용 식별자(외부용 확인서 dest_id, 분석서 4.6.2)
 
 
+BASELINE_PROVENANCE = {"registered_by": "provision", "approved_by": "provision", "approved_in": "provision"}
+
+
+def _prov(source: str) -> dict:
+    return {"source": source, **BASELINE_PROVENANCE}
+
+
 def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False,
                   api_key_in_capsule: bool = False) -> dict:
-    model = [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None}]
+    """시험 정책 묶음 원본(판 6 기준 판: 승인 노드·모델 근거는 provision, 승인서 없음)."""
+    def model() -> list[dict]:
+        return [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None, "provenance": _prov("시험 모의 모델")}]
+
     return {
         "typ": "n2sf-policy-bundle",
-        "bundle_version": "5",
+        "bundle_version": "6",
         "issue": 1,
         "policy_version": "p-2026-12-04-test-1",
         "scope_version": SCOPE_VERSION,
+        "scope_sha256": scope_digest(),
         "transport": {
             "mode": mode,
             "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
@@ -183,11 +194,13 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
         "destinations": [
             {
                 "dest_id": "ext-ai", "xcert_dest_id": XCERT_DEST_ID, "operator": "외부 상용 AI 모사(시험)", "grade_ceiling": "O", "status": "active", "route": "ohttp",
-                "request_models": ["ext-gpt2"], "approved_node_kids": ["NODE-EXT-01"], "approved_models": model,
+                "request_models": ["ext-gpt2"], "approved_node_kids": ["NODE-EXT-01"], "approved_models": model(),
+                "node_provenance": {"NODE-EXT-01": _prov("시험 외부 노드 증거 키")},
             },
             {
                 "dest_id": "int-ai", "operator": "기관 내부 S등급 AI(가정)", "grade_ceiling": "S", "status": "active", "route": "internal",
-                "request_models": ["int-llm"], "approved_node_kids": ["NODE-INT-01"], "approved_models": model,
+                "request_models": ["int-llm"], "approved_node_kids": ["NODE-INT-01"], "approved_models": model(),
+                "node_provenance": {"NODE-INT-01": _prov("시험 내부 노드 증거 키")},
             },
         ],
         "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},
@@ -312,3 +325,28 @@ def build_world(
     )
     world.pipeline = TestPipeline(core, world.token)
     return world
+
+
+def in_process_control(monkeypatch, state: Path, live: Path | None, data: Path):
+    """provision 한 state 위에 control 관리 API 를 프로세스 안에서 띄운다(정책 초안·2인 승인 시험).
+    돌려주는 client 는 httpx.Client(TestClient)라 관리 PC 도구(lab.tools.policy.ControlClient)에 그대로 넣는다."""
+    from fastapi.testclient import TestClient
+
+    from lab import config
+    from lab.services import control_app
+
+    monkeypatch.setattr(config, "STATE_DIR", state / "control")
+    monkeypatch.setattr(config, "CORE_STATE", str(state / "core"))
+    monkeypatch.setattr(config, "POLICY_LIVE_DIR", str(live) if live else "")
+    monkeypatch.setattr(config, "CONTROL_DATA", str(data))
+    monkeypatch.setattr(control_app, "_parts", {})
+    monkeypatch.setattr(control_app, "_recent_queries", {})
+    monkeypatch.setattr(control_app, "_noted_rejection", {})
+    return TestClient(control_app.app)
+
+
+def policy_client(state: Path, client) -> "object":
+    """시험 발급자 열쇠로 관리자 A(작성자)·B(승인자) 토큰을 만들어 control 클라이언트를 돌려준다."""
+    from lab.tools import policy as policy_tool
+
+    return policy_tool.ControlClient("http://testserver", *policy_tool.admin_tokens(state), client=client)

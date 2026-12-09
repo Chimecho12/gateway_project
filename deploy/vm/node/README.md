@@ -30,7 +30,8 @@ python -m backend.node.serving.fetch distilgpt2 --out lab/models/hf/distilgpt2  
 docker build -f Dockerfile.node -t n2sf-node:local .
 # .env 의 COMPOSE_FILE 에 :deploy/compose.gpt2.yml 을 더하고 다시 켠다
 docker compose up -d node
-# 관리 PC 에서 gpt2 해시를 승인 목록에 넣은 정책 판을 서명해 gw 의 운영 중 정책 폴더로 보낸다(정책 묶음 열쇠는 관리 PC 에만)
+# 관리 PC 에서 gpt2 해시를 승인 목록에 넣은 정책 판: control 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명 → gw 의 운영 중 정책 폴더
+# (정책 묶음 열쇠는 관리 PC 에만. 관리자 토큰은 N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN, control 주소는 N2SF_CONTROL_URL)
 python -m lab.tools.policy apply gpt2 --state state --live <gw 로 보낼 policy_live 폴더>
 ```
 

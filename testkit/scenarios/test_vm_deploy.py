@@ -33,7 +33,7 @@ INSTALL = ROOT / "deploy" / "vm" / "common" / "install-bundle.sh"
 VMSH = ROOT / "deploy" / "vm" / "common" / "n2sf-vm.sh"
 REHEARSAL = ROOT / "deploy" / "vm" / "sim" / "rehearsal"
 SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "recover", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
-               "attack", "send", "observe", "path2", "wait", "resume", "reset", "model", "clip", "hf-token", "open")
+               "attack", "send", "observe", "path2", "policy-draft", "policy-sign", "wait", "resume", "reset", "model", "clip", "hf-token", "open")
 VM_PORTS = {"gw": 2231, "term1": 2232, "term2": 2233, "relay": 2234, "node": 2235}
 
 
@@ -189,14 +189,15 @@ def test_pc_tool_open_builds_screen_addresses_from_the_config_without_a_browser_
     # 가이드 4장: 관리자 B 탭(위험·통제)과 관리 대시보드를 같은 명령으로 연다. 자동 점검은 N2SF_NO_BROWSER=1 로 브라우저를 띄우지 않는다
     sim = {**os.environ, "N2SF_CONFIG": str(REHEARSAL / "rehearsal.config.json"), "N2SF_NO_BROWSER": "1"}
     expect = {"term": "http://127.0.0.1:18090/", "live": "http://127.0.0.1:18087/ui/pathctl/#/live",
-              "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts"}
+              "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts",
+              "policy": "http://127.0.0.1:18087/ui/admin/#/policy"}
     for page, url in expect.items():
         r = _ps_env("open", page, env=sim)
         assert r.returncode == 0 and f"주소: {url}" in r.stdout, (page, r.stdout + r.stderr)
     r = _ps_env("open", "risk", "-NoBrowser", env={**os.environ, "N2SF_CONFIG": str(ROOT / "deploy" / "virtualbox" / "n2sf.config.json")})
     assert r.returncode == 0 and "주소: http://192.168.60.10:8087/ui/pathctl/#/risk" in r.stdout
     r = _ps_env("open", "flow", env=sim)
-    assert r.returncode == 2 and "사용: open <term|live|risk|admin>" in r.stdout
+    assert r.returncode == 2 and "사용: open <term|live|risk|admin|policy>" in r.stdout
     text = PS1.read_text(encoding="utf-8-sig")
     assert 'if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }' in text
     ui = text[text.index("function Cmd-Ui"):text.index("function Cmd-Attack")]
@@ -522,60 +523,105 @@ def test_tokens_come_from_pc_state_and_admin_tokens_are_never_printed(dist, tmp_
     assert r.returncode != 0 and "알 수 없는 토큰 종류" in r.stderr
 
 
-def test_policy_signing_on_the_pc_raises_the_issue_and_switches_path2(dist, tmp_path):
+def _gw_control(dist: Path, pc: Path, tmp_path: Path, monkeypatch):
+    """gw 묶음의 state 를 풀어 그 위에 control 을 프로세스 안에서 띄운다(관리망 control 자리). 운영 중 정책 폴더는 PC 가 서명한 곳."""
+    import tarfile
+
+    from testkit.fixtures import in_process_control, policy_client
+
+    root = tmp_path / "gw"
+    with tarfile.open(dist / "vm-bundles" / "gw" / "state.tar.gz", "r:gz") as tar:
+        tar.extractall(root, filter="data")
+    client = in_process_control(monkeypatch, root / "state", pc / "policy_live", tmp_path / "gw-data")
+    return policy_client(pc, client)
+
+
+def _send_policy(pc: Path, ctl, variants: list[str], *, base: str | None = None) -> tuple[dict, str]:
+    """n2sf.ps1 Send-Policy 와 같은 흐름: PC 초안 내용(망 없이) → control 초안(관리자 A) → 승인(관리자 B) → 승인 초안 받아 PC 서명."""
+    args = ["policy-draft", "--pc-state", str(pc), *(["--base", base] if base else []), *variants]
+    r = _tool(*args)
+    assert r.returncode == 0, r.stdout + r.stderr
+    body = json.loads((pc / vm_bundle.DRAFT_OUT).read_text(encoding="utf-8"))
+    assert body["origin"] == "tool" and "issue" not in body["proposed"] and "sig" not in body["proposed"]
+    draft = ctl.create_draft(body["proposed"], body["reason"])
+    ctl.approve(draft["draft_id"])
+    f = pc / "policy_drafts" / f"{draft['draft_id']}.json"
+    f.write_text(json.dumps(ctl.detail(draft["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))
+    assert r.returncode == 0, r.stdout + r.stderr
+    return json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8")), r.stdout
+
+
+def test_policy_signing_on_the_pc_raises_the_issue_and_switches_path2(dist, tmp_path, monkeypatch):
     pc = tmp_path / "pc"
     shutil.copytree(dist / "pc-state", pc)
-    on = vm_bundle.sign_policy(pc, ["ohttp_only"])
-    off = vm_bundle.sign_policy(pc, [])
-    assert off["issue"] > on["issue"]
+    ctl = _gw_control(dist, pc, tmp_path, monkeypatch)
+    on, out = _send_policy(pc, ctl, ["ohttp_only"])
+    assert f"초안 {on['approval']['draft_id']}" in out
+    off, _ = _send_policy(pc, ctl, [])
+    assert off["issue"] > on["issue"] and on["approval"]["author_ref"] != on["approval"]["approver_ref"]
     assert on["experiments"]["ohttp_only"] is True and off["experiments"]["ohttp_only"] is False
     live = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
     assert live["issue"] == off["issue"] and live["policy_version"] == off["policy_version"]
+    # 승인되지 않은 초안(관리자 A 만)은 서명하지 않는다. 같은 승인서를 두 번 쓰지도 않는다
+    r = _tool("policy-draft", "--pc-state", str(pc), "ohttp_only")
+    body = json.loads((pc / vm_bundle.DRAFT_OUT).read_text(encoding="utf-8"))
+    pending = ctl.create_draft(body["proposed"], body["reason"])
+    f = pc / "policy_drafts" / "pending.json"
+    f.write_text(json.dumps(ctl.detail(pending["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))
+    assert r.returncode != 0 and live == json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(pc / "policy_drafts" / f"{off['approval']['draft_id']}.json"))
+    assert r.returncode != 0
 
 
 def _approved(bundle: dict) -> list[str]:
     return [m["model_id"] for d in bundle["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"]]
 
 
-def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path):
-    # model gpt2|mock: 열쇠는 그대로(같은 pc-state), 기본 판만 바꿔 서명한다. 모의 모델은 어느 쪽에서도 승인돼 있고,
+def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path, monkeypatch):
+    # model gpt2|mock: 열쇠는 그대로(같은 pc-state), 기본 판만 바꿔 초안 → 2인 승인 → 서명한다. 모의 모델은 어느 쪽에서도 승인돼 있고,
     # 승인 목록 밖의 모델(R01 바꿔치기의 distilgpt2·mock-llm-2)은 어느 쪽에서도 승인되지 않는다(D-DRF 그대로)
     pc = tmp_path / "pc"
     shutil.copytree(dist / "pc-state", pc)
-    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and "audit" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
-    r = _tool("policy", "--pc-state", str(pc), "--base", "gpt2")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gpt2" in r.stdout, r.stdout + r.stderr
-    gpt2 = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    ctl = _gw_control(dist, pc, tmp_path, monkeypatch)
+    skip = ("policy_live", "audit", "policy_drafts", "policy_archive")
+    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and not set(skip) & set(p.parts) and p.name not in ("policy_base.json", "policy_issue.json")}
+    gpt2, out = _send_policy(pc, ctl, [], base="gpt2")
+    assert "ext-ai 승인 모델 mock-llm-1,gpt2" in out, out
     assert _approved(gpt2) == ["mock-llm-1", "gpt2"] and gpt2["policy_version"].endswith("-gpt2")
-    path2 = vm_bundle.sign_policy(pc, ["ohttp_only"])  # 뒤의 서명(경로 ②·회귀·reset)도 바뀐 기본 판 위에 선다
+    model = next(m for d in gpt2["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gpt2")
+    assert model["provenance"]["approved_in"] == gpt2["approval"]["draft_id"]  # 새로 승인한 모델의 근거(GOV-REF-01)
+    assert model["provenance"]["registered_by"] == gpt2["approval"]["author_ref"] and model["provenance"]["approved_by"] == gpt2["approval"]["approver_ref"]
+    path2, _ = _send_policy(pc, ctl, ["ohttp_only"])  # 뒤의 서명(경로 ②·회귀·reset)도 바뀐 기본 판 위에 선다
     assert _approved(path2) == ["mock-llm-1", "gpt2"] and path2["experiments"]["ohttp_only"] is True
-    r = _tool("policy", "--pc-state", str(pc), "--base", "mock")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1)" in r.stdout
-    mock = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    same = next(m for d in path2["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gpt2")
+    assert same["provenance"] == model["provenance"]  # 그대로 둔 항목은 처음 승인한 근거를 이어 간다
+    mock, out = _send_policy(pc, ctl, [], base="mock")
+    assert "ext-ai 승인 모델 mock-llm-1)" in out
     assert _approved(mock) == ["mock-llm-1"] and not mock["policy_version"].endswith("-gpt2")
     assert mock["issue"] > path2["issue"] > gpt2["issue"]  # gw 는 낮은 발행 번호를 받지 않는다
     for b in (gpt2, path2, mock):
         assert not {"distilgpt2", "mock-llm-2"} & set(_approved(b))
     # gpt2 ↔ gemma3: 바꾸는 동안 두 공개 모델을 함께 승인하는 판을 거친다(n2sf.ps1 model). 승인 목록 밖은 그대로 D-DRF
-    both = _tool("policy", "--pc-state", str(pc), "--base", "gpt2,gemma3")
-    assert both.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gpt2,gemma-3-270m-it" in both.stdout, both.stdout + both.stderr
-    both = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    both, out = _send_policy(pc, ctl, [], base="gpt2,gemma3")
+    assert "ext-ai 승인 모델 mock-llm-1,gpt2,gemma-3-270m-it" in out, out
     assert both["policy_version"].endswith("-gpt2-gemma3")
-    r = _tool("policy", "--pc-state", str(pc), "--base", "gemma3")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gemma-3-270m-it)" in r.stdout, r.stdout + r.stderr
-    gemma = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    gemma, out = _send_policy(pc, ctl, [], base="gemma3")
+    assert "ext-ai 승인 모델 mock-llm-1,gemma-3-270m-it)" in out, out
     assert _approved(gemma) == ["mock-llm-1", "gemma-3-270m-it"] and gemma["policy_version"].endswith("-gemma3")
     sha = [m["file_sha256"] for d in gemma["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gemma-3-270m-it"]
     assert sha == [PINS["gemma3"].weights_sha256]
     assert gemma["issue"] > both["issue"] > mock["issue"]
     for b in (both, gemma):
         assert not {"distilgpt2", "mock-llm-2"} & set(_approved(b))
-    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and "audit" not in p.parts
+    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and not set(skip) & set(p.parts)
                     and p.name not in ("policy_base.json", "policy_issue.json")}
     signs = [json.loads(line) for line in (pc / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()]
     assert [r["kind"] for r in signs].count("policy_sign") >= 5 and all(r["kid"] == "ADM-AUDIT-01" for r in signs)  # 정책 배포 기록(FR-LOG-08)
+    assert all(r["draft_id"] and r["approver_ref"] != r["author_ref"] for r in signs if r["kind"] == "policy_sign")
     for bad in ("llama", "gpt2,llama"):
-        assert _tool("policy", "--pc-state", str(pc), "--base", bad).returncode != 0
+        assert _tool("policy-draft", "--pc-state", str(pc), "--base", bad).returncode != 0
 
 
 def test_regress_plan_covers_the_22_rows_once_in_suite_order():

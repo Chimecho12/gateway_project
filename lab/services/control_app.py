@@ -12,26 +12,44 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
 요청 추적 열람, 증적 내보내기, 조작 기록 열람을 control 데이터 폴더의 추가 전용 HMAC 사슬(admin_audit.jsonl,
 키 keys/audit_hmac.json CTL-AUDIT-01, backend.common.audit_trail)에 남긴다. 같은 관리자가 같은 조건으로 1분 안에 다시 조회하면
 (화면의 주기 새로 고침) 한 번만 남긴다. 기록하지 못하면 조회·내보내기를 하지 않는다(503, 실패 시 닫힘).
-관리 API 정식 경로는 /admin/*(분석서 IF-API-03), /v1/* 는 같은 처리의 별칭이다(화면은 /v1/* 를 쓴다).
+관리 API 정식 경로는 /admin/*(분석서 IF-API-03, 결정 5), 옛 /v1/* 관리 경로는 같은 처리의 별칭이다.
 
-엔드포인트
-  GET  /v1/policy                              정책 묶음 보기(현재 판, 목적지 실효 상태)
-  POST /v1/destinations/{dest_id}/suspend      정지(관리자)
-  POST /v1/destinations/{dest_id}/resume       재개 요청 만들기(작성자) -> 승인 대기
-  GET  /v1/approvals                           재개 요청과 이력
-  POST /v1/approvals/{proposal_id}/approve     승인(작성자와 다른 관리자, 재개 전용 열쇠로 서명)
-  POST /v1/approvals/{proposal_id}/reject      거절
-  GET  /v1/verdicts, /v1/verdicts/{ref}        core 판정 기록 중계(읽기 전용)
-  GET  /v1/pathmon/{flow|requests|ohttp|rules|actions|alerts|delivery|live}, /v1/pathmon/requests/{ref}  pathmon 읽기 중계
+정책 변경(결정 4, FR-OPS-03, GOV-POL-01): control 은 초안 작성·차이 보기·2인 승인(작성자 ≠ 승인자)까지만 하고, 승인서는 승인 전용
+열쇠(keys/policy_approval_signing.json, POL-APPROVE-01)로만 서명한다(backend.control.policy_drafts). 정책 묶음 서명·배포는
+관리 PC 도구(lab.tools.policy, n2sf.ps1)가 승인된 초안만 받아 한다. control 은 적재한 묶음의 승인서 서명·결속(초안 해시,
+작성자 ≠ 승인자)을 다시 보고(rings/policy_approval.json), 맞지 않으면 이전 판을 유지하고 거부를 기록한다(NFR-AVL-03).
+적재한 판은 발행 번호마다 보존한다(GOV-POL-02, 데이터 폴더 policy_archive/).
+
+엔드포인트(정식 /admin/*, 별칭 /v1/*)
+  GET  /admin/policy                           정책 묶음 보기(현재 판, 목적지 실효 상태, 승인 목록 근거, 승인서 요약, 적재 상태·마지막 거부)
+  GET  /admin/policy/draft-template            초안 틀(지금 적재된 판의 초안 내용)
+  GET  /admin/policy/drafts                    정책 초안 목록(상태·차이)
+  POST /admin/policy/drafts                    초안 만들기: {"proposed": {...}, "reason", "origin": dashboard|tool} 또는
+                                               {"from_proposal": 경로 관제 제안 번호}(update_pin → 지금 판에서 핀만 바꾼 초안)
+  GET  /admin/policy/drafts/{draft_id}         초안 상세(요약, 내용, 승인서). 관리 PC 도구가 이것을 받아 서명한다
+  POST /admin/policy/drafts/{draft_id}/approve 승인(작성자와 다른 관리자, 승인 전용 열쇠로 승인서 서명)
+  POST /admin/policy/drafts/{draft_id}/reject  거절
+  GET  /admin/policy/versions                  적재한 판 이력(보존 여부). issue=N 이면 그 판의 서명 묶음, at=시각 이면 그때 적용된 판
+  GET  /admin/policy/scope/{scope_sha256}      보존한 범위표(scope.yaml) 내용
+  GET  /admin/dlp-scope                        검사 범위표 현황(FR-OPS-08): 칸별 상태·강도·근거, 상태별 칸 수, 묶음과의 판·해시 대조,
+                                               기본값 칸으로 판정된 건수(core /v1/scope-usage 위임 조회)
+  POST /admin/destinations/{dest_id}/suspend   정지(관리자)
+  POST /admin/destinations/{dest_id}/resume    재개 요청 만들기(작성자) -> 승인 대기
+  GET  /admin/approvals                        재개 요청과 이력
+  POST /admin/approvals/{proposal_id}/approve  승인(작성자와 다른 관리자, 재개 전용 열쇠로 서명)
+  POST /admin/approvals/{proposal_id}/reject   거절
+  GET  /admin/records, /admin/records/{ref}    core 판정 기록 중계(읽기 전용, 별칭 /v1/verdicts)
+  GET  /admin/pathmon/{flow|requests|ohttp|rules|actions|alerts|delivery|live}, /admin/pathmon/requests/{ref}  pathmon 읽기 중계
                                                (live 는 since·epoch·limit 증분 조회. 읽기 중계는 ETag·304, backend.common.conditional)
-  POST /v1/observations                        호스트 수집기가 시험 관측 기록을 올림
-  GET  /v1/observations                        시험 관측(배너 포함)
-  GET  /v1/experiments                         관측 시나리오·축소 실험 결과(docs/observation/*.json, 배너 포함, 읽기 전용)
-  GET  /admin/evidence/export (별칭 /v1/evidence/export)  증적 내보내기(FR-LOG-07). format=json|csv, since, until, recent.
+  POST /admin/observations                     호스트 수집기가 시험 관측 기록을 올림
+  GET  /admin/observations                     시험 관측(배너 포함)
+  GET  /admin/experiments                      관측 시나리오·축소 실험 결과(docs/observation/*.json, 배너 포함, 읽기 전용)
+  GET  /admin/evidence/export                  증적 내보내기(FR-LOG-07). format=json|csv, since, until, recent.
                                                통제 ID 별 건수·확인 상태·최근 사례·기록 위치, 묶음 해시(digest). 내려받기(attachment)
-  GET  /admin/audit (별칭 /v1/audit)            조작·조회 기록(최근 limit 건, kind 로 거르기)과 사슬 검증 결과
+  GET  /admin/audit                            조작·조회 기록(최근 limit 건, kind 로 거르기)과 사슬 검증 결과
   GET  /ui/admin/, /ui/pathctl/                관리 대시보드·경로 관제 화면(frontend/dist 정적 파일, N2SF_UI_DIR)
   GET  /healthz
+/admin/terminals(IF-API-03 단말)는 단말 신원·상태 사슬 작업(묶음 4)에서 더한다.
 """
 from __future__ import annotations
 
@@ -58,13 +76,16 @@ from backend.common.codes import CONFIRMED_CONTROLS, CONTROL_TBD, DICTIONARY_VER
 from backend.common.conditional import conditional_json
 from backend.common.observation import BANNER
 from backend.common.oidc import ADMIN_ROLE, AuthError, TokenVerifier
-from backend.common.policy import load_bundle
+from backend.common.policy import SCOPE_FILE, PolicyBundle, draft_content, load_bundle, scope_digest
+from backend.common.policy_draft import APPROVAL_TTL_SECONDS, DraftError
 from backend.common.schema import check as schema_check
 from backend.common.policy_live import BUNDLE_FILE, BundleWatcher, floor_path, status_mark
 from backend.common.service import MAX_BODY_BYTES, make_app
 from backend.common.webui import StaticUI
 from backend.control.approvals import Actor, ApprovalBook, ApprovalError, actor_ref
 from backend.control.observations import ObservationStore
+from backend.control.policy_drafts import DraftBook, PolicyArchive
+from backend.dlp.scope import ScopeError, load_scope
 from lab import config
 from lab.services.runtime import load_resume_ring, oidc_config
 from lab.store import load_ring, load_signing_key, read_json
@@ -80,6 +101,7 @@ QUERY_DEDUP_SECONDS = 60.0
 EXPORT_VERSION = "1"
 _recent_queries: dict[tuple, float] = {}
 _query_lock = threading.Lock()
+_noted_rejection: dict = {}
 
 
 def experiments_dir() -> Path:
@@ -91,10 +113,12 @@ def parts() -> dict:
     if not _parts:
         state = config.STATE_DIR
         ring = load_ring(state / "rings" / "policy.json")
-        bundle = load_bundle(read_json(state / "policy" / "policy_bundle.json"), ring)
+        approval_ring = load_ring(state / "rings" / config.APPROVAL_RING_FILE)  # 없으면 구성 실패(닫는 방향)
+        approval_key = load_signing_key(state / "keys" / config.APPROVAL_KEY_FILE)
+        bundle = load_bundle(read_json(state / "policy" / "policy_bundle.json"), ring, approval_ring)
         live = Path(config.POLICY_LIVE_DIR) if config.POLICY_LIVE_DIR else None
         data = Path(config.CONTROL_DATA)
-        watch = BundleWatcher(live / BUNDLE_FILE if live else None, ring, bundle, floor_path(data))
+        watch = BundleWatcher(live / BUNDLE_FILE if live else None, ring, bundle, floor_path(data), approval_ring=approval_ring)
         status_path = config.policy_status_path(Path(config.CORE_STATE) if config.CORE_STATE else None)
         if status_path is None:
             raise RuntimeError("N2SF_POLICY_STATUS_DIR 또는 N2SF_CORE_STATE 가 필요하다")
@@ -109,6 +133,8 @@ def parts() -> dict:
                               history_path=data / "approvals.jsonl", mark=status_mark(data), trail=trail),
             observations=ObservationStore(data / "observations.jsonl"),
             delegation_key=load_signing_key(state / "keys" / delegation.KEY_FILE),
+            drafts=DraftBook(policy=watch.current, directory=data / "policy_drafts", signer=lambda: approval_key, trail=trail),
+            archive=PolicyArchive(data / "policy_archive", SCOPE_FILE),
         )
     return _parts
 
@@ -127,15 +153,27 @@ def _trail() -> AuditTrail:
 
 
 def note_policy() -> None:
-    """운영 중 정책 판이 바뀌었으면(관리 PC 도구가 서명·배포) policy_loaded 한 행을 남긴다(정책 배포의 control 쪽 기록)."""
+    """운영 중 정책 판이 바뀌었으면(관리 PC 도구가 서명·배포) policy_loaded 한 행(초안 번호·범위표 해시 포함)을 남기고 그 판을
+    보존한다(GOV-POL-02). 적재에서 거부한 묶음이 새로 있으면 policy_rejected 한 행을 남긴다(NFR-AVL-03, 이전 판 유지)."""
     try:
-        b = parts()["watch"].current()
+        p = parts()
+        watch = p["watch"]
+        b = watch.current()
         trail = _trail()
+        rejection = watch.last_rejection
+        if rejection and _noted_rejection.get("at") != rejection.get("at"):
+            trail.append("policy_rejected", policy_version=b.policy_version, reject_kind=rejection.get("kind"),
+                         reason=rejection.get("reason"), file_sha256=rejection.get("file_sha256"), rejected_issue=rejection.get("issue"),
+                         rejected_policy_version=rejection.get("policy_version"), draft_id=rejection.get("draft_id"))
+            _noted_rejection.clear()
+            _noted_rejection.update(rejection)
         last = trail.rows(kinds=("policy_loaded",), limit=1)
         if last and last[0].get("bundle_hash") == b.bundle_hash:
             return
+        archived = p["archive"].keep(b) if "archive" in p else None
         trail.append("policy_loaded", policy_version=b.policy_version, issue=b.issue, bundle_hash=b.bundle_hash,
-                     signer_key_id=b.signer_key_id)
+                     signer_key_id=b.signer_key_id, bundle_version=b.bundle_version, draft_id=b.draft_id,
+                     scope_version=b.scope_version, scope_sha256=b.scope_sha256, archive_sha256=archived)
     except (TrailError, OSError, KeyError, ValueError):
         pass  # 조작이 아닌 관측 기록. 사슬이 깨졌으면 조작·조회가 따로 막힌다
 
@@ -183,7 +221,9 @@ def _admin(request: Request) -> JSONResponse | None:
 def _err(exc: Exception) -> JSONResponse:
     if isinstance(exc, AuthError):
         return JSONResponse({"error": {"code": "auth", "reason": exc.reason}}, status_code=401)
-    assert isinstance(exc, ApprovalError)
+    if isinstance(exc, TrailError):
+        return JSONResponse({"error": {"code": "audit_trail", "message": "조작 기록을 남기지 못해 처리하지 않는다"}}, status_code=503)
+    assert isinstance(exc, (ApprovalError, DraftError))
     return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status)
 
 
@@ -193,27 +233,289 @@ async def healthz():
     return {"ok": True, "policy_version": p["watch"].current().policy_version}
 
 
-@app.get("/v1/policy")
-async def policy(request: Request):
-    if (denied := _admin(request)) is not None:
-        return denied
-    p = parts()
-    b = p["watch"].current()
-    status = p["book"].destinations()
+def _approval_summary(approval: dict | None) -> dict | None:
+    """승인서 요약(서명 값은 빼고). 기준 판(provision)은 None."""
+    if not approval:
+        return None
+    keys = ("draft_id", "draft_hash", "base_issue", "base_policy_version", "author_ref", "approver_ref", "approved_at", "expires_at")
+    return {**{k: approval.get(k) for k in keys}, "key_id": (approval.get("sig") or {}).get("key_id")}
+
+
+def _policy_view(b: PolicyBundle, status: dict) -> dict:
+    nodes = {d.dest_id: dict(d.node_provenance) for d in b.destinations.values()}
     return {
         "policy_version": b.policy_version, "issue": b.issue, "scope_version": b.scope_version, "bundle_hash": b.bundle_hash,
-        "signer_key_id": b.signer_key_id,
+        "signer_key_id": b.signer_key_id, "bundle_version": b.bundle_version, "scope_sha256": b.scope_sha256,
+        "approval": _approval_summary(b.approval),
         "transport": {"mode": b.transport.get("mode"), "relays": b.transport.get("relays", []), "key_pins": b.transport.get("key_pins", []),
                       "padding": b.transport.get("padding"), "unencapsulated_response": b.transport.get("unencapsulated_response"),
                       "key_posting": {"on_mismatch": b.key_posting_action}},
         "experiments": b.experiments, "auto_rules": b.auto_rules,
         "destinations": [{"dest_id": d.dest_id, "xcert_dest_id": d.public_dest_id, "operator": d.operator, "grade_ceiling": str(d.grade_ceiling), "route": d.route,
                           "status": status.get(d.dest_id), "approved_node_kids": list(d.approved_node_kids),
-                          "approved_models": [{"model_id": m.model_id, "file_sha256": m.file_sha256} for m in d.approved_models]}
+                          "approved_nodes": [{"kid": kid, "provenance": prov.to_dict() if (prov := nodes[d.dest_id].get(kid)) else None}
+                                             for kid in d.approved_node_kids],
+                          "approved_models": [{"model_id": m.model_id, "file_sha256": m.file_sha256, "deepprove_commitment": m.deepprove_commitment,
+                                               "provenance": m.provenance.to_dict() if m.provenance else None} for m in d.approved_models]}
                          for d in b.destinations.values()],
     }
 
 
+@app.get("/admin/policy")
+@app.get("/v1/policy")
+async def policy(request: Request):
+    if (denied := _admin(request)) is not None:
+        return denied
+    note_policy()
+    p = parts()
+    b = p["watch"].current()
+    return {**_policy_view(b, p["book"].destinations()), "loader": p["watch"].status()}
+
+
+async def _json_object(request: Request) -> dict:
+    raw = await request.body()
+    body = json.loads(raw) if raw else {}
+    if not isinstance(body, dict):
+        raise ValueError("JSON 객체가 아님")
+    return body
+
+
+async def _pin_proposal(proposal_id: int) -> dict:
+    """경로 관제(pathmon)의 핀 갱신 제안(update_pin)을 읽는다. 공개 값(key_id·키 설정 SHA-256)만 담는다."""
+    if not config.PATHMON_URL:
+        raise DraftError("proposal", "경로 관제(pathmon) 주소가 없다", 502)
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await safe_http.arequest(client, "GET", f"{config.PATHMON_URL.rstrip('/')}/v1/actions")
+        data = r.json()
+    except (httpx.HTTPError, ValueError, safe_http.UnsafeResponse) as exc:
+        raise DraftError("proposal", "경로 관제(pathmon)에서 제안을 읽지 못했다", 502) from exc
+    for prop in (data.get("proposals") or []) if isinstance(data, dict) else []:
+        if isinstance(prop, dict) and prop.get("proposal_id") == proposal_id:
+            detail = prop.get("detail") or {}
+            if prop.get("kind") != "update_pin" or not isinstance(prop.get("dest_id"), str) or not isinstance(detail.get("key_id"), int) \
+                    or not _hex64(str(detail.get("config_sha256", ""))):
+                raise DraftError("proposal", "핀 갱신(update_pin) 제안이 아니다", 409)
+            return prop
+    raise DraftError("proposal", "없는 경로 관제 제안", 404)
+
+
+@app.get("/admin/policy/draft-template")
+@app.get("/v1/policy/draft-template")
+async def policy_draft_template(request: Request):
+    """초안 틀: 지금 적재된 판의 초안 내용(발행 번호·승인서·서명 뺀 것). 화면 편집기가 이것에서 시작한다."""
+    if (denied := _admin(request)) is not None:
+        return denied
+    b = parts()["watch"].current()
+    return {"base_issue": b.issue, "base_policy_version": b.policy_version, "proposed": draft_content(b.signed_doc)}
+
+
+@app.get("/admin/policy/drafts")
+@app.get("/v1/policy/drafts")
+async def policy_drafts(request: Request):
+    if (denied := _admin(request)) is not None:
+        return denied
+    note_policy()
+    p = parts()
+    b = p["watch"].current()
+    try:
+        drafts = p["drafts"].list()
+    except (TrailError, OSError) as exc:
+        return _err(TrailError(str(exc)))
+    return {"drafts": drafts, "base": {"issue": b.issue, "policy_version": b.policy_version}, "approval_ttl_seconds": APPROVAL_TTL_SECONDS}
+
+
+@app.post("/admin/policy/drafts")
+@app.post("/v1/policy/drafts")
+async def create_policy_draft(request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    try:
+        body = await _json_object(request)
+        note_policy()
+        drafts = parts()["drafts"]
+        reason = str(body.get("reason") or "")[:200]
+        if "from_proposal" in body:
+            pid = body["from_proposal"]
+            if not isinstance(pid, int) or isinstance(pid, bool) or pid < 1:
+                raise ValueError("제안 번호")
+            prop = await _pin_proposal(pid)
+            view = drafts.create_pin_update(actor, prop["dest_id"], prop["detail"]["key_id"], prop["detail"]["config_sha256"],
+                                            proposal_id=pid, reason=reason)
+        else:
+            origin = body.get("origin", "dashboard")
+            if origin not in ("dashboard", "tool"):
+                raise ValueError("초안 출처")
+            view = drafts.create(actor, body.get("proposed"), reason=reason, origin=origin)
+        return JSONResponse({"draft": view}, status_code=201)
+    except (DraftError, TrailError) as exc:
+        return _err(exc)
+    except (ValueError, TypeError, KeyError):
+        return JSONResponse({"error": {"code": "bad_request", "message": "초안 요청 형식이 틀렸다"}}, status_code=400)
+
+
+def _draft_id_ok(draft_id: str) -> bool:
+    return 5 <= len(draft_id) <= 9 and draft_id[0] == "D" and draft_id[1:].isdigit()
+
+
+@app.get("/admin/policy/drafts/{draft_id}")
+@app.get("/v1/policy/drafts/{draft_id}")
+async def policy_draft(draft_id: str, request: Request):
+    if (denied := _admin(request)) is not None:
+        return denied
+    if not _draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    note_policy()
+    try:
+        return parts()["drafts"].get(draft_id)
+    except (DraftError, TrailError) as exc:
+        return _err(exc)
+
+
+@app.post("/admin/policy/drafts/{draft_id}/approve")
+@app.post("/v1/policy/drafts/{draft_id}/approve")
+async def approve_policy_draft(draft_id: str, request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if not _draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    note_policy()
+    try:
+        return {"draft": parts()["drafts"].approve(actor, draft_id)}
+    except (DraftError, TrailError) as exc:
+        return _err(exc)
+
+
+@app.post("/admin/policy/drafts/{draft_id}/reject")
+@app.post("/v1/policy/drafts/{draft_id}/reject")
+async def reject_policy_draft(draft_id: str, request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if not _draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    try:
+        body = await _json_object(request)
+        return {"draft": parts()["drafts"].reject(actor, draft_id, str(body.get("reason") or ""))}
+    except (DraftError, TrailError) as exc:
+        return _err(exc)
+    except (ValueError, TypeError):
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+
+
+def _version_rows() -> list[dict]:
+    """적재 기록(policy_loaded)에서 판 이력. 같은 발행 번호는 처음 적재한 행만."""
+    p = parts()
+    archive: PolicyArchive = p["archive"]
+    out: dict[int, dict] = {}
+    for r in _trail().rows(kinds=("policy_loaded",)):
+        issue = r.get("issue")
+        if not isinstance(issue, int) or issue in out:
+            continue
+        doc = archive.read(issue)
+        approval = _approval_summary((doc or {}).get("approval"))
+        out[issue] = {"issue": issue, "policy_version": r.get("policy_version"), "bundle_hash": r.get("bundle_hash"),
+                      "bundle_version": r.get("bundle_version") or (doc or {}).get("bundle_version"), "loaded_at": r.get("ts"),
+                      "draft_id": r.get("draft_id"), "scope_version": r.get("scope_version") or (doc or {}).get("scope_version"),
+                      "scope_sha256": r.get("scope_sha256"), "archived": doc is not None,
+                      "scope_archived": archive.has_scope(r.get("scope_sha256")),
+                      "author_ref": (approval or {}).get("author_ref"), "approver_ref": (approval or {}).get("approver_ref")}
+    return sorted(out.values(), key=lambda v: v["issue"], reverse=True)
+
+
+@app.get("/admin/policy/versions")
+@app.get("/v1/policy/versions")
+async def policy_versions(request: Request):
+    """정책 판 이력(GOV-POL-02). issue=N 이면 그 판의 서명 묶음 그대로, at=시각 이면 그때 적용 중이던 판, policy_version 으로 거르기."""
+    if (denied := _admin(request)) is not None:
+        return denied
+    note_policy()
+    q = request.query_params
+    try:
+        rows = _version_rows()
+        if q.get("issue") is not None:
+            issue = int(q["issue"])
+            row = next((v for v in rows if v["issue"] == issue), None)
+            doc = parts()["archive"].read(issue)
+            if row is None or doc is None:
+                return JSONResponse({"error": "not_found"}, status_code=404)
+            return {"version": row, "bundle": doc}
+        if q.get("at") is not None:
+            at = _float_param(q["at"])
+            row = next((v for v in sorted(rows, key=lambda v: v["loaded_at"] or 0, reverse=True) if (v["loaded_at"] or 0) <= (at or 0)), None)
+            return {"at": at, "version": row}
+        version = q.get("policy_version")
+        if version is not None:
+            rows = [v for v in rows if v["policy_version"] == version[:80]]
+        return {"count": len(rows), "versions": rows[:200]}
+    except (TrailError, OSError) as exc:
+        return _err(TrailError(str(exc)))
+    except ValueError:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+
+
+@app.get("/admin/policy/scope/{scope_sha256}")
+@app.get("/v1/policy/scope/{scope_sha256}")
+async def policy_scope_archived(scope_sha256: str, request: Request):
+    if (denied := _admin(request)) is not None:
+        return denied
+    text = parts()["archive"].scope_text(scope_sha256)
+    if text is None:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return {"scope_sha256": scope_sha256, "scope_yaml": text}
+
+
+def _scope_titles() -> dict[str, str]:
+    import yaml
+
+    raw = yaml.safe_load(SCOPE_FILE.read_text(encoding="utf-8"))
+    return {str(it["item"]): str(it.get("title", "")) for it in raw.get("items", [])}
+
+
+@app.get("/admin/dlp-scope")
+@app.get("/v1/dlp-scope")
+async def dlp_scope(request: Request):
+    """검사 범위표 현황(FR-OPS-08): 칸별 상태(filled·default·fixed·na)·강도·근거, 상태별 칸 수, 정책 묶음과의 판·해시 대조,
+    기본값 칸으로 판정된 건수(core 판정 기록 색인 집계). core 에 닿지 않으면 건수 없이 표만 준다(usage_error)."""
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    q = request.query_params
+    try:
+        since, until = _float_param(q.get("since")), _float_param(q.get("until"))
+    except ValueError:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    try:
+        scope = load_scope(SCOPE_FILE)
+        digest = scope_digest(SCOPE_FILE)
+        titles = _scope_titles()
+    except (ScopeError, OSError, ValueError):
+        return JSONResponse({"error": {"code": "scope", "message": "범위표를 읽지 못했다"}}, status_code=500)
+    b = parts()["watch"].current()
+    params = {k: v for k, v in {"since": since, "until": until}.items() if v is not None}
+    status, usage = await _core_data(actor, "/v1/scope-usage", params)
+    usage_ok = status == 200 and usage is not None
+    by_cell = (usage or {}).get("by_cell", {}) if usage_ok else {}
+    cells = [{"item": c.item, "target": c.target, "status": c.status, "apply": c.apply, "threshold": c.threshold, "basis": c.basis,
+              "defaults_used": int(by_cell.get(c.key, 0)) if usage_ok else None}
+             for c in sorted(scope.cells.values(), key=lambda c: (list(titles).index(c.item) if c.item in titles else 99, c.target))]
+    return {
+        "scope_version": scope.version, "approved_by": scope.approved_by, "scope_sha256": digest,
+        "bundle": {"policy_version": b.policy_version, "scope_version": b.scope_version, "scope_sha256": b.scope_sha256},
+        "matches": {"version": scope.version == b.scope_version, "sha256": None if b.scope_sha256 is None else digest == b.scope_sha256},
+        "counts": scope.counts(), "items": [{"item": k, "title": v} for k, v in titles.items()], "cells": cells,
+        "usage": {k: usage.get(k) for k in ("records", "with_defaults", "by_cell", "by_scope_version", "since", "until")} if usage_ok and usage else None,
+        "usage_error": None if usage_ok else "upstream_unavailable",
+    }
+
+
+@app.post("/admin/destinations/{dest_id}/suspend")
 @app.post("/v1/destinations/{dest_id}/suspend")
 async def suspend(dest_id: str, request: Request):
     try:
@@ -223,6 +525,7 @@ async def suspend(dest_id: str, request: Request):
         return _err(exc)
 
 
+@app.post("/admin/destinations/{dest_id}/resume")
 @app.post("/v1/destinations/{dest_id}/resume")
 async def resume(dest_id: str, request: Request):
     try:
@@ -236,6 +539,7 @@ async def resume(dest_id: str, request: Request):
         return JSONResponse({"error": "bad_request"}, status_code=400)
 
 
+@app.get("/admin/approvals")
 @app.get("/v1/approvals")
 async def approvals(request: Request):
     if (denied := _admin(request)) is not None:
@@ -244,6 +548,7 @@ async def approvals(request: Request):
     return {"proposals": sorted(book.proposals.values(), key=lambda p: p["proposal_id"]), "history": book.history[-200:]}
 
 
+@app.post("/admin/approvals/{proposal_id}/approve")
 @app.post("/v1/approvals/{proposal_id}/approve")
 async def approve(proposal_id: int, request: Request):
     try:
@@ -252,6 +557,7 @@ async def approve(proposal_id: int, request: Request):
         return _err(exc)
 
 
+@app.post("/admin/approvals/{proposal_id}/reject")
 @app.post("/v1/approvals/{proposal_id}/reject")
 async def reject(proposal_id: int, request: Request):
     try:
@@ -452,6 +758,7 @@ def _pathmon_params(view: str, query) -> dict:
     return out
 
 
+@app.get("/admin/pathmon/{view}")
 @app.get("/v1/pathmon/{view}")
 async def pathmon_view(view: str, request: Request):
     """pathmon 읽기 API 를 관리망으로 중계한다(경계 VM 내부 8086 을 바깥에 열지 않는다)."""
@@ -463,6 +770,7 @@ async def pathmon_view(view: str, request: Request):
     return await _get(config.PATHMON_URL, f"/v1/{view}", _pathmon_params(view, request.query_params), request=conditional)
 
 
+@app.get("/admin/pathmon/requests/{request_ref}")
 @app.get("/v1/pathmon/requests/{request_ref}")
 async def pathmon_trace(request_ref: str, request: Request):
     actor, denied = _admin_actor(request)
@@ -476,6 +784,7 @@ async def pathmon_trace(request_ref: str, request: Request):
     return await _get(config.PATHMON_URL, f"/v1/requests/{request_ref}")
 
 
+@app.post("/admin/observations")
 @app.post("/v1/observations")
 async def upload_observations(request: Request):
     if (denied := _admin(request)) is not None:
@@ -494,6 +803,7 @@ async def upload_observations(request: Request):
     return {"accepted": accepted, "rejected": rejected}
 
 
+@app.get("/admin/observations")
 @app.get("/v1/observations")
 async def observations(request: Request, observer: str | None = None, limit: int = 200):
     if (denied := _admin(request)) is not None:
@@ -501,6 +811,7 @@ async def observations(request: Request, observer: str | None = None, limit: int
     return parts()["observations"].view(observer, limit)
 
 
+@app.get("/admin/experiments")
 @app.get("/v1/experiments")
 async def experiments(request: Request):
     """testkit/observation 이 남긴 결과 JSON 을 그대로 보여 준다(실험자 전용, 원문 없음). 없는 결과는 빠진다."""

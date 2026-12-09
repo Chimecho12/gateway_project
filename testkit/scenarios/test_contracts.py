@@ -56,8 +56,9 @@ def test_ct01_schema_versions_are_published():
     assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
     assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "5" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"
+    assert v["policy_bundle"] == "6" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D3: 근거·승인서
     assert v["evidence_export"] == "1" and v["admin_audit_row"] == "1"  # D2: 증적 내보내기, 조작·조회 기록
+    assert v["policy_approval"] == "1" and v["policy_draft"] == "1"  # D3: 2인 승인서, 초안 요약
 
 
 def test_ct02_code_dictionary_fills_only_confirmed_controls():
@@ -259,7 +260,7 @@ def test_ks01_each_service_directory_holds_only_its_own_keys(state):
     assert _private_ids(state / "terminal") == {"user-001"}
     assert _private_ids(state / "issuer") == {"TEST-ISSUER-01"}
     assert _private_ids(state / "admin") == {"POL-ADMIN-01"}
-    assert _private_ids(state / "control") == {"CTL-DELEG-01", "POL-RESUME-01"}  # 묶음 서명 열쇠는 control 에 없다(R2-M4)
+    assert _private_ids(state / "control") == {"CTL-DELEG-01", "POL-RESUME-01", "POL-APPROVE-01"}  # 묶음 서명 열쇠는 control 에 없다(R2-M4). 2인 승인서 열쇠만(D3)
     for area in ("core", "pathmon", "control"):
         assert [r["key_id"] for r in read_json(state / area / "rings" / config.RESUME_RING_FILE)] == ["POL-RESUME-01"]
     master = read_json(state / "core" / "keys" / "hmac_key.json")["key"]

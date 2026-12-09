@@ -1,10 +1,11 @@
 # control — 관리 제어(8087, 관리망 n2sf-mgmt + 경계 내부망 zone_b)
 
-정책 보기, 목적지 정지·재개, 판정 기록·경로 관제 중계, 시험 관측 보관을 맡는다. 모든 관리 API 는 Keycloak(또는 시험 발급자) 토큰의 `n2sf-admin` 역할을 요구하고, 망 배치로 관리망에서만 닿는다(E07). 외부 VM(relay, node)은 제어하지 않는다(FR-OPS-06).
+정책 보기, 정책 초안·차이 보기·2인 승인(서명·배포는 관리 PC 도구), 정책 판 보존, 검사 범위표 현황, 목적지 정지·재개, 판정 기록·경로 관제 중계, 시험 관측 보관을 맡는다. 모든 관리 API 는 Keycloak(또는 시험 발급자) 토큰의 `n2sf-admin` 역할을 요구하고, 망 배치로 관리망에서만 닿는다(E07). 외부 VM(relay, node)은 제어하지 않는다(FR-OPS-06).
 
 | 파일 | 내용 |
 |---|---|
 | `approvals.py` | `ApprovalBook`은 역할을 확인해 정지·재개 요청·승인을 처리한다. 같은 계정의 승인은 GOV-POL-01로 거부한다. 요청과 승인은 control에서 확인하고 상태 항목에는 control의 재개 전용 서명이 들어간다. 이력은 JSONL로 남는다 |
+| `policy_drafts.py` | `DraftBook`: 정책 초안(쓰기 한 번 파일 + 조작 기록 행)·차이·2인 승인(GOV-POL-01). 승인하면 근거 칸을 채우고 승인 전용 열쇠(POL-APPROVE-01)로 승인서를 서명한다. 적재 기록으로 배포됨·지난 판·적재 거부를 정한다. `PolicyArchive`: 적재한 서명 묶음과 그때 범위표를 판마다 보존(GOV-POL-02) |
 | `observations.py` | 시험 관측 v1 필드만 남기고(`clean`) 중복을 걸러 보관. 보기에는 "실제 운영에서는 볼 수 없음" 배너 |
 | `lab/services/control_app.py` | HTTP 서비스 |
 
@@ -12,9 +13,18 @@
 
 ## API(모두 `authorization: Bearer <토큰>`, `/healthz` 만 예외)
 
+관리 API 의 정본 경로는 `/admin/*` 이고, 아래 `/v1/*` 경로는 같은 처리의 옛 별칭으로 남긴다(결정 5). 새 화면은 `/admin/*` 를 부른다.
+
 | 메서드 | 경로 | 역할 | 설명 |
 |---|---|---|---|
-| GET | `/v1/policy` | admin | 정책 판, 범위표 판, 묶음 해시, 서명 키, 전송 정책, 실험 정책, 자동 규칙, 목적지(등급 상한, 상태, 승인 노드 키·모델 해시) |
+| GET | `/admin/policy`(`/v1/policy`) | admin | 정책 판·발행 번호·묶음 판, 범위표 판·해시, 묶음 해시, 서명 키, 2인 승인서 요약, 전송 정책, 실험 정책, 자동 규칙, 목적지(등급 상한, 상태, 승인 노드 키·모델 해시와 근거), 적재 상태(`loader`: 거부 수, 마지막 거부) |
+| GET | `/admin/policy/draft-template` | admin | 지금 적재된 판의 초안 내용(발행 번호·승인서·서명 뺀 것) |
+| GET·POST | `/admin/policy/drafts` | admin | 초안 목록 / 초안 만들기 `{"proposed", "reason", "origin"}` 또는 경로 관제 핀 갱신 제안에서 `{"from_proposal": N}` → 201 |
+| GET | `/admin/policy/drafts/{id}` | admin | 초안 요약·내용·승인서(관리 PC 도구가 받아 서명) |
+| POST | `/admin/policy/drafts/{id}/approve`, `/reject` | admin | 승인(작성자와 다른 계정만, 403 `GOV-POL-01`, 바탕 판이 바뀌면 409 `stale`) / 거절 |
+| GET | `/admin/policy/versions?issue=N\|at=시각\|policy_version=V` | admin | 적재한 판 이력, 그 판의 서명 묶음 그대로(GOV-POL-02) |
+| GET | `/admin/policy/scope/{sha256}` | admin | 그 판이 묶은 범위표 원문(YAML) |
+| GET | `/admin/dlp-scope` | admin | 검사 범위표 현황(FR-OPS-08): 칸 상태·칸 수·묶음 대조·기본값 칸 판정 건수(core `/v1/scope-usage` 위임 조회) |
 | POST | `/v1/destinations/{dest_id}/suspend` | admin | 수동 정지 |
 | POST | `/v1/destinations/{dest_id}/resume` | user 또는 admin | 재개 요청 `{"reason": "..."}` → 202 `proposal_id`(작성자) |
 | GET | `/v1/approvals` | admin | 재개 요청과 승인 이력 |
@@ -36,4 +46,4 @@ N2SF_STATE=state/control N2SF_POLICY_LIVE_DIR=state/policy_live N2SF_CONTROL_DAT
   N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_PATHMON_URL=http://127.0.0.1:8086 python -m uvicorn lab.services.control_app:app --port 8087
 ```
 
-정책 서명 키는 `state/admin/keys/policy_signing.json`(또는 `N2SF_POLICY_SIGNING_KEY`)에서 읽는다. 시험: `test_path_control.py`(CT01~CT03, PC02), `test_frontend.py`(UI02~UI05: 정적 파일·경로 순회·실험 결과 API).
+control 에는 정책 묶음 서명 키가 없다(R2-M4). 2인 승인서는 `state/control/keys/policy_approval_signing.json`(POL-APPROVE-01)으로 서명하고, 관리 PC 도구(`lab.tools.policy sign`, `n2sf.ps1 policy-sign`)가 그 승인서와 내용 해시를 확인한 뒤에만 `state/admin/keys/policy_signing.json` 으로 묶음을 서명한다. 시험: `test_policy_flow.py`(PF01~PF12). 시험: `test_path_control.py`(CT01~CT03, PC02), `test_frontend.py`(UI02~UI05: 정적 파일·경로 순회·실험 결과 API).

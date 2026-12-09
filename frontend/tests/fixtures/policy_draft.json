@@ -1,0 +1,185 @@
+{
+  "draft": {
+    "draft_version": "1",
+    "draft_id": "D0002",
+    "status": "approved",
+    "created_at": 1796845790.136,
+    "author_ref": "e71552c44e98c18e",
+    "origin": "dashboard",
+    "proposal_id": null,
+    "reason": "평문 허용 비교 실험",
+    "base_issue": 2,
+    "base_policy_version": "p-2026-12-04-lab-1-gpt2",
+    "policy_version": "p-2026-12-04-lab-1-gpt2-plain",
+    "scope_version": "s-2026-12-04-test",
+    "proposed_hash": "da82e66d59bb8db50a4ff1c3ec0cb5952012c496e5374f17aea8d37d22a9bdc9",
+    "draft_hash": "da82e66d59bb8db50a4ff1c3ec0cb5952012c496e5374f17aea8d37d22a9bdc9",
+    "changes": [
+      {
+        "path": "policy_version",
+        "change": "changed",
+        "before": "\"p-2026-12-04-lab-1-gpt2\"",
+        "after": "\"p-2026-12-04-lab-1-gpt2-plain\""
+      },
+      {
+        "path": "transport.mode",
+        "change": "changed",
+        "before": "\"ohttp_required\"",
+        "after": "\"plain_allowed\""
+      }
+    ],
+    "changes_total": 2,
+    "approver_ref": "9687de9a1b877d93",
+    "decided_at": 1796845790.157,
+    "decision_reason": null,
+    "expires_at": 1796932190,
+    "approval_key_id": "POL-APPROVE-01",
+    "deployed_issue": null,
+    "loaded_at": null
+  },
+  "proposed": {
+    "typ": "n2sf-policy-bundle",
+    "bundle_version": "6",
+    "policy_version": "p-2026-12-04-lab-1-gpt2-plain",
+    "scope_version": "s-2026-12-04-test",
+    "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842",
+    "description": "실험 정책 판(gpt2). 관리 PC 도구(lab/tools/policy.py)가 2인 승인 뒤 서명했다.",
+    "transport": {
+      "mode": "plain_allowed",
+      "relays": [
+        {
+          "relay_id": "relay-lab-1",
+          "operator": "중계 사업자(시험)",
+          "role": "ohttp_relay"
+        }
+      ],
+      "key_pins": [
+        {
+          "dest_id": "ext-ai",
+          "key_id": 1,
+          "config_sha256": "a359c0a7a344b36217bdec1648f9ffdf5e86bf703c153adcb7e346bcae82d986"
+        }
+      ],
+      "padding": {
+        "enabled": false,
+        "bucket_bytes": 1024
+      },
+      "unencapsulated_response": "discard",
+      "key_posting": {
+        "on_mismatch": "warn"
+      }
+    },
+    "destinations": [
+      {
+        "dest_id": "ext-ai",
+        "xcert_dest_id": "node-01",
+        "operator": "외부 AI 사업자(시험)",
+        "description": "기관 밖 공개 등급 AI(OHTTP 경유)",
+        "grade_ceiling": "O",
+        "status": "active",
+        "route": "ohttp",
+        "request_models": [
+          "ext-ai"
+        ],
+        "approved_node_kids": [
+          "NODE-EXT-01"
+        ],
+        "node_provenance": {
+          "NODE-EXT-01": {
+            "source": "실습 프로비저닝이 만든 외부 노드 증거 키(NODE-EXT-01)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
+        },
+        "approved_models": [
+          {
+            "model_id": "mock-llm-1",
+            "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a",
+            "deepprove_commitment": null,
+            "provenance": {
+              "source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)",
+              "registered_by": "provision",
+              "approved_by": "provision",
+              "approved_in": "provision"
+            }
+          },
+          {
+            "model_id": "gpt2",
+            "file_sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+            "deepprove_commitment": null,
+            "provenance": {
+              "source": "공개 모델 GPT-2 124M(openai-community/gpt2@607a30d783df) 고정 리비전 가중치 파일 SHA-256",
+              "registered_by": "4df75f37dfbc569c",
+              "approved_by": "1838734bf1955115",
+              "approved_in": "D0001"
+            }
+          }
+        ]
+      },
+      {
+        "dest_id": "int-ai",
+        "operator": "기관 내부 AI(가정)",
+        "description": "기관 내부 민감 등급 AI(내부망 직접)",
+        "grade_ceiling": "S",
+        "status": "active",
+        "route": "internal",
+        "request_models": [
+          "int-ai"
+        ],
+        "approved_node_kids": [
+          "NODE-INT-01"
+        ],
+        "node_provenance": {
+          "NODE-INT-01": {
+            "source": "실습 프로비저닝이 만든 내부 노드 증거 키(NODE-INT-01)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
+        },
+        "approved_models": [
+          {
+            "model_id": "mock-llm-1",
+            "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a",
+            "deepprove_commitment": null,
+            "provenance": {
+              "source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)",
+              "registered_by": "provision",
+              "approved_by": "provision",
+              "approved_in": "provision"
+            }
+          }
+        ]
+      }
+    ],
+    "auto_rules": {
+      "suspend_on": [
+        "D-FNO",
+        "D-DRF"
+      ]
+    },
+    "experiments": {
+      "ohttp_only": false,
+      "current_certificate": false,
+      "api_key_in_capsule": false
+    }
+  },
+  "approval": {
+    "typ": "n2sf-policy-approval",
+    "approval_version": "1",
+    "draft_id": "D0002",
+    "draft_hash": "da82e66d59bb8db50a4ff1c3ec0cb5952012c496e5374f17aea8d37d22a9bdc9",
+    "base_issue": 2,
+    "base_policy_version": "p-2026-12-04-lab-1-gpt2",
+    "policy_version": "p-2026-12-04-lab-1-gpt2-plain",
+    "author_ref": "e71552c44e98c18e",
+    "approver_ref": "9687de9a1b877d93",
+    "approved_at": 1796845790,
+    "expires_at": 1796932190,
+    "sig": {
+      "key_id": "POL-APPROVE-01",
+      "value": "EV3i9mJ5pglAYduFA/Xui07yc8U9IVpNxZSi5RcMq4W9HLzMYfbjGzXl0W6zfrEdROatunpr2TbZTLFcC2HJAQ=="
+    }
+  }
+}

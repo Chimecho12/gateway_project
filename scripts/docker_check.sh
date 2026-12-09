@@ -114,8 +114,9 @@ admin_mounts=$(for c in $IDS; do docker inspect -f '{{range .Mounts}}{{.Source}}
 step "정책 묶음 서명 열쇠·발급자 열쇠를 붙인 컨테이너 없음($admin_mounts)" "$admin_mounts"
 docker exec "$CONTROL_ID" python3 -c "
 import os, sys
-sys.exit(0 if os.path.exists('/state/keys/resume_signing.json') and not os.path.exists('/state/keys/policy_signing.json') else 1)"
-step "control 은 재개 전용 열쇠만 가짐" $?
+sys.exit(0 if all(os.path.exists('/state/keys/' + k) for k in ('resume_signing.json', 'policy_approval_signing.json'))
+         and not os.path.exists('/state/keys/policy_signing.json') else 1)"
+step "control 은 재개·승인서 전용 열쇠만 가짐(정책 묶음 서명 열쇠 없음, 결정 4)" $?
 docker exec "$CONTROL_ID" python3 -c "
 from pathlib import Path
 assert not any(Path('/app', name).exists() for name in (

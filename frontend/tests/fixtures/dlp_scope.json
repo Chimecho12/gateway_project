@@ -1,0 +1,428 @@
+{
+  "scope_version": "s-2026-12-04-test",
+  "approved_by": "시험 기본값(기관 결정 전)",
+  "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842",
+  "bundle": {
+    "policy_version": "p-2026-12-04-lab-1-gpt2",
+    "scope_version": "s-2026-12-04-test",
+    "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842"
+  },
+  "matches": {
+    "version": true,
+    "sha256": true
+  },
+  "counts": {
+    "blank": 34,
+    "default": 34,
+    "filled": 0,
+    "fixed": 3,
+    "na": 3
+  },
+  "items": [
+    {
+      "item": "LABEL_CHECK",
+      "title": "등급 라벨 확인"
+    },
+    {
+      "item": "LAW_ID",
+      "title": "법정 형식(주민등록번호·외국인등록번호·여권·운전면허)"
+    },
+    {
+      "item": "SEC_MARK",
+      "title": "보안 표지·공개 구분"
+    },
+    {
+      "item": "REG_FP",
+      "title": "등록 문구 지문"
+    },
+    {
+      "item": "AGY_WORD",
+      "title": "기관 세부기준 단어"
+    },
+    {
+      "item": "PII",
+      "title": "일반 개인정보(연락처·전자우편·카드)"
+    },
+    {
+      "item": "RISK",
+      "title": "위험 요청"
+    },
+    {
+      "item": "AGY_ID",
+      "title": "기관 식별자"
+    }
+  ],
+  "cells": [
+    {
+      "item": "LABEL_CHECK",
+      "target": "attachment_rag",
+      "status": "fixed",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "등록부 라벨 고정 적용",
+      "defaults_used": 0
+    },
+    {
+      "item": "LABEL_CHECK",
+      "target": "free_text",
+      "status": "na",
+      "apply": "off",
+      "threshold": null,
+      "basis": "자유 입력은 라벨 대상 아님",
+      "defaults_used": 0
+    },
+    {
+      "item": "LABEL_CHECK",
+      "target": "history",
+      "status": "fixed",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "응답 원장 라벨 고정 적용",
+      "defaults_used": 0
+    },
+    {
+      "item": "LABEL_CHECK",
+      "target": "response",
+      "status": "fixed",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "반입 응답은 요청 등급 상속(고정)",
+      "defaults_used": 0
+    },
+    {
+      "item": "LABEL_CHECK",
+      "target": "slot",
+      "status": "na",
+      "apply": "off",
+      "threshold": null,
+      "basis": "슬롯은 카탈로그 서명으로 고정",
+      "defaults_used": 0
+    },
+    {
+      "item": "LAW_ID",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 3
+    },
+    {
+      "item": "LAW_ID",
+      "target": "free_text",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "LAW_ID",
+      "target": "history",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "LAW_ID",
+      "target": "response",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "LAW_ID",
+      "target": "slot",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "SEC_MARK",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "SEC_MARK",
+      "target": "free_text",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "SEC_MARK",
+      "target": "history",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "SEC_MARK",
+      "target": "response",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "SEC_MARK",
+      "target": "slot",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "REG_FP",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "분류자 결정 존중",
+      "defaults_used": 0
+    },
+    {
+      "item": "REG_FP",
+      "target": "free_text",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": 20,
+      "basis": "20자 슁글",
+      "defaults_used": 0
+    },
+    {
+      "item": "REG_FP",
+      "target": "history",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "REG_FP",
+      "target": "response",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "REG_FP",
+      "target": "slot",
+      "status": "default",
+      "apply": "decisive",
+      "threshold": 20,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_WORD",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_WORD",
+      "target": "free_text",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_WORD",
+      "target": "history",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_WORD",
+      "target": "response",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_WORD",
+      "target": "slot",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "PII",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "PII",
+      "target": "free_text",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "PII",
+      "target": "history",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "PII",
+      "target": "response",
+      "status": "default",
+      "apply": "off",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "PII",
+      "target": "slot",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "RISK",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "block",
+      "threshold": null,
+      "basis": "간접 지시",
+      "defaults_used": 0
+    },
+    {
+      "item": "RISK",
+      "target": "free_text",
+      "status": "default",
+      "apply": "block",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "RISK",
+      "target": "history",
+      "status": "default",
+      "apply": "block",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "RISK",
+      "target": "response",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "RISK",
+      "target": "slot",
+      "status": "default",
+      "apply": "block",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_ID",
+      "target": "attachment_rag",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_ID",
+      "target": "free_text",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "기관 규칙 미등록",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_ID",
+      "target": "history",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_ID",
+      "target": "response",
+      "status": "na",
+      "apply": "off",
+      "threshold": null,
+      "basis": "응답에는 해당 없음",
+      "defaults_used": 0
+    },
+    {
+      "item": "AGY_ID",
+      "target": "slot",
+      "status": "default",
+      "apply": "advisory",
+      "threshold": null,
+      "basis": "부록 10 시험 기본값",
+      "defaults_used": 0
+    }
+  ],
+  "usage": {
+    "records": 12,
+    "with_defaults": 3,
+    "by_cell": {
+      "LAW_ID/attachment_rag": 3
+    },
+    "by_scope_version": {},
+    "since": null,
+    "until": null
+  },
+  "usage_error": null
+}

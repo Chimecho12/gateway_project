@@ -1,4 +1,4 @@
-// 화면이 쓰는 유일한 HTTP 경로. control(관리망) 또는 pathmon 의 /v1/* 만 부른다.
+// 화면이 쓰는 유일한 HTTP 경로. control(관리망) 관리 API /admin/*(정본) 또는 /v1/*(옛 경로·pathmon 중계)만 부른다.
 // 응답은 JSON 으로만 읽고(HTML 로 해석하지 않음), 원문·식별자 원값 필드가 하나라도 있으면 그리지 않는다.
 import { clearToken, getToken } from "./auth";
 
@@ -100,7 +100,7 @@ export function apiGetConditional<T>(path: string, etag: string | null, signal?:
 }
 
 function checkPath(path: string): void {
-  if (!/^\/v1\/[A-Za-z0-9/_.?=&%-]*$/.test(path) || path.includes("..")) {
+  if (!/^\/(?:v1|admin)\/[A-Za-z0-9/_.?=&%-]*$/.test(path) || path.includes("..")) {
     throw new ApiError("bad_path", 0, `허용하지 않는 경로: ${path}`);
   }
 }

@@ -183,11 +183,19 @@ echo "  lab-admin 조작 기록 열람 $c"; [ "$c" = 200 ] && [ "$rc" = 0 ]; ste
 
 # 5) 서명된 실험 정책 구간(plain_allowed): 실험자 평문 PASS, 일반 사용자 평문 B-PTH
 tokens >/dev/null; export N2SF_TOKEN="$T_USER" N2SF_TOKEN_EXPERIMENTER="$T_EXP"
-"$PY" -m lab.tools.policy apply plain_allowed --state "$WORK/state" --live "$WORK/state/policy_live" >/dev/null; step "실험 정책 plain_allowed 서명·적용(호스트 관리자 도구)" $?
+# 정책 판은 control 초안(lab-admin) → 승인(lab-admin2) → 관리 PC 서명(결정 4). 토큰은 Keycloak 에서 받은 것만 넘긴다
+padm() { N2SF_TOKEN_ADMIN_AUTHOR="$T_ADM" N2SF_TOKEN_ADMIN="$T_ADM2" N2SF_CONTROL_URL="$CTL" "$PY" -m lab.tools.policy "$@" --state "$WORK/state" --live "$WORK/state/policy_live"; }
+padm apply plain_allowed >/dev/null; step "실험 정책 plain_allowed: lab-admin 초안 → lab-admin2 승인 → 관리 PC 서명·적용" $?
 sleep 3
 term -m lab.terminal.run C02 --experimenter >/dev/null 2>&1; step "lab-experimenter C02 평문 PASS" $?
 r=$(probe --transport plain); echo "  lab-user 평문: $r"; has "$r" BLOCK B-PTH; step "lab-user 평문 B-PTH" $?
-"$PY" -m lab.tools.policy apply default --state "$WORK/state" --live "$WORK/state/policy_live" >/dev/null; step "기본 정책으로 복귀" $?
+padm apply default >/dev/null; step "기본 정책으로 복귀(2인 승인)" $?
+# GOV-POL-01: 같은 Keycloak 계정의 작성·승인은 거부, 승인 안 된 초안은 관리 PC 도구가 서명하지 않는다
+did=$(padm propose ohttp_only --reason iam_check | sed -n 's/^초안 \(D[0-9]*\):.*/\1/p')
+c=$(api "$T_ADM" "/admin/policy/drafts/$did/approve" -X POST); echo "  lab-admin 자기 초안 $did 승인 $c"
+[ -n "$did" ] && [ "$c" = 403 ]; step "정책 초안: 같은 계정(lab-admin) 승인 403(GOV-POL-01)" $?
+padm sign "$did" >/dev/null 2>&1; [ $? -ne 0 ]; step "승인 안 된 초안은 관리 PC 도구가 서명하지 않음" $?
+c=$(api "$T_ADM2" "/admin/policy/drafts/$did/reject" -X POST -H 'content-type: application/json' --data '{"reason":"iam_check"}'); [ "$c" = 200 ]; step "lab-admin2 가 초안 거절" $?
 
 # 6) 정지 → lab-admin 재개 요청 → 같은 사람 승인 거부 → lab-admin2 승인
 tokens >/dev/null

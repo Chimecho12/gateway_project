@@ -604,6 +604,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
+# [5-12] (선택) 정책 초안 만들기(관리자 A): 기본 판 + 현행 확인서 실험(current_certificate). 승인은 관리 대시보드에서 관리자 B 가 한다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝에 나오는 초안 번호(D0003 같은 것)를 적어 둔다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 policy-draft current_certificate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open policy
+
+
+# =====================================================================
+# [5-13] (선택) 관리자 B 가 대시보드에서 승인한 초안을 PC 에서 확인·서명해 gw 로 보내기(policy-sign)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $DRAFT = 5-12 에서 나온 초안 번호(대시보드 정책 화면의 '승인됨(서명 대기)' 초안)
+# =====================================================================
+$DRAFT = "D0003"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 policy-sign $DRAFT
+
+
+# =====================================================================
 # [6-1] 시연 상태 되돌리기(reset): 공격 끄기, 경로 ② 끄기, 목적지 정지 여부 안내
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)

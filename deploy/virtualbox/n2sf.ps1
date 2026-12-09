@@ -1,7 +1,8 @@
 ﻿<#
 N2SF 게이트웨이를 실제 VM 5대(VirtualBox) 또는 리허설 모의에 올리고 시연을 조작하는 PC 도구.
 Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는다). 논리는 얇게 두고
-  - 묶음·정책 서명·토큰 발급: 이미지 컨테이너의 파이썬 도구(lab/tools/vm_bundle.py)
+  - 묶음·정책 초안 내용·정책 서명·토큰 발급: 이미지 컨테이너의 파이썬 도구(lab/tools/vm_bundle.py, 망 없이)
+  - 정책 초안·2인 승인: 관리망 control(/admin/policy/drafts). 서명은 승인된 초안만 PC 에서(결정 4)
   - VM 안 설치·조작: deploy/vm/common/install-bundle.sh, deploy/vm/common/n2sf-vm.sh
 가 한다. 접속 정보는 설정 파일 하나(JSON)에서 읽는다(기본 deploy\virtualbox\n2sf.config.json).
 
@@ -24,6 +25,8 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   send <R01|...|OK|APV>   화면 없이 term1 에서 시험 요청 한 건(기대 판정 확인. 화면이 기본, 이것은 예비)
   observe <relay|node> [clear]
   path2 <on|off>    경로 ② 실험(OHTTP 단독 정책 + node 확인서 없는 요청 처리)
+  policy-draft [판 ...]    관리자 A 로 정책 초안만 만든다(기본 판 + 주어진 판). 승인은 관리 대시보드에서 관리자 B 가 한다
+  policy-sign <초안 번호>   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인·서명해 gw 로 보낸다
   wait <suspended|active> [목적지]   목적지 상태가 바뀔 때까지 기다림(최대 60초)
   resume [목적지]   자동 정지된 목적지를 관리자 A 요청 → 관리자 B 승인으로 재개(화면이 기본, 이것은 예비)
   reset             공격 끄기, 경로 ② 끄기, 정지 상태면 안내
@@ -31,7 +34,9 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|risk|admin> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드)
+  open <term|live|risk|admin|policy> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드, 정책·초안 승인)
+정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)은
+관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
 #>
 param(
@@ -273,7 +278,8 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Token = "", $Body =
   if ($Token) { $req.Headers.Add("Authorization", "Bearer $Token") }
   try {
     if ($null -ne $Body) {
-      $bytes = $Utf8.GetBytes(($Body | ConvertTo-Json -Compress))
+      # 바이트 배열이면 그대로(정책 초안 본문: PowerShell 이 JSON 을 다시 쓰지 않게), 아니면 JSON 으로
+      if ($Body -is [byte[]]) { $bytes = $Body } else { $bytes = $Utf8.GetBytes(($Body | ConvertTo-Json -Compress)) }
       $req.ContentType = "application/json"
       $req.ContentLength = $bytes.Length
       $s = $req.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
@@ -308,12 +314,42 @@ function Test-Port([int]$port) {
 
 # ---------------------------------------------------------------- 정책·훅 조작
 function Send-Policy([string[]]$variants, [string]$base = "") {
-  # 관리 PC 에서 서명(정책 서명 열쇠는 PC 에만) → 서명된 공개 묶음만 gw 의 운영 중 정책 폴더로
-  # $base: gpt2|gemma3|mock|gpt2,gemma3 이면 기본 판(승인 모델)을 그 모델에 맞춘 뒤 서명한다(model). 비우면 지금 기본 판 그대로
+  # 정책 판 바꾸기(결정 4): PC 에서 초안 내용(망 없이) → control 에 초안(관리자 A) → 승인(관리자 B, 시험용 자동 2인 승인)
+  # → 승인된 초안을 받아 PC 에서 승인서 확인·서명(정책 서명 열쇠는 PC 에만) → 서명된 공개 묶음만 gw 의 운영 중 정책 폴더로
+  # $base: gpt2|gemma3|mock|gpt2,gemma3 이면 기본 판(승인 모델)을 그 모델에 맞춘다(model). 비우면 지금 기본 판 그대로
+  $id = Submit-PolicyDraft $variants $base
+  if (-not $id) { return 3 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "POST" "/admin/policy/drafts/$id/approve" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  return (Send-ApprovedPolicy $id)
+}
+function Submit-PolicyDraft([string[]]$variants, [string]$base = "") {
+  # PC 에서 초안 내용(망 없이, 정책 서명 열쇠는 쓰지 않음) → control 에 관리자 A 로 초안. 초안 번호를 돌려준다(실패면 빈 문자열)
   Need-PcState
-  $a = @("lab.tools.vm_bundle", "policy", "--pc-state", (To-Posix $PcState))
+  $a = @("lab.tools.vm_bundle", "policy-draft", "--pc-state", (To-Posix $PcState))
   if ($base) { $a += @("--base", $base) }
   $rc = Invoke-Tool ($a + $variants)
+  if ($rc -ne 0) { return "" }
+  $t = Get-Tokens "admin-author" 300
+  $body = [System.IO.File]::ReadAllBytes((Join-Path $PcState "policy_drafts\outgoing.json"))
+  $r = Invoke-Api "POST" "/admin/policy/drafts" $t.'admin-author' $body
+  $t = $null
+  if ($r.status -ne 201) { Bad "control 이 정책 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
+  return "$($r.data.draft.draft_id)"
+}
+function Send-ApprovedPolicy([string]$id) {
+  # 승인된 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw 로
+  if ($id -notmatch '^D[0-9]{4,8}$') { Bad "초안 번호 형식이 아니다: $id"; return 2 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "GET" "/admin/policy/drafts/$id" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "control 에서 초안 $id 을 받지 못했다: $($r.status) $($r.text)"; return 3 }
+  $draftFile = Join-Path $PcState "policy_drafts\$id.json"
+  [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
   if ($rc -ne 0) { return $rc }
   $file = Join-Path $PcState "policy_live\policy_bundle.json"
   $rc = Copy-ToVm "gw" @($file) "n2sf-policy-incoming.json"
@@ -939,6 +975,27 @@ function Cmd-Path2 {
   return 0
 }
 
+function Cmd-PolicyDraft {
+  # 관리자 A 로 초안만(승인 대기). 관리자 B 가 관리 대시보드(정책 → 초안)에서 차이를 보고 승인한 뒤 policy-sign 으로 서명·배포한다
+  Need-Docker
+  Step "정책 초안 만들기(관리자 A): 기본 판 + $(@($Rest) -join ',')"
+  $id = Submit-PolicyDraft @($Rest)
+  if (-not $id) { return 3 }
+  Ok "정책 초안 $id 을 만들었다(승인 대기). 관리자 B 가 대시보드에서 승인한 뒤: policy-sign $id"
+  return 0
+}
+
+function Cmd-PolicySign {
+  # 대시보드(관리 화면 정책)에서 관리자 A 가 만들고 관리자 B 가 승인한 초안을 PC 에서 확인·서명해 gw 로 보낸다
+  if ($Rest.Count -lt 1) { Die "사용: policy-sign <초안 번호, 예: D0003>" 2 }
+  Need-Docker
+  Step "정책 초안 $($Rest[0]) 확인·서명(PC) → gw"
+  $rc = Send-ApprovedPolicy $Rest[0]
+  if ($rc -ne 0) { return $rc }
+  Ok "정책 초안 $($Rest[0]) 을 서명해 gw 로 보냈다(control 정책 화면에서 '배포됨' 확인)"
+  return 0
+}
+
 function Cmd-Resume {
   Need-Docker
   $dest = "ext-ai"; if ($Rest.Count -gt 0) { $dest = $Rest[0] }
@@ -1150,7 +1207,7 @@ function Cmd-Model {
 function Cmd-Open {
   # 시연 화면을 기본 브라우저의 새 탭으로 연다(주소는 설정의 control_url·ui_port 에서. 실제 VM 과 리허설 모의가 같은 명령)
   $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "risk" = "$ControlUrl/ui/pathctl/#/risk";
-                       "admin" = "$ControlUrl/ui/admin/#/verdicts" }
+                       "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
   $u = $pages[$Rest[0].ToLower()]
   if ($NoBrowser) { Say "주소: $u"; return 0 }
@@ -1210,6 +1267,8 @@ try {
     "send" { $code = Cmd-Send }
     "observe" { $code = Cmd-Observe }
     "path2" { $code = Cmd-Path2 }
+    "policy-draft" { $code = Cmd-PolicyDraft }
+    "policy-sign" { $code = Cmd-PolicySign }
     "resume" { $code = Cmd-Resume }
     "wait" { $code = Cmd-Wait }
     "reset" { $code = Cmd-Reset }

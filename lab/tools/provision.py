@@ -15,12 +15,14 @@
              비밀번호 원문은 없음, FR-OPS-07)
   issuer   : 시험 발급자 비밀 JWK(실제 Keycloak 을 대신하는 실습용). 호스트·관리 쪽에만 남기고 어느 컨테이너·단말 VM 에도 붙이지 않는다
   admin    : 정책 묶음 서명 키(POL-ADMIN-01)와 마지막 발행 번호(policy_issue.json). 호스트 관리자 도구(lab.tools.policy)만 쓰고
-             어느 컨테이너에도 붙이지 않는다(R2-M4). 관리 PC 조작 기록 키(keys/audit_hmac.json, ADM-AUDIT-01, FR-LOG-08)
+             어느 컨테이너에도 붙이지 않는다(R2-M4). 관리 PC 조작 기록 키(keys/audit_hmac.json, ADM-AUDIT-01, FR-LOG-08),
+             승인서 검증 공개키 링(rings/policy_approval.json, 2인 승인을 거친 초안만 서명, 결정 4)
   pathmon  : 정책 묶음(서명본)과 정책 검증 공개키, 재개 검증 공개키 링, OHTTP 공개 키 설정(상태 화면용)
   control  : 정책 묶음(서명본)과 정책 검증 공개키, 재개 전용 서명 키(keys/resume_signing.json, POL-RESUME-01, R2-M4),
              시험 발급자 JWKS, 행위자 참조용 HMAC 키,
              위임 서명 키(keys/delegation_signing.json, CTL-DELEG-01, core 로 보내는 읽기 위임 주장, R2-L3),
-             조작·조회 기록 키(keys/audit_hmac.json, CTL-AUDIT-01, 추가 전용 기록의 HMAC 사슬, FR-LOG-08·GOV-PRV-02)
+             조작·조회 기록 키(keys/audit_hmac.json, CTL-AUDIT-01, 추가 전용 기록의 HMAC 사슬, FR-LOG-08·GOV-PRV-02),
+             정책 초안 승인 전용 서명 키(keys/policy_approval_signing.json, POL-APPROVE-01, 결정 4)와 그 공개키 링
   iam      : Keycloak 렐름 가져오기 때 주입할 lab 계정 비밀번호(keycloak.env, 무작위). keycloak 컨테이너의 환경 파일로만 쓴다(R1-L3)
   runtime/<서비스> : 재전송 장부 쓰기 폴더(core·egress·pathmon·node·node_int, R2-L1). 열쇠 없음
 비밀 열쇠의 배포 위치는 KEY_PLACEMENT 표가 정본이고 시험(KS01)이 이 표와 실제 폴더를 맞춰 본다.
@@ -47,7 +49,7 @@ from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
 from backend.common.audit_trail import TrailKey
 from backend.common.canonical import derive_key, sha256_hex
 from backend.common.grade import Grade
-from backend.common.policy import RESUME_KEY_ID, finalize_source, sign_bundle
+from backend.common.policy import APPROVAL_KEY_ID, RESUME_KEY_ID, finalize_source, sign_bundle
 from backend.common.refs import DEFAULT_KID as HMAC_KID
 from backend.common.sealed import StoreKey
 from backend.common.signing import SigningKey, sign_object
@@ -81,6 +83,7 @@ KEY_PLACEMENT = {
     "issuer_key.json": ("issuer",),
     "keys/policy_signing.json": ("admin",),
     f"keys/{config.RESUME_KEY_FILE}": ("control",),
+    f"keys/{config.APPROVAL_KEY_FILE}": ("control",),
     "keycloak.env": ("iam",),
 }
 # Keycloak lab 계정(config/iam/n2sf-realm.json 의 ${...} 자리표시자). 비밀번호는 provision 이 무작위로 만들어 state/iam 에만 둔다.
@@ -124,6 +127,7 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     inst_cert = SigningKey.generate("INST-CERT-01")  # 기관 확인서 키
     policy_admin = SigningKey.generate("POL-ADMIN-01")  # 정책 묶음 서명 키(호스트 관리자 도구만)
     resume = SigningKey.generate(RESUME_KEY_ID)  # 목적지 재개 서명 전용(control 만, R2-M4)
+    approval = SigningKey.generate(APPROVAL_KEY_ID)  # 정책 초안 승인서 서명 전용(control 만, 결정 4)
     node_ext = SigningKey.generate(config.EXT_NODE_KEY_ID)  # 노드 증거 키
     node_int = SigningKey.generate(config.INT_NODE_KEY_ID)
     users = [SigningKey.generate(uid) for uid in source.get("users", ["user-001"])]
@@ -225,6 +229,8 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     write_json(control / "rings" / "policy.json", [policy_admin.verify_key().to_record()])
     write_json(control / "rings" / config.RESUME_RING_FILE, [resume.verify_key().to_record()])
     write_json(control / "keys" / config.RESUME_KEY_FILE, resume.to_record())
+    write_json(control / "keys" / config.APPROVAL_KEY_FILE, approval.to_record())
+    write_json(control / "rings" / config.APPROVAL_RING_FILE, [approval.verify_key().to_record()])
     write_json(control / "oidc" / "jwks.json", issuer_jwks)
     write_json(control / "oidc" / "config.json", {"issuer": issuer.ISSUER, "audience": issuer.AUDIENCE, "algorithms": [issuer.ALGORITHM], "allowed_roles": ["n2sf-user", "n2sf-admin"]})
     write_json(control / "keys" / "actor_hmac.json", {"key": b64(os.urandom(32))})
@@ -235,6 +241,7 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     write_json(out / "admin" / "keys" / "policy_signing.json", policy_admin.to_record())
     write_json(out / "admin" / config.POLICY_ISSUE_FILE, {"issue": bundle["issue"]})
     write_json(out / "admin" / "keys" / AUDIT_KEY_FILE, TrailKey.generate("ADM-AUDIT-01").to_record())
+    write_json(out / "admin" / "rings" / config.APPROVAL_RING_FILE, [approval.verify_key().to_record()])
     iam = out / "iam"
     iam.mkdir(parents=True, exist_ok=True)
     passwords = {account: secrets.token_urlsafe(24) for account in KEYCLOAK_PASSWORD_ENV}

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # 반입 공격(R01~R04, FR-TST-02)과 경로 관제(PC01~PC04, FR-TST-07) 시나리오 18건. 22건 회귀(scripts/suite.sh)와 따로 돈다.
 # 노드 훅·키 교체는 노드 쪽 실험자 콘솔(lab.tools.ctl)로만, 정책 판·핀은 정책 서명 키를 가진 관리자 도구(lab.tools.policy)로만 바꾼다.
+# 정책 판은 모두 control 초안 → 2인 승인 → 관리 PC 서명을 거친다(결정 4). 시험용 관리자 두 명(작성자 admin-author, 승인자 admin)이 자동 승인한다.
+# PC03 핀 갱신은 경로 관제의 update_pin 제안을 control 초안으로 불러와(작성자) 승인(승인자)한 뒤 서명한다(GOV-POL-03).
 # PC03·PC04 줄은 송신 검사 판정(B-KEY·B-IDN)과 같은 요청이 관제 경보(PC03·PC04)로 나오는지까지 본다(FR-PTH-05).
 # 사용: bash scripts/attacks.sh local    (scripts/local_up.sh 환경)
 #       bash scripts/attacks.sh docker   (Docker Compose. 요청은 terminal 컨테이너 안에서 보내고, control 은 호스트 127.0.0.1:8087)
@@ -54,6 +56,8 @@ step() {
   row "$name" $?
 }
 policy() { "$PY" -m lab.tools.policy apply "$@" --state "$ST" --live "${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"; }
+# 경로 관제 핀 갱신 제안 → control 초안(작성자) → 2인 승인(승인자) → 관리 PC 서명. 노드 콘솔이 출력한 값과 제안 값을 맞대 본다
+pin_policy() { "$PY" -m lab.tools.policy pin-proposal --dest ext-ai --expect "$1" --state "$ST" --live "${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"; }
 node_keys() { $N "$XPY" -m lab.tools.ctl node keys "$1"; }
 # 노드 콘솔 출력(key_id=N config_sha256=<hex>, 공개 값)을 정책 도구의 --pin 값(목적지:key_id:sha256)으로
 pin_of() { sed -n 's/^key_id=\([0-9]*\) config_sha256=\([0-9a-f]\{64\}\)$/ext-ai:\1:\2/p' <<< "${1//$'\r'/}"; }  # Windows Python 의 CR 을 뗀다
@@ -72,10 +76,11 @@ step PC02-2 wait ext-ai suspended
 step PC02-3 send APV
 step PC02-4 resume ext-ai
 step PC02-5 send OK
-# PC03 키 설정 불일치: 노드가 키 설정을 바꾸면 옛 핀 정책에서는 B-KEY, 새 키 설정으로 핀을 갱신한 판에서는 통과. 끝나면 되돌린다
+# PC03 키 설정 불일치: 노드가 키 설정을 바꾸면 옛 핀 정책에서는 B-KEY(경로 관제가 핀 갱신 제안을 남김), 그 제안으로 만든 초안을
+# 2인 승인·서명한 판에서는 통과. 끝나면 되돌린다
 KEYS="$(node_keys rotate)"; echo "노드 키 설정 교체: $KEYS"
 step PC03-1 rule PC03 KEY
-policy default --pin "$(pin_of "$KEYS")"; step PC03-2 send PIN
+pin_policy "$(pin_of "$KEYS")"; step PC03-2 send PIN
 node_keys reset >/dev/null; policy default
 # PC04 식별 정보 포함: 캡슐 안에 기관 API 키 헤더를 넣으려는 실험 판에서 B-IDN
 policy api_key_in_capsule; step PC04 rule PC04 IDN; policy default

@@ -12,9 +12,17 @@ ROOT="$(pwd)"
 RUN="$ROOT/.run"
 PY="${PYTHON:-python3}"
 mkdir -p "$RUN/audit" "$RUN/obs" "$RUN/control" "$ROOT/state"
-# 이전 판 상태 폴더(저장소 열쇠 없음)면 다시 만든다
-[ -f "$ROOT/state/core/keys/store_key.json" ] || "$PY" -m lab.tools.provision --out "$ROOT/state"
-mkdir -p "$ROOT/state/policy_live" "$ROOT/state/policy_status"
+# 이전 판 상태 폴더(저장소 열쇠 또는 정책 초안 승인 전용 열쇠 없음)면 다시 만든다
+# 새 열쇠로 다시 만들면 옛 판의 운영 중 정책 묶음·발행 번호 하한·조작 기록 사슬은 새 열쇠로 확인할 수 없다(control 이 기동하지 않거나
+# 새 판을 롤백으로 거부한다). 지우지 않고 옆으로 옮겨 둔다
+if [ ! -f "$ROOT/state/core/keys/store_key.json" ] || [ ! -f "$ROOT/state/control/keys/policy_approval_signing.json" ]; then
+  stamp=$(date +%Y%m%d%H%M%S)
+  for old in "$ROOT/state/policy_live" "$RUN/control"; do
+    if [ -n "$(ls -A "$old" 2>/dev/null)" ]; then mv "$old" "$old.before-$stamp" && echo "옛 판 자료를 옮겨 둠: $old.before-$stamp"; fi
+  done
+  "$PY" -m lab.tools.provision --out "$ROOT/state"
+fi
+mkdir -p "$ROOT/state/policy_live" "$ROOT/state/policy_status" "$RUN/control"
 export N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_EGRESS_URL=http://127.0.0.1:8081 N2SF_RELAY_URL=http://127.0.0.1:8082
 export N2SF_NODE_URL=http://127.0.0.1:8083 N2SF_INTERNAL_NODE_URL=http://127.0.0.1:8084 N2SF_DLP_URL=http://127.0.0.1:8085
 export N2SF_AUDIT_DIR="$RUN/audit" N2SF_PATHMON_URL="${N2SF_PATHMON_URL:-http://127.0.0.1:8086}"

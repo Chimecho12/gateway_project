@@ -13,7 +13,7 @@ core·egress의 텔레메트리 이벤트 v3(`backend/common/telemetry.py`)를 �
 |---|---|---|
 | PC01 평문 격하 | 예 | B-PTH 이벤트를 규칙 적중으로 기록(이벤트·정책 판 포함). 차단 자체는 egress TransportGuard 가 이미 했다 |
 | PC02 처리 출처 위반 | 예 | 반입 판정 D-FNO 또는 D-DRF 1건이면 core가 관제 전송 전에 목적지를 정지한다(정책 `auto_rules.suspend_on`). pathmon은 저장된 상태를 확인해 `applied_by`에 적용 주체를 표시하고 재개를 제안한다. control의 승인과 재개 전용 서명이 있어야 다시 송신할 수 있다 |
-| PC03 키 설정 불일치 | 예 | egress 키 핀 검사의 B-KEY 이벤트를 적중으로 기록하고(차단은 egress 가 이미 함), 관측한 key_id·키 설정 SHA-256(공개 값)으로 핀 갱신 제안(`update_pin`, `detail`)을 남긴다. 핀 갱신은 관리자가 서명한 새 정책 판으로만 한다 |
+| PC03 키 설정 불일치 | 예 | egress 키 핀 검사의 B-KEY 이벤트를 적중으로 기록하고(차단은 egress 가 이미 함), 관측한 key_id·키 설정 SHA-256(공개 값)으로 핀 갱신 제안(`update_pin`, `detail`)을 남긴다. 핀 갱신은 이 제안을 control 이 정책 초안으로 불러와(`POST /admin/policy/drafts {"from_proposal": N}`) 다른 관리자가 승인하고 관리 PC 도구가 서명한 새 정책 판으로만 한다(`lab.tools.policy pin-proposal`) |
 | PC04 식별 정보 포함 | 예 | egress 식별 위생 검사의 B-IDN 이벤트를 적중으로 기록한다 |
 | PC05~PC07 | 아니오 | `state: not_implemented`. PC05 입력인 최근 1분 비캡슐 응답 수는 `/v1/ohttp` 에 나온다 |
 | PC08 키 설정 분할 | 예 | egress 가 실제로 쓴 키 설정(이벤트 `key_config_sha256`)이 등록 때 나눈 공용 게시값 사본(pathmon 상태 `ohttp_key_config.json`)과 다르면 (목적지, 해시)마다 한 번 경고한다. 정책 `transport.key_posting.on_mismatch = suspend` 이면 목적지를 정지한다(기본 warn) |

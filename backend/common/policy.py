@@ -22,6 +22,15 @@ core 는 요청마다 상태 파일의 수정 시각을 보고 바뀌었으면 �
 (공용 게시값과 키 설정이 다를 때 PC08 동작: warn | suspend), experiments.api_key_in_capsule(PC04 시나리오·H 구성 대조용 실험 판:
 egress 가 캡슐 안에 기관 API 키 헤더를 넣어 보내려 하고 식별 위생 검사가 B-IDN 으로 막는다)를 더했다. 서명은 늘 판 5 로 하고,
 판 4 묶음도 읽는다(없는 칸은 기본값: xcert_dest_id = dest_id, key_posting = warn, api_key_in_capsule = false).
+묶음 판 6(D3, 결정 4): 정책 묶음은 초안 → 2인 승인 → 서명 → 배포 순서로만 바뀐다(FR-OPS-03, GOV-POL-01).
+  - approval: control 이 작성자와 다른 관리자의 승인을 받아 승인 전용 열쇠(POL-APPROVE-01)로 서명한 승인서(policy_approval 스키마).
+    draft_hash 는 이 묶음에서 issue·approval·sig 를 뺀 내용(draft_content)의 해시와 같아야 하고 author_ref ≠ approver_ref 여야
+    한다(INV-POL-01). 서명은 관리 PC 도구가 승인서를 확인한 뒤에만 한다. 적재하는 쪽(core·egress·pathmon·control)은 승인서가
+    있으면 이 두 조건을 다시 보고, 승인 검증 링을 가진 control 은 승인서 서명까지 본다. 승인서가 없는 판 6 묶음은 기준 판
+    (provision 이 만든 기동 때 판, VM 묶음을 만들 때 쓰는 첫 운영 판)뿐이다.
+  - provenance: 승인 모델마다, node_provenance: 승인 노드 키마다 출처·등록자·승인자·승인 초안(GOV-REF-01). 서명된 판 6 묶음은
+    비운 칸 없이 모두 채워야 한다(초안에서 비운 칸은 control 이 작성자·승인자로 채운다).
+  - scope_sha256: 검사 범위표 내용 해시(GOV-POL-01·02). 원본의 "provision" 자리는 provision·관리 PC 도구가 채운다.
 판 이관: 묶음 판 2·3 은 받지 않는다(provision·lab.tools.policy 로 다시 서명). 상태 파일 판 1·2 는 사슬이 없으므로
 정지 항목만 효력이 있고 재개 항목은 효력이 없다(닫는 방향). 그런 파일에 새 항목을 쓰면 정지 항목만 새 사슬(판 3)로 옮긴다.
 """
@@ -41,13 +50,19 @@ from .signing import KeyRing, SigningKey, sign_object, strip_signature, verify_o
 
 STATUS_VERSION = "3"
 LEGACY_STATUS_VERSIONS = ("1", "2")
-BUNDLE_VERSION = "5"
-READABLE_BUNDLE_VERSIONS = ("4", "5")
+BUNDLE_VERSION = "6"
+READABLE_BUNDLE_VERSIONS = ("4", "5", "6")
 KEY_POSTING_ACTIONS = ("warn", "suspend")
 BUNDLE_TYP = "n2sf-policy-bundle"
 STATUS_TYP = "n2sf-policy-status"
 GENESIS = "0" * 64  # 상태 사슬 첫 항목의 prev
 RESUME_KEY_ID = "POL-RESUME-01"  # 재개 서명 전용 열쇠(control). 정책 묶음 서명 열쇠와 다르다
+APPROVAL_TYP = "n2sf-policy-approval"
+APPROVAL_VERSION = "1"
+APPROVAL_KEY_ID = "POL-APPROVE-01"  # 정책 초안 승인서 서명 전용 열쇠(control). 묶음 서명 열쇠는 관리 PC 에만
+DRAFT_STRIP = ("issue", "approval", "sig")  # 초안 내용(draft_content) = 묶음에서 이 칸을 뺀 것
+PROVENANCE_FIELDS = ("source", "registered_by", "approved_by", "approved_in")
+SCOPE_FILE = Path(__file__).resolve().parents[2] / "config" / "dlp_scope" / "scope.yaml"
 
 
 class PolicyError(Exception):
@@ -55,10 +70,27 @@ class PolicyError(Exception):
 
 
 @dataclass(frozen=True)
+class Provenance:
+    """승인 목록 근거(GOV-REF-01). 등록자·승인자는 관리자 HMAC 참조값 또는 provision."""
+    source: str
+    registered_by: str
+    approved_by: str
+    approved_in: str
+
+    @classmethod
+    def parse(cls, doc: dict | None) -> "Provenance | None":
+        return None if not doc else cls(*(str(doc[k]) for k in PROVENANCE_FIELDS))
+
+    def to_dict(self) -> dict:
+        return {k: getattr(self, k) for k in PROVENANCE_FIELDS}
+
+
+@dataclass(frozen=True)
 class ApprovedModel:
     model_id: str
     file_sha256: str
     deepprove_commitment: str | None
+    provenance: Provenance | None = None  # 판 6
 
 
 @dataclass(frozen=True)
@@ -72,6 +104,7 @@ class Destination:
     approved_node_kids: tuple[str, ...]
     approved_models: tuple[ApprovedModel, ...]
     xcert_dest_id: str | None = None  # 외부용 확인서 dest_id(노드 공용 식별자). 없으면 dest_id
+    node_provenance: tuple[tuple[str, Provenance], ...] = ()  # 판 6: 승인 노드 키마다 근거
 
     @property
     def via_ohttp(self) -> bool:
@@ -101,6 +134,14 @@ class PolicyBundle:
     signer_key_id: str
     issue: int = 0  # 단조 증가 발행 번호(묶음 판 4)
     status_overrides: dict[str, str] = field(default_factory=dict)
+    bundle_version: str = BUNDLE_VERSION
+    scope_sha256: str | None = None  # 판 6
+    approval: dict | None = None  # 판 6: 2인 승인서(기준 판이면 None)
+    signed_doc: dict = field(default_factory=dict, compare=False, repr=False)  # 서명된 묶음 원본(control 의 차이·보관용)
+
+    @property
+    def draft_id(self) -> str | None:
+        return (self.approval or {}).get("draft_id")
 
     def destination_for(self, model: str) -> Destination | None:
         return next((d for d in self.destinations.values() if model in d.request_models), None)
@@ -139,26 +180,98 @@ class PolicyBundle:
         return bool(pad.get("enabled")) and bucket > 0, bucket
 
 
-def finalize_source(source: dict, key_config_sha256: dict[str, str]) -> dict:
-    """원본의 key_pins 에서 config_sha256 = "provision" 인 칸을 실제 키 설정 해시로 채운다."""
+def finalize_source(source: dict, key_config_sha256: dict[str, str], scope_sha256: str | None = None) -> dict:
+    """원본의 key_pins 에서 config_sha256 = "provision" 인 칸을 실제 키 설정 해시로, scope_sha256 = "provision" 을 범위표 해시로 채운다."""
     bundle = json.loads(json.dumps(source))
     for pin in bundle["transport"]["key_pins"]:
         if pin["config_sha256"] == "provision":
             pin["config_sha256"] = key_config_sha256[pin["dest_id"]]
+    if bundle.get("scope_sha256") == "provision":
+        bundle["scope_sha256"] = scope_sha256 if scope_sha256 is not None else scope_digest()
     return bundle
 
 
+def scope_digest(path: Path = SCOPE_FILE) -> str:
+    """검사 범위표 내용 해시(읽은 값의 JCS SHA-256, 주석·띄어쓰기와 무관). 묶음 판 6 의 scope_sha256 과 대조한다."""
+    import yaml  # 범위표를 읽는 쪽(provision·관리 PC 도구·control)만 쓴다
+
+    return hash_obj(yaml.safe_load(path.read_text(encoding="utf-8")))
+
+
+def draft_content(bundle: dict) -> dict:
+    """초안 내용: 묶음에서 발행 번호·승인서·서명을 뺀 것(깊은 사본). 승인서의 draft_hash 는 이 값의 해시다."""
+    return json.loads(json.dumps({k: v for k, v in bundle.items() if k not in DRAFT_STRIP}))
+
+
+def missing_provenance(body: dict) -> list[str]:
+    """판 6 묶음에서 근거(provenance)가 없거나 비운 칸이 있는 승인 모델·노드. 빈 목록이면 모두 채워졌다."""
+    out: list[str] = []
+    for d in body.get("destinations", []):
+        for m in d.get("approved_models", []):
+            prov = m.get("provenance")
+            if not isinstance(prov, dict) or any(not prov.get(k) for k in PROVENANCE_FIELDS):
+                out.append(f"{d.get('dest_id')}/model:{m.get('model_id')}")
+        nodes = d.get("node_provenance")
+        nodes = nodes if isinstance(nodes, dict) else {}
+        kids = list(d.get("approved_node_kids", []))
+        if set(nodes) != set(kids):
+            out.append(f"{d.get('dest_id')}/node_provenance:키 집합")
+        for kid in kids:
+            prov = nodes.get(kid)
+            if not isinstance(prov, dict) or any(not prov.get(k) for k in PROVENANCE_FIELDS):
+                out.append(f"{d.get('dest_id')}/node:{kid}")
+    return out
+
+
+def check_approval_binding(body: dict) -> None:
+    """승인서가 이 묶음 내용에 묶였는지, 작성자 ≠ 승인자인지(INV-POL-01). 서명 검증은 하지 않는다(verify_approval_signature)."""
+    approval = body.get("approval")
+    if approval is None:
+        return
+    try:
+        schema_check("policy_approval", approval)
+    except ValueError as exc:
+        raise PolicyError(f"승인서 형식 오류: {exc}") from exc
+    if approval["typ"] != APPROVAL_TYP:
+        raise PolicyError("승인서 용도(typ)가 아님")
+    if approval["author_ref"] == approval["approver_ref"]:
+        raise PolicyError("작성자와 승인자가 같은 승인서(INV-POL-01)")
+    if approval["draft_hash"] != hash_obj(draft_content(body)):
+        raise PolicyError("승인서가 이 묶음 내용을 가리키지 않는다(draft_hash 불일치)")
+    if approval["policy_version"] != body.get("policy_version"):
+        raise PolicyError("승인서의 policy_version 이 묶음과 다르다")
+
+
+def verify_approval_signature(approval: dict, ring: KeyRing) -> bool:
+    return isinstance(approval, dict) and approval.get("typ") == APPROVAL_TYP and verify_object(ring, approval)
+
+
+def check_v6(body: dict) -> None:
+    """판 6 묶음의 근거·승인서 규칙(서명·적재 모두)."""
+    missing = missing_provenance(body)
+    if missing:
+        raise PolicyError("승인 목록 근거(GOV-REF-01)가 비었다: " + ", ".join(missing[:5]))
+    if body.get("scope_sha256") == "provision":
+        raise PolicyError("scope_sha256 에 채우지 않은 값이 있음")
+    check_approval_binding(body)
+
+
 def sign_bundle(key: SigningKey, bundle: dict) -> dict:
+    """정책 묶음 서명(관리 PC 도구·provision 만 부른다). 판 6 이어야 하고 근거·승인서 규칙을 지켜야 한다.
+    승인서가 있어야 하는지(기준 판 예외)는 부르는 쪽(lab.tools.policy)이 정한다."""
     body = strip_signature(bundle)
-    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5, issue >= 1
+    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5|6, issue >= 1
     if body["bundle_version"] != BUNDLE_VERSION:
         raise PolicyError(f"새로 서명하는 묶음은 판 {BUNDLE_VERSION} 이다")
     if any(p["config_sha256"] == "provision" for p in body["transport"]["key_pins"]):
         raise PolicyError("key_pins 에 채우지 않은 값이 있음")
+    check_v6(body)
     return sign_object(key, body)
 
 
-def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
+def load_bundle(signed: dict, ring: KeyRing, approval_ring: KeyRing | None = None) -> PolicyBundle:
+    """서명·용도·형식을 확인하고 적재한다. 판 6 은 근거·승인서 결속·작성자 ≠ 승인자를 다시 보고, approval_ring 을 주면
+    (control) 승인서 서명까지 본다. 어긋나면 PolicyError(적재하는 쪽은 이전 정책을 유지한다, NFR-AVL-03)."""
     if not verify_object(ring, signed):
         raise PolicyError("정책 묶음 서명 불일치")
     if signed.get("typ") != BUNDLE_TYP:
@@ -169,6 +282,10 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
         raise PolicyError(str(exc)) from exc
     if signed.get("bundle_version") not in READABLE_BUNDLE_VERSIONS:
         raise PolicyError("읽지 않는 묶음 판")
+    if signed["bundle_version"] == "6":
+        check_v6(strip_signature(signed))
+        if approval_ring is not None and signed.get("approval") is not None and not verify_approval_signature(signed["approval"], approval_ring):
+            raise PolicyError("승인서 서명 불일치(승인 전용 열쇠가 아님)")
     dests = {}
     for d in signed["destinations"]:
         dests[d["dest_id"]] = Destination(
@@ -179,8 +296,11 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
             route=d["route"],
             request_models=tuple(d["request_models"]),
             approved_node_kids=tuple(d["approved_node_kids"]),
-            approved_models=tuple(ApprovedModel(m["model_id"], m["file_sha256"], m.get("deepprove_commitment")) for m in d["approved_models"]),
+            approved_models=tuple(ApprovedModel(m["model_id"], m["file_sha256"], m.get("deepprove_commitment"), Provenance.parse(m.get("provenance")))
+                                  for m in d["approved_models"]),
             xcert_dest_id=d.get("xcert_dest_id"),
+            node_provenance=tuple((kid, prov) for kid in d["approved_node_kids"]
+                                  if (prov := Provenance.parse((d.get("node_provenance") or {}).get(kid))) is not None),
         )
     return PolicyBundle(
         policy_version=signed["policy_version"],
@@ -192,6 +312,10 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
         bundle_hash=hash_obj(signed),
         signer_key_id=signed["sig"]["key_id"],
         issue=int(signed["issue"]),
+        bundle_version=signed["bundle_version"],
+        scope_sha256=signed.get("scope_sha256"),
+        approval=signed.get("approval"),
+        signed_doc=signed,
     )
 
 

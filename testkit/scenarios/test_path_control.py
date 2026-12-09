@@ -33,6 +33,7 @@ from backend.control.observations import ObservationStore, clean
 from backend.gateway.egress.guard import CompositeGuard, IdentityHygieneCheck, KeyPinCheck, PlaintextDowngradeCheck, from_env, guarded_check
 from backend.pathmon.monitor import RULES, AutoAction, ControlProposal, Pathmon
 from lab.services.admin import loopback_only
+from lab.tools import policy as policy_tool
 from lab.tools.policy import build as build_variant
 from testkit.clients.manifest_client import ManifestClient
 from testkit.fixtures import TEST_KEY_CONFIG_SHA256, build_world, policy_source
@@ -371,10 +372,12 @@ def test_pl02_policy_variants_are_schema_valid():
     src = json.loads((ROOT / "config" / "policy" / "policy.json").read_text(encoding="utf-8"))
     key = SigningKey.generate("POL-ADMIN-01")
     for variants in (["ohttp_required"], ["ohttp_only"], ["gpt2"], ["ohttp_only", "gpt2"]):
-        signed = sign_bundle(key, finalize_source(build_variant(src, variants), {"ext-ai": "d" * 64}))
+        # 원본 판 6 은 근거 칸을 사람이 채운다: 기준 판(provision)으로 채워 서명할 수 있는지 본다
+        signed = sign_bundle(key, finalize_source(policy_tool.baseline_source(src, variants), {"ext-ai": "d" * 64}))
         assert signed["policy_version"] != src["policy_version"]
     gpt2 = build_variant(src, ["gpt2"])
-    assert any(m["model_id"] == "gpt2" for m in gpt2["destinations"][0]["approved_models"])
+    model = next(m for m in gpt2["destinations"][0]["approved_models"] if m["model_id"] == "gpt2")
+    assert model["provenance"]["source"] and model["provenance"]["registered_by"] is None  # 새 항목: 등록자·승인자는 control 이 채운다
 
 
 # 공용 HTTP 안전장치 -----------------------------------------------------------------

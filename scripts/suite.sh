@@ -4,6 +4,8 @@
 #       bash scripts/suite.sh local    (scripts/local_up.sh 환경)
 # 토큰은 호스트에서 발급해 실행 때만 넘긴다(scripts/tokens.sh, R2-H1). 단말에는 발급자 열쇠가 없다.
 # 호스트 명령(토큰 발급, 정책 판 서명)은 PYTHON(기본 python3)으로, 컨테이너 안 명령은 늘 python3 으로 돈다(R2-L4).
+# 정책 판은 control 초안 → 2인 승인(시험용 관리자 두 명 자동) → 관리 PC 서명을 거친다(결정 4). control 주소는 N2SF_CONTROL_URL
+# (기본 http://127.0.0.1:8087, 다중 VM 모의는 관리 PC 자리 중계 18087).
 # 환경 변수(선택): N2SF_STATE_ROOT(호스트 상태 폴더, 기본 state), N2SF_POLICY_LIVE_DIR(운영 중 정책 폴더),
 #   N2SF_DC_TERM·N2SF_DC_RELAY·N2SF_DC_NODE(서비스별 compose 명령, 기본 "docker compose". 다중 VM 모의가 VM 별 프로젝트로 바꾼다)
 set -uo pipefail

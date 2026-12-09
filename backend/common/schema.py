@@ -27,6 +27,8 @@ FILES = {
     "verdict_record": "verdict_record.schema.json",  # FR-LOG-06
     "evidence_export": "evidence_export.schema.json",  # FR-LOG-07
     "admin_audit_row": "admin_audit_row.schema.json",  # FR-LOG-08, GOV-PRV-02
+    "policy_approval": "policy_approval.schema.json",  # GOV-POL-01, INV-POL-01
+    "policy_draft": "policy_draft.schema.json",  # FR-OPS-03, GOV-POL-02
 }
 
 

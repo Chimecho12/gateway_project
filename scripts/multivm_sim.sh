@@ -138,7 +138,33 @@ pm "$RELAY_ID" "relay(외부 사업자) → core·dlp·pathmon·control 막힘" 
 pm "$NODE_ID" "node(외부 AI) → egress·core·dlp·pathmon 막힘" 10.20.1.10=막힘 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
 
 # 5) 모의 위 회귀 22건(관리 PC 의 발급자·정책 열쇠로 토큰·정책 판을 만들고, gw 의 운영 중 정책 폴더에 넣는다)
-out=$(N2SF_STATE_ROOT="$WORK/master" N2SF_POLICY_LIVE_DIR="$WORK/vms/gw/policy_live" \
+# 정책 판은 관리망 control 의 초안 → 2인 승인을 거쳐 관리 PC 가 서명한다(결정 4). 관리망(n2sf-sim-mgmt)은 internal 이라 호스트에
+# 포트를 열 수 없으므로, 관리 PC 자리의 상태 없는 중계(lab.tools.tcp_gate, 열쇠·볼륨 없음)를 바깥 쪽 망(n2sf-sim-pcedge)과
+# 관리망(192.168.60.2)에 붙여 호스트 127.0.0.1:18087 → control 192.168.60.10:8087 만 잇는다(docker-compose.yml control_gate 와 같은 방식)
+docker network create --label "n2sf.check.owner=$N2SF_CHECK_OWNER" -o com.docker.network.bridge.enable_ip_masquerade=false n2sf-sim-pcedge >/dev/null \
+  && docker create --name n2sf-sim-pcgate --label "n2sf.check.owner=$N2SF_CHECK_OWNER" --network n2sf-sim-pcedge -p 127.0.0.1:18087:8087 \
+       --read-only --cap-drop ALL --security-opt no-new-privileges:true n2sf-lab:local \
+       python -m lab.tools.tcp_gate --listen 0.0.0.0:8087 --target 192.168.60.10:8087 >/dev/null \
+  && docker network connect --ip 192.168.60.2 n2sf-sim-mgmt n2sf-sim-pcgate && docker start n2sf-sim-pcgate >/dev/null
+rc=$?
+# 확인은 정책 도구와 같은 길(호스트 Python, 프록시 환경 무시)로 한다. 부하 중에는 응답이 몇 초 걸릴 수 있어 한 번에 10초까지 기다린다
+probe_ctl() {
+  "$PY" -c "import sys, httpx
+try:
+    r = httpx.get('http://127.0.0.1:18087/healthz', timeout=10.0, trust_env=False)
+    print(r.status_code); sys.exit(0 if r.status_code == 200 and r.json().get('ok') is True else 1)
+except Exception as e:
+    print(type(e).__name__); sys.exit(1)" 2>&1
+}
+if [ "$rc" -eq 0 ]; then
+  rc=1; for _ in $(seq 1 45); do last=$(probe_ctl) && { rc=0; break; }; sleep 2; done
+  if [ "$rc" -ne 0 ]; then
+    echo "  중계 확인 실패: 마지막 응답 ${last:-없음}, 중계 상태 $(docker inspect -f '{{.State.Status}}' n2sf-sim-pcgate 2>&1)"
+    docker logs --tail 5 n2sf-sim-pcgate 2>&1 | sed 's/^/    /'
+  fi
+fi
+step "관리 PC 자리 관리망 중계(127.0.0.1:18087 → control 192.168.60.10:8087)" "$rc"
+out=$(N2SF_STATE_ROOT="$WORK/master" N2SF_POLICY_LIVE_DIR="$WORK/vms/gw/policy_live" N2SF_CONTROL_URL=http://127.0.0.1:18087 \
   N2SF_DC_TERM="$(vmdc term)" N2SF_DC_RELAY="$(vmdc relay)" N2SF_DC_NODE="$(vmdc node)" bash scripts/suite.sh docker 2>&1)
 rc=$?
 echo "$out" | tail -1 | sed 's/^/  /'

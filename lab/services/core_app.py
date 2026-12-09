@@ -13,6 +13,8 @@
   GET  /v1/verdicts/{request_ref}  판정 기록 단건
   GET  /v1/evidence                증적 집계(FR-LOG-07): 통제 ID 별 건수·처리별·코드별 건수·최근 사례(request_ref·시각·위치)·기록 위치.
                                    since, until, recent. 색인만 쓰고 원문·봉인 행 내용은 담지 않는다
+  GET  /v1/scope-usage             범위표 기본값 칸으로 판정된 건수(FR-OPS-08): 기록 수, 기본값을 쓴 기록 수, 칸별·범위표 판별 건수.
+                                   since, until. 색인만 쓴다
   GET  /v1/codes                   판정 코드 사전(DR-SCH-10)
   GET  /healthz
 
@@ -152,6 +154,13 @@ async def evidence(since: float | None = None, until: float | None = None, recen
     assert runtime is not None
     summary = await asyncio.to_thread(runtime.store.evidence, since=since, until=until, recent=recent)
     return {"record_version": RECORD_VERSION, **summary}
+
+
+@app.get("/v1/scope-usage", dependencies=[Depends(require_delegation)])
+async def scope_usage(since: float | None = None, until: float | None = None):
+    assert runtime is not None
+    usage = await asyncio.to_thread(runtime.store.scope_usage, since=since, until=until)
+    return {"record_version": RECORD_VERSION, **usage}
 
 
 @app.post("/v1/chat/completions")
