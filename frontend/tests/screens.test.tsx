@@ -7,7 +7,7 @@ import { App } from "../pathctl/src/App";
 import { buildFlow } from "../pathctl/src/pages/FlowPage";
 import { mergeHistory } from "../pathctl/src/pages/RiskPage";
 import { stageEvidence } from "../shared/components/VerdictEvidence";
-import type { ActionsView, ApprovalsView, FlowView, OhttpView, VerdictRecord } from "../shared/types/api";
+import type { ActionsView, ApprovalsView, FlowView, OhttpView, RulesView, VerdictRecord } from "../shared/types/api";
 import { FIXTURES, login, mockFetch } from "./helpers";
 
 describe("흐름도", () => {
@@ -34,7 +34,7 @@ describe("흐름도", () => {
 });
 
 describe("OHTTP 상태", () => {
-  it("key_id, KEM·KDF·AEAD, 건수, 핀 상태를 보인다", async () => {
+  it("key_id, KEM·KDF·AEAD, 건수, 핀·공용 게시값·패딩 상태를 보인다", async () => {
     login();
     mockFetch();
     window.location.hash = "#/ohttp";
@@ -42,7 +42,10 @@ describe("OHTTP 상태", () => {
     expect((await screen.findByTestId("ohttp-req")).textContent).toBe(String(FIXTURES.ohttp.counts["message/ohttp-req"]));
     expect(screen.getAllByText(/DHKEM\(X25519/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(/AES-128-GCM/).length).toBeGreaterThan(0);
-    expect(screen.getByText("일치")).toBeTruthy();
+    expect(screen.getAllByText("일치").length).toBe(2); // 핀, 공용 게시값(PC08)
+    expect(screen.getByTestId("posting-state").textContent).toBe("일치");
+    expect(screen.getByTestId("padding-state").textContent).toBe("끔");
+    expect(screen.getByTestId("unencapsulated-window").textContent).toContain("최근 60초 0건");
   });
 
   it("텔레메트리 전달 카드가 발행기의 사유별 버림과 pathmon 거부 사유를 보인다(R2-M2)", async () => {
@@ -73,6 +76,17 @@ describe("위험·통제", () => {
     fireEvent.click(approve);
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/v1/approvals/99/approve")).toBe(true));
     expect((await screen.findByRole("alert")).textContent).toContain("GOV-POL-01");
+  });
+
+  it("PC03 핀 갱신 제안은 관측한 key_id 와 키 설정 해시(공개 값)를 보이고, 구현 표시는 송신 검사와 같다", async () => {
+    login();
+    mockFetch();
+    window.location.hash = "#/risk";
+    render(<App />);
+    expect(await screen.findByText(/key_id 2 ·/)).toBeTruthy();
+    expect(screen.getByText("핀 갱신(PC03)")).toBeTruthy();
+    const implemented = (FIXTURES.rules as unknown as RulesView).rules.filter((r) => r.implemented).map((r) => r.rule_id);
+    expect(implemented).toEqual(["PC01", "PC02", "PC03", "PC04", "PC08", "PC09"]);
   });
 
   it("자동 동작과 승인 이력을 시각 순으로 합친다", () => {

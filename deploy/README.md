@@ -47,7 +47,7 @@ provision 은 관리 PC 한 곳에서 전체 상태를 만들고, `python -m lab
 
 ## 이관 절차(열쇠·형식이 바뀐 판으로 올릴 때)
 
-r2-dev-a·b·c 에서 열쇠 파일(기관 공용 경계 키, 저장소 봉인 열쇠, 위임 열쇠, 재개 전용 열쇠, Keycloak 비밀번호)과 저장 형식(정책 묶음 판 4 의 발행 번호, 상태 파일 판 3 의 해시 사슬, 봉인 저장소)이 바뀌었다. 옛 상태 폴더를 고쳐 쓰지 않는다. **새 상태 디렉터리로 다시 프로비저닝하고 모든 구성요소를 함께 전환한다.**
+r2-dev-a·b·c 에서 열쇠 파일(기관 공용 경계 키, 저장소 봉인 열쇠, 위임 열쇠, 재개 전용 열쇠, Keycloak 비밀번호)과 저장 형식(정책 묶음 판 4 의 발행 번호, 상태 파일 판 3 의 해시 사슬, 봉인 저장소)이 바뀌었다. 옛 상태 폴더를 고쳐 쓰지 않는다. **새 상태 디렉터리로 다시 프로비저닝하고 모든 구성요소를 함께 전환한다.** D1 에서도 계약이 바뀌었다(정책 묶음 판 5, 외부용 확인서 계약 xcert_version "1"·스키마 판 3, 노드 처리 증거 스키마 판 2, 텔레메트리 이벤트 판 3, 외부 노드 공용 식별자 node-01). 모든 VM 묶음을 같은 커밋으로 다시 만든다.
 
 1. 모든 VM 에서 서비스를 내린다(`docker compose down`). gw 는 서비스 → 저장소 닫기 순서.
 2. 관리 PC 에서 새 폴더로 provision 하고 VM 별로 나눈다: `python -m lab.tools.provision --out state_new` → `python -m lab.tools.vm_state split --master state_new --out dist_state` → `python -m lab.tools.vm_state check --root dist_state`.

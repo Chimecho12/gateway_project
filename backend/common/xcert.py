@@ -1,5 +1,8 @@
-"""외부용 확인서 v2(xcert, FR-CRT-03~08, DR-SCH-04).
+"""외부용 확인서(xcert, FR-CRT-03~08, DR-SCH-04). 계약은 요구사항 분석서 4.6.2 에 맞춘다(결정 5).
 
+xcert_version "1", nonce = base64url(16바이트), salt = base64url(32바이트), 유효기간 60초, dest_id 는 노드의 공용 식별자
+(모든 기관이 같은 값, 예 node-01). 스키마 판은 3 이다(urn:n2sf:gateway:external-certificate:3, 판 2 는 xcert_version "2",
+16진 nonce·salt, 유효기간 120초, 기관 안 목적지 이름이었다). 확인서는 짧게 살아 판 2 를 읽을 일이 없으므로 받지 않는다.
 캡슐 안에서 외부 노드로 가는 확인서다. 기관을 가려낼 수 있는 필드 없이 다음 11개만 담는다(FR-CRT-03).
   xcert_version, nonce, issued_at, expires_at, dest_id, grade_ceiling, salt, body_digest,
   cert_commitment, boundary_kid, boundary_sig
@@ -13,7 +16,9 @@
 - boundary_sig = base64url(Ed25519(JCS(boundary_sig 를 뺀 객체))). 승인된 기관 게이트웨이들이 함께 쓰는
   공용 경계 키로 서명하고 boundary_kid 에 그 키 ID 를 적는다(FR-CRT-06). 기관별 키로 서명한 확인서는 거부한다.
 - issued_at 은 10초 단위로 내리고 expires_at = issued_at + TTL_SECONDS 다. 유효기간 길이·dest_id·grade_ceiling·
-  boundary_kid·xcert_version 은 모든 기관이 같은 값을 쓴다(FR-CRT-07).
+  boundary_kid·xcert_version 은 모든 기관이 같은 값을 쓴다(FR-CRT-07). dest_id 는 정책 묶음 목적지의 xcert_dest_id 다.
+- nonce·salt 는 내부 확인서와 같은 바이트를 base64url 로 적는다. 본문 결속(body_digest)과 증거의 request_digest 는
+  salt 바이트로 계산하므로 표기가 바뀌어도 값은 같다. salt_hex·nonce_matches 로 바꿔 읽는다.
 - 캡슐 안 BHTTP 요청 헤더 HEADER 하나로만 나른다. salt 가 확인서 안에 있으므로 별도 salt 헤더는 없다(FR-CRT-08).
   LEGACY_SALT_HEADER 는 현행 확인서(FR-CRT-09 의 O1 실험 구성)에서만 쓴다.
 core(발급)·egress(송신 전 검사)·node(사전 확인)·관측 실험이 같은 함수를 쓴다. 노드는 backend.common 에만 의존한다.
@@ -26,15 +31,17 @@ import secrets
 
 from .canonical import canonical_json, salted_digest
 from .schema import errors as schema_errors
-from .signing import KeyRing, SigningKey, sign_detached, verify_detached
+from .signing import KeyRing, SigningKey, b64url, b64url_decode, sign_detached, verify_detached
 
-XCERT_VERSION = "2"
+XCERT_VERSION = "1"
 SCHEMA = "external_certificate"
 FIELDS = ("xcert_version", "nonce", "issued_at", "expires_at", "dest_id", "grade_ceiling", "salt", "body_digest",
           "cert_commitment", "boundary_kid", "boundary_sig")
 SIG_FIELD = "boundary_sig"
 TIME_QUANTUM = 10
-TTL_SECONDS = 120
+TTL_SECONDS = 60
+NONCE_BYTES = 16
+SALT_BYTES = 32
 C_SALT_BYTES = 32
 HEADER = "n2sf-certificate"
 LEGACY_SALT_HEADER = "n2sf-salt"
@@ -69,23 +76,59 @@ def is_xcert(obj: object) -> bool:
     return isinstance(obj, dict) and "xcert_version" in obj
 
 
+def encode_bytes(hex_value: str, size: int) -> str:
+    """16진 값(내부 확인서의 nonce·salt)을 외부용 확인서 표기 base64url 로. 길이가 다르면 ValueError."""
+    raw = bytes.fromhex(hex_value)
+    if len(raw) != size:
+        raise ValueError(f"{size}바이트가 아니다")
+    return b64url(raw)
+
+
+def decode_bytes(value: object, size: int) -> bytes | None:
+    """외부용 확인서의 base64url 값을 바이트로. 형식·길이가 틀리면 None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        raw = b64url_decode(value)
+    except (ValueError, TypeError):
+        return None
+    return raw if len(raw) == size and b64url(raw) == value else None
+
+
+def salt_hex(cert: dict) -> str | None:
+    """외부용 확인서 안 salt 의 16진 표기(본문 결속 계산용). 형식이 틀리면 None."""
+    raw = decode_bytes(cert.get("salt"), SALT_BYTES)
+    return raw.hex() if raw is not None else None
+
+
+def nonce_matches(internal_nonce: object, sent_nonce: object) -> bool:
+    """내부 확인서 nonce(16진)와 노드로 보낸 확인서 nonce 가 같은 16바이트인가(외부용은 base64url, 내부·현행 확인서는 같은 값)."""
+    if not isinstance(internal_nonce, str) or not isinstance(sent_nonce, str):
+        return False
+    if internal_nonce == sent_nonce:
+        return True
+    raw = decode_bytes(sent_nonce, NONCE_BYTES)
+    return raw is not None and raw.hex() == internal_nonce
+
+
 def carried_salt(cert: object, salt: object) -> object:
-    """노드가 본문 결속에 쓸 salt. 외부용 확인서면 확인서 안의 salt, 아니면 따로 받은 salt(내부 확인서·현행 확인서)."""
-    return cert.get("salt") if is_xcert(cert) else salt  # type: ignore[union-attr]
+    """노드가 본문 결속에 쓸 salt(16진). 외부용 확인서면 확인서 안의 salt, 아니면 따로 받은 salt(내부 확인서·현행 확인서)."""
+    return salt_hex(cert) if is_xcert(cert) else salt  # type: ignore[arg-type]
 
 
 def build(key: SigningKey, *, nonce: str, issued_at: float, dest_id: str, grade_ceiling: str, salt_hex: str, body_digest_hex: str,
           cert_commitment: str) -> dict:
-    """외부용 확인서를 만들고 공용 경계 키로 서명한다. 스키마에 맞지 않으면 ValueError(호출 쪽이 B-ERR 로 닫는다)."""
+    """외부용 확인서를 만들고 공용 경계 키로 서명한다. nonce·salt_hex 는 내부 확인서의 16진 값이고 base64url 로 옮겨 적는다.
+    스키마에 맞지 않으면 ValueError(호출 쪽이 B-ERR 로 닫는다)."""
     issued = quantize(issued_at)
     fields = {
         "xcert_version": XCERT_VERSION,
-        "nonce": nonce,
+        "nonce": encode_bytes(nonce, NONCE_BYTES),
         "issued_at": issued,
         "expires_at": issued + TTL_SECONDS,
         "dest_id": dest_id,
         "grade_ceiling": grade_ceiling,
-        "salt": salt_hex,
+        "salt": encode_bytes(salt_hex, SALT_BYTES),
         "body_digest": body_digest_hex,
         "cert_commitment": cert_commitment,
         "boundary_kid": key.key_id,

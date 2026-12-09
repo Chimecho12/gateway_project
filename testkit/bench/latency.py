@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from backend.common import xcert
 from backend.common.replay import ReplayLedger
 from backend.gateway.core.import_judge import NonceLedger, SentContext
 from backend.node.evidence import attach, build_evidence
@@ -85,12 +86,12 @@ def measure_import(world, n: int) -> None:
         gateway.append((time.perf_counter() - t) * 1000)
         resp = {"choices": [{"index": 0, "message": {"role": "assistant", "content": "모의 응답"}}], "model": MOCK_MODEL_ID}
         x = world.pipeline.core.issuer.for_external_node(d.certificate)  # 경로 ③ 기본: 외부용 확인서 v2(커밋먼트 열기 포함)
-        ev = build_evidence(world.node_keys["NODE-EXT-01"], cert=x, salt_hex=x["salt"], body=d.outbound_body, response=resp,
+        ev = build_evidence(world.node_keys["NODE-EXT-01"], cert=x, salt_hex=xcert.salt_hex(x), body=d.outbound_body, response=resp,
                             model_id=MOCK_MODEL_ID, model_hash=MOCK_MODEL_HASH, clock=lambda: world.clock[0])
         t = time.perf_counter()
         world.store.store_certificate(d.certificate.cert, d.certificate.c_salt_hex, pending=True)
         writes.append((time.perf_counter() - t) * 1000)
-        sent = SentContext.from_certificate(x, read_opening=lambda: world.store.commitment_opening(d.certificate.cert_hash))
+        sent = SentContext.from_certificate(x, read_opening=lambda: world.store.commitment_opening(d.certificate.cert_hash), internal_dest_id="ext-ai")
         r = world.pipeline.core.importer.judge(sent, dest, attach(resp, ev))
         world.store.release_opening(d.certificate.cert_hash)
         assert r.ok

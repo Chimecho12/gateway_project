@@ -51,17 +51,20 @@ class SentContext:
     expires_at: int
     dest_id: str
     cert_commitment: str | None = None  # 보낸 확인서가 외부용 확인서일 때만
+    internal_dest_id: str | None = None  # 내부 확인서의 목적지(기관 안 이름). 외부용 확인서 dest_id(공용 식별자)와 다를 수 있다
     c_salt_hex: str | None = field(default=None, repr=False)
     internal_cert: dict | None = field(default=None, repr=False)
     read_opening: Callable[[], tuple[dict | None, str | None]] | None = field(default=None, repr=False)
 
     @classmethod
     def from_certificate(cls, cert: dict, *, internal_cert: dict | None = None, c_salt_hex: str | None = None,
-                         read_opening: Callable[[], tuple[dict | None, str | None]] | None = None) -> "SentContext":
-        """cert 는 노드 전달용 확인서다. 열기 재료는 기관 보관소에서 읽는다."""
+                         read_opening: Callable[[], tuple[dict | None, str | None]] | None = None,
+                         internal_dest_id: str | None = None) -> "SentContext":
+        """cert 는 노드 전달용 확인서다. 열기 재료는 기관 보관소에서 읽는다. internal_dest_id 는 정책 목적지 이름(dest_id)이고
+        외부용 확인서의 dest_id(공용 식별자)가 그와 다를 때 열린 내부 확인서의 dest_id 와 맞춰 볼 값이다."""
         return cls(certificate_hash(cert), cert["body_digest"], cert["nonce"], int(cert["issued_at"]), int(cert["expires_at"]), cert["dest_id"],
                    cert.get("cert_commitment") if xcert.is_xcert(cert) else None,
-                   c_salt_hex, internal_cert, read_opening)
+                   internal_dest_id, c_salt_hex, internal_cert, read_opening)
 
     def commitment_opens(self) -> bool:
         """커밋먼트 열기(FR-CRT-05). 외부용 확인서가 아니면(내부 노드·현행 확인서) 열 것이 없다."""
@@ -74,8 +77,8 @@ class SentContext:
             opened = xcert.commitment(c_salt, cert)
         except (ValueError, TypeError):
             return False
-        return (opened == self.cert_commitment and cert.get("nonce") == self.nonce and cert.get("body_digest") == self.body_digest
-                and cert.get("dest_id") == self.dest_id)
+        return (opened == self.cert_commitment and xcert.nonce_matches(cert.get("nonce"), self.nonce)
+                and cert.get("body_digest") == self.body_digest and cert.get("dest_id") == (self.internal_dest_id or self.dest_id))
 
 
 class NonceLedger:

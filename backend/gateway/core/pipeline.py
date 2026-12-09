@@ -471,7 +471,7 @@ class GatewayPipeline:
                     else:
                         assert issued is not None
                         sent = SentContext.from_certificate(
-                            sent_cert, read_opening=lambda: self.store.commitment_opening(issued.cert_hash),
+                            sent_cert, read_opening=lambda: self.store.commitment_opening(issued.cert_hash), internal_dest_id=dest.dest_id,
                         )
                         import_result = await asyncio.to_thread(self.importer.judge, sent, dest, payload)
                         evidence_hash = import_result.evidence_hash

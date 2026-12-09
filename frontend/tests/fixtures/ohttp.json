@@ -13,10 +13,26 @@
       "state": "match"
     }
   ],
+  "posting": {
+    "reference_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3",
+    "observed_key_id": 1,
+    "observed_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3",
+    "observed_ts": 1796336590.5,
+    "state": "match",
+    "on_mismatch": "warn"
+  },
+  "padding": {
+    "enabled": false,
+    "bucket_bytes": 1024
+  },
   "counts": {
     "message/ohttp-req": 27,
     "message/ohttp-res": 25
   },
   "unencapsulated_responses": 0,
+  "unencapsulated_window": {
+    "window_s": 60,
+    "count": 0
+  },
   "unencapsulated_policy": "discard"
 }

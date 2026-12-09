@@ -30,11 +30,15 @@ export interface PolicyView {
     key_pins: BundleTransport["key_pins"];
     padding: BundleTransport["padding"];
     unencapsulated_response: BundleTransport["unencapsulated_response"];
+    /** 키 설정이 공용 게시값과 다를 때 PC08 동작(판 4 묶음은 warn) */
+    key_posting: { on_mismatch: "warn" | "suspend" };
   };
   experiments: PolicyBundle["experiments"];
   auto_rules: PolicyBundle["auto_rules"];
   destinations: {
     dest_id: Destination["dest_id"];
+    /** 외부용 확인서 dest_id(노드 공용 식별자, 없으면 dest_id) */
+    xcert_dest_id: string;
     operator: Destination["operator"];
     grade_ceiling: Destination["grade_ceiling"];
     route: Destination["route"];
@@ -154,8 +158,21 @@ export interface OhttpView {
   suite: string;
   key_config_sha256: string | null;
   pins: { dest_id: string; key_id: number; config_sha256: string; state: "match" | "mismatch" | "unknown" }[];
+  /** 공용 게시값(FR-ENC-06, PC08): 등록 때 나눈 사본과 egress 가 마지막으로 받아 쓴 키 설정 */
+  posting: {
+    reference_sha256: string | null;
+    observed_key_id: number | null;
+    observed_sha256: string | null;
+    observed_ts: number | null;
+    state: "match" | "split" | "unknown";
+    on_mismatch: "warn" | "suspend";
+  };
+  /** 정책 패딩(FR-ENC-08, PC09) */
+  padding: { enabled: boolean; bucket_bytes: number };
   counts: { "message/ohttp-req": number; "message/ohttp-res": number };
   unencapsulated_responses: number;
+  /** 최근 1분 비캡슐 응답 수(PC05 입력) */
+  unencapsulated_window: { window_s: number; count: number };
   unencapsulated_policy: BundleTransport["unencapsulated_response"] | null;
 }
 
@@ -205,6 +222,8 @@ export interface ActionsView {
     ts: number;
     requires: string;
     applied: boolean;
+    /** update_pin: 관측한 공개 값(키 설정 key_id·SHA-256) */
+    detail?: { key_id: number; config_sha256: string } | null;
   }[];
 }
 
@@ -225,7 +244,8 @@ export interface DeliveryView {
 export interface AlertsView {
   alerts: {
     rule_id: string;
-    code: string;
+    /** 권고 규칙(PC09)은 판정 코드가 없다 */
+    code: string | null;
     dest_id: string | null;
     request_ref: string | null;
     stage: Stage;

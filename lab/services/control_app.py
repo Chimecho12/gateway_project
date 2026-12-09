@@ -132,9 +132,10 @@ async def policy(request: Request):
         "policy_version": b.policy_version, "issue": b.issue, "scope_version": b.scope_version, "bundle_hash": b.bundle_hash,
         "signer_key_id": b.signer_key_id,
         "transport": {"mode": b.transport.get("mode"), "relays": b.transport.get("relays", []), "key_pins": b.transport.get("key_pins", []),
-                      "padding": b.transport.get("padding"), "unencapsulated_response": b.transport.get("unencapsulated_response")},
+                      "padding": b.transport.get("padding"), "unencapsulated_response": b.transport.get("unencapsulated_response"),
+                      "key_posting": {"on_mismatch": b.key_posting_action}},
         "experiments": b.experiments, "auto_rules": b.auto_rules,
-        "destinations": [{"dest_id": d.dest_id, "operator": d.operator, "grade_ceiling": str(d.grade_ceiling), "route": d.route,
+        "destinations": [{"dest_id": d.dest_id, "xcert_dest_id": d.public_dest_id, "operator": d.operator, "grade_ceiling": str(d.grade_ceiling), "route": d.route,
                           "status": status.get(d.dest_id), "approved_node_kids": list(d.approved_node_kids),
                           "approved_models": [{"model_id": m.model_id, "file_sha256": m.file_sha256} for m in d.approved_models]}
                          for d in b.destinations.values()],

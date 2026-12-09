@@ -300,7 +300,7 @@ def test_ht04c_dlp_pass_above_destination_ceiling_is_a_contradiction():
 
 
 def test_ht04d_guard_keeps_path_first_idn_last_and_refuses_bad_settings():
-    assert from_env("path").names == ["path", "idn"]
+    assert from_env("path").names == ["path", "key", "idn"]  # D1: 키 핀 검사도 늘 켜짐(FR-ENC-05)
     assert from_env("idn,key,path").names == ["path", "key", "idn"]
     assert from_env("key").names == ["path", "key", "idn"]
     for bad in ("", " , ", "path,bogus", "PATH"):
@@ -809,9 +809,9 @@ def test_ht06d_import_and_node_nonces_are_refused_after_restart(tmp_path):
         return w.clock[0]
 
     path = tmp_path / "replay-node.jsonl"
-    node = NodePrecheck("ext-ai", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
+    node = NodePrecheck("node-01", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
     assert node.check(x, None, d.outbound_body).ok
-    again = NodePrecheck("ext-ai", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
+    again = NodePrecheck("node-01", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
     assert again.check(x, None, d.outbound_body).code == "N-RPL"
 
     ipath = tmp_path / "replay-import.jsonl"
@@ -920,7 +920,7 @@ def test_ht08b_control_never_forwards_the_admin_token_to_core(state, monkeypatch
 
 
 def _pc01_event(actor, ref, pv):
-    return {"event_version": "2", "ts": time.time(), "source": "core", "stage": "certificate", "verdict": "block", "request_ref": ref,
+    return {"event_version": "3", "ts": time.time(), "source": "core", "stage": "certificate", "verdict": "block", "request_ref": ref,
             "terminal_ref": "b" * 64, "actor_ref": actor, "transport": "plain", "relay_id": None, "dest_id": "ext-ai", "key_id": None,
             "key_config_sha256": None, "attestation": None, "req_bytes_bucket": 1024, "resp_kind": None, "latency_ms": 1.0,
             "codes": ["B-PTH"], "policy_version": pv}

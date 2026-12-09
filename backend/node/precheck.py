@@ -5,13 +5,14 @@ OHTTP 캡슐을 푼 직후, 모델에 넘기기 전에 실행한다(TEE 안).
 목적지에서 거부한다. 재전송 거부는 RFC 9458 6.5절에 따라 서버 측 책임으로 여기서 처리한다.
 노드는 backend.common 에만 의존한다(분석서 3.1.1).
 
-외부 노드(external=True)는 외부용 확인서 v2(backend.common.xcert)만 받는다.
+외부 노드(external=True)는 외부용 확인서(backend.common.xcert, 분석서 4.6.2 계약 xcert_version "1")만 받는다.
+dest_id 는 이 노드의 공용 식별자(모든 기관이 같은 값, 예 node-01)와 비교한다(FR-NOD-02).
   N-SIG  외부용 확인서가 아님, FR-CRT-04 금지 필드, 스키마·시각 양자화 위반, 공용 경계 링 밖 키(기관별 키), 서명 불일치
   N-DST  목적지가 이 노드가 아님
   N-GRD  확인서의 등급 상한이 이 노드 상한보다 높음
   N-EXP  시한 밖(만료, 또는 발급 시각이 허용 오차보다 미래)
   N-RPL  같은 nonce 재사용
-  N-DIG  확인서 안의 salt 로 다시 계산한 본문 결속이 다름(검사 뒤 본문 바꿔치기, C06)
+  N-DIG  확인서 안의 salt(base64url 32바이트)로 다시 계산한 본문 결속이 다름(검사 뒤 본문 바꿔치기, C06)
 내부 노드(external=False)는 기관 확인서 키로 서명한 내부 확인서를 받는다(기관 안, 따로 받은 salt 로 결속 확인).
 """
 from __future__ import annotations
@@ -55,7 +56,7 @@ class NodePrecheck:
             if not xcert.is_xcert(cert) or xcert.problem(cert, self._gateway_keys) is not None:
                 return PrecheckResult(False, "N-SIG")
             grade = Grade.parse(cert["grade_ceiling"])
-            salt_hex = cert["salt"]
+            salt_hex = xcert.salt_hex(cert)
         else:
             if not isinstance(cert, dict) or xcert.is_xcert(cert) or not verify_object(self._gateway_keys, cert):
                 return PrecheckResult(False, "N-SIG")

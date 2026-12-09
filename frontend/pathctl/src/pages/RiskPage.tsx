@@ -9,7 +9,7 @@ import { PageHead } from "../../../shared/components/Shell";
 import { Loadable, Refresh } from "../../../shared/components/Status";
 import { apiPost, describeError } from "../../../shared/api";
 import { CLAIMS } from "../../../shared/claims";
-import { fmtTime } from "../../../shared/format";
+import { fmtTime, shortRef } from "../../../shared/format";
 import type { ActionsView, ApprovalProposal, ApprovalsView, RuleRow, RulesView } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
 
@@ -197,6 +197,18 @@ export function RiskPage() {
                   { key: "k", header: "제안", render: (p) => `${KIND[p.kind] ?? p.kind}(${p.rule_id})` },
                   { key: "d", header: "목적지", render: (p) => p.dest_id ?? "-" },
                   { key: "c", header: "사유", render: (p) => <CodeBadge code={p.reason_code} /> },
+                  {
+                    key: "v",
+                    header: "관측 값",
+                    render: (p) =>
+                      p.detail ? (
+                        <span className="small mono" title={p.detail.config_sha256}>
+                          key_id {p.detail.key_id} · {shortRef(p.detail.config_sha256, 12)}
+                        </span>
+                      ) : (
+                        "-"
+                      ),
+                  },
                   { key: "r", header: "필요", render: (p) => <span className="small">{p.requires}</span> },
                 ]}
               />

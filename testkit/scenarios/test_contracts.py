@@ -22,7 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.common import codes as code_table
-from backend.common import delegation
+from backend.common import delegation, xcert
 from backend.common.binding import body_digest
 from backend.common.grade import Grade
 from backend.common.policy import PolicyError, load_bundle, sign_bundle
@@ -53,10 +53,10 @@ WEIGHTS = ROOT / "lab" / "models" / "mock-llm-1.weights.json"
 def test_ct01_schema_versions_are_published():
     v = versions()
     assert v["dlp_request"] == "1.1" and v["dlp_response"] == "1.1"
-    assert v["internal_certificate"] == "3" and v["external_certificate"] == "2"
-    assert v["node_evidence"] == "1" and v["telemetry_event"] == "2"
+    assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
+    assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "4" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "2"
+    assert v["policy_bundle"] == "5" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "2"
 
 
 def test_ct02_code_dictionary_fills_only_confirmed_controls():
@@ -288,7 +288,7 @@ def test_ks01_approved_model_hash_matches_mock_weights_file(state):
 def _node_sender(state: Path):
     ring = load_ring(state / "node" / config.SHARED_BOUNDARY_RING_FILE)
     internal_ring = load_ring(state / "node_int" / "inst_cert_ring.json")
-    nodes = {"ext-ai": (NodePrecheck("ext-ai", Grade.O, ring, external=True), load_signing_key(state / "node" / "evidence_signing.json")),
+    nodes = {"ext-ai": (NodePrecheck(config.EXT_NODE_ID, Grade.O, ring, external=True), load_signing_key(state / "node" / "evidence_signing.json")),
              "int-ai": (NodePrecheck("int-ai", Grade.S, internal_ring), load_signing_key(state / "node_int" / "evidence_signing.json"))}
 
     async def send(dest, envelope, path_mode):
@@ -299,7 +299,7 @@ def _node_sender(state: Path):
         if dest.via_ohttp:
             assert not {"request_ref", "terminal_ref", "user_ref", "session", "registry_snapshot", "catalog_hash", "policy_version"} & cert.keys()
             assert salt is None and envelope["certificate_profile"] == "external" and cert["boundary_kid"] == config.SHARED_BOUNDARY_KID
-            salt = cert["salt"]  # 외부용 확인서는 salt 를 안에 담는다(FR-CRT-08)
+            salt = xcert.salt_hex(cert)  # 외부용 확인서는 salt 를 안에 담는다(FR-CRT-08, base64url)
         assert body_digest(salt, body) == cert["body_digest"]
         if not precheck.check(cert, salt, body).ok:
             return SendResult(403, {"error": {"code": "N-SIG"}})

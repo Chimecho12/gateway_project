@@ -62,10 +62,14 @@ def test_gd01_plain_under_ohttp_required_is_b_pth_and_allowed_only_by_policy():
     assert g.check(ctx("carrier-pigeon"), None, TRANSPORT) == "B-PTH"
 
 
-def test_gd02_key_and_identity_checks_are_placeholders_off_by_default():
-    assert from_env("path").names == ["path", "idn"]  # path 맨 앞, idn 맨 뒤는 설정과 무관(R2-M3)
+def test_gd02_key_pin_check_is_on_by_default_and_fails_closed():
+    assert from_env("path").names == ["path", "key", "idn"]  # path → key → idn 은 설정과 무관(R2-M3, D1 FR-ENC-05)
     assert KeyPinCheck().check(ctx(), "b" * 64, TRANSPORT) == "B-KEY"
     assert KeyPinCheck().check(ctx(), "a" * 64, TRANSPORT) is None
+    assert KeyPinCheck().check(ctx(), None, TRANSPORT) == "B-KEY"  # 키 설정을 받지 못함
+    assert KeyPinCheck().check(ctx(key_id=2), "a" * 64, TRANSPORT) == "B-KEY"  # key_id 가 핀과 다름
+    assert KeyPinCheck().check(ctx(dest_id="other"), "a" * 64, TRANSPORT) == "B-KEY"  # 핀이 없는 목적지
+    assert KeyPinCheck().check(ctx("plain"), None, TRANSPORT) is None  # 평문은 path 검사 몫
     assert IdentityHygieneCheck().check(ctx(headers=["content-type", "Authorization"]), None, TRANSPORT) == "B-IDN"
     full = from_env("path,key,idn")
     assert full.check(ctx(headers=["cookie"]), "a" * 64, TRANSPORT) == "B-IDN"
@@ -133,7 +137,7 @@ def test_egress_rejects_internal_certificate_and_unsigned_experiment(monkeypatch
 
 
 def _event(stage="import", verdict="block", codes=("D-DRF",), source="core", **kw):
-    e = {"event_version": "2", "ts": time.time(), "source": source, "stage": stage, "verdict": verdict, "request_ref": "a" * 64,
+    e = {"event_version": "3", "ts": time.time(), "source": source, "stage": stage, "verdict": verdict, "request_ref": "a" * 64,
          "terminal_ref": "b" * 64, "actor_ref": None, "transport": "ohttp", "relay_id": None, "dest_id": "ext-ai", "key_id": 1, "key_config_sha256": "c" * 64,
          "attestation": None, "req_bytes_bucket": 1024, "resp_kind": "ohttp", "latency_ms": 1.0, "codes": list(codes), "policy_version": None}
     e.update(kw)
@@ -153,7 +157,10 @@ def test_pm01_invalid_events_are_rejected_and_rules_listed(mon_world):
     assert mon.ingest({"event_version": "1"}) is False and mon.ingest("x") is False
     rules = {r["rule_id"]: r for r in mon.rules.rules_view()}
     assert list(rules) == [f"PC0{i}" for i in range(1, 10)] and len(RULES) == 9
-    assert rules["PC01"]["state"] == "idle" and rules["PC03"]["state"] == "not_implemented"
+    assert rules["PC01"]["state"] == "idle" and rules["PC03"]["state"] == "idle"
+    # 화면의 구현 표시는 실제 송신 검사와 같다(FR-PTH-05): PC03 키 핀, PC04 식별 위생, PC08 게시값 비교, PC09 패딩
+    assert {r for r, v in rules.items() if v["implemented"]} == {"PC01", "PC02", "PC03", "PC04", "PC08", "PC09"}
+    assert all(rules[r]["state"] == "not_implemented" for r in ("PC05", "PC06", "PC07"))
 
 
 def test_pathmon_requires_fresh_source_bound_event_for_suspension(mon_world, monkeypatch):
@@ -231,7 +238,7 @@ def test_pm04_flow_trace_and_ohttp_status_have_no_raw_text(mon_world):
               _event(stage="send", verdict="pass", codes=[], policy_version=pv),
               _event(stage="egress_sent", verdict="pass", codes=[], source="egress", relay_id="relay-lab-1", policy_version=pv,
                      key_config_sha256=TEST_KEY_CONFIG_SHA256),
-              _event(stage="egress_failed", verdict="block", codes=["T-RES"], source="egress", relay_id="relay-lab-1", resp_kind="json",
+              _event(stage="egress_failed", verdict="block", codes=["T-RES"], source="egress", relay_id="relay-lab-1", resp_kind="unencapsulated",
                      policy_version=pv, key_config_sha256=TEST_KEY_CONFIG_SHA256),
               _event(stage="import", verdict="pass", codes=[], policy_version=pv)]:
         assert mon.ingest(e)
@@ -245,7 +252,9 @@ def test_pm04_flow_trace_and_ohttp_status_have_no_raw_text(mon_world):
     st = mon.ohttp_status()
     assert st["kem_id"] == "0x0020" and st["kdf_id"] == "0x0001" and st["aead_id"] == "0x0001"
     assert st["counts"] == {"message/ohttp-req": 2, "message/ohttp-res": 1} and st["unencapsulated_responses"] == 1
-    assert st["pins"][0]["state"] == "match"
+    assert st["pins"][0]["state"] == "match" and st["unencapsulated_window"] == {"window_s": 60, "count": 1}
+    assert st["posting"]["state"] == "match" and st["posting"]["on_mismatch"] == "warn"
+    assert st["padding"] == {"enabled": False, "bucket_bytes": 1024}
     text = json.dumps([flow, steps, st], ensure_ascii=False)
     assert "user-001" not in text and "TERM" not in text
 

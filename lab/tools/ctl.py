@@ -8,6 +8,9 @@
       python -m lab.tools.ctl node mode model_swap  R01 | stale_replay R02 | foreign_key R03 | skip_precheck R04
       python -m lab.tools.ctl node modes            노드 훅 목록
       python -m lab.tools.ctl node uncertified on    경로 ② 실험 때만(끝나면 off)
+      python -m lab.tools.ctl node keys show         OHTTP 키 설정 게시값(공개 값): key_id=N config_sha256=<hex>
+      python -m lab.tools.ctl node keys rotate       PC03: 새 key_id 로 키 설정 교체(게시값이 바뀜, 앞선 키도 열기에는 씀)
+      python -m lab.tools.ctl node keys reset        provision 키로 되돌림(교체한 키는 메모리에만 있다)
       python -m lab.tools.ctl node state
 """
 from __future__ import annotations
@@ -38,6 +41,17 @@ def main() -> None:
         r = safe_http.post(f"{base}/uncertified/{sys.argv[3]}")
         print(f"노드 확인서 없는 요청 처리(경로 ②): {r.json()}")
         sys.exit(0 if r.status_code == 200 else 1)
+    elif cmd == "keys" and target == "node" and len(sys.argv) == 4 and sys.argv[3] in ("show", "rotate", "reset"):
+        if sys.argv[3] == "show":
+            r = safe_http.get(f"{base}/state")
+            info = r.json().get("ohttp_keys") if r.status_code == 200 else None
+        else:
+            r = safe_http.post(f"{base}/keys/{sys.argv[3]}")
+            info = r.json() if r.status_code == 200 else None
+        if not info:
+            print(f"키 설정 정보 없음({r.status_code}): 외부 노드에서만 쓴다")
+            sys.exit(1)
+        print(f"key_id={info['key_id']} config_sha256={info['config_sha256']}")  # 공개 값(키 설정 해시)만
     elif cmd == "modes" and target == "node":
         for name, desc in safe_http.get(f"{base}/state").json()["modes"].items():
             print(f"{name:<16} {desc}")

@@ -7,6 +7,8 @@
   replay           같은 요청을 두 번 보내고 두 번째 응답을 돌려줌
   drop             전달하지 않음
 모드 전환과 관측 조회는 /admin(루프백 전용, lab/tools/ctl)으로만 한다(FR-OPS-06).
+GET /ohttp-keys: 노드의 OHTTP 키 설정 게시값(application/ohttp-keys, 공개 값)을 그대로 넘긴다(FR-ENC-06, 모든 기관이 같은 릴레이에서
+같은 게시값을 받는다). 요청 관측 기록에는 넣지 않고(캡슐이 아니다) drop 모드에서만 막는다. 변조 모드는 캡슐에만 건다.
 시험 관측 기록 v1(backend.common.observation)을 N2SF_OBS_DIR 에 남긴다(FR-PTH-10, 실제 운영에서는 볼 수 없음).
 """
 from __future__ import annotations
@@ -81,6 +83,18 @@ async def admin_clear():
     state["observed"].clear()
     observations.recent.clear()
     return {"cleared": True}
+
+
+@app.get(config.OHTTP_KEYS_PATH)
+async def ohttp_keys():
+    if state["mode"] == "drop":
+        return Response(status_code=504)
+    try:
+        async with httpx.AsyncClient(timeout=config.HTTP_TIMEOUT) as client:
+            r = await safe_http.arequest(client, "GET", f"{config.NODE_URL}{config.OHTTP_KEYS_PATH}")
+    except (httpx.HTTPError, safe_http.UnsafeResponse):
+        return Response(status_code=502)
+    return Response(content=r.content, status_code=r.status_code, media_type=r.media_type, headers={"cache-control": "no-store"})
 
 
 @app.post("/relay")

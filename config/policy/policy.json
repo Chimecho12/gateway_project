@@ -1,6 +1,6 @@
 {
   "typ": "n2sf-policy-bundle",
-  "bundle_version": "4",
+  "bundle_version": "5",
   "issue": 1,
   "policy_version": "p-2026-12-04-lab-1",
   "scope_version": "s-2026-12-04-test",
@@ -9,12 +9,14 @@
     "mode": "ohttp_required",
     "relays": [{"relay_id": "relay-lab-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
     "key_pins": [{"dest_id": "ext-ai", "key_id": 1, "config_sha256": "provision"}],
-    "padding": {"enabled": false, "bucket_bytes": 0},
-    "unencapsulated_response": "discard"
+    "padding": {"enabled": false, "bucket_bytes": 1024},
+    "unencapsulated_response": "discard",
+    "key_posting": {"on_mismatch": "warn"}
   },
   "destinations": [
     {
       "dest_id": "ext-ai",
+      "xcert_dest_id": "node-01",
       "operator": "외부 AI 사업자(시험)",
       "description": "기관 밖 공개 등급 AI(OHTTP 경유)",
       "grade_ceiling": "O",
@@ -37,5 +39,5 @@
     }
   ],
   "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},
-  "experiments": {"ohttp_only": false, "current_certificate": false}
+  "experiments": {"ohttp_only": false, "current_certificate": false, "api_key_in_capsule": false}
 }

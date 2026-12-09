@@ -1,13 +1,13 @@
 """pathmon: 경로 관제(8086, 경계 VM 내부망 전용). 판정 경로가 아니다(받는 쪽이 죽어도 요청 처리는 계속된다).
 
-core·egress 의 텔레메트리 이벤트 v2 를 받아 집계하고 위험 규칙(PC01·PC02)을 평가한다.
+core·egress 의 텔레메트리 이벤트 v3 를 받아 집계하고 위험 규칙(PC01~PC04·PC08·PC09)을 평가한다.
 이벤트 인증(R2-M2·R2-L1): 출처별 HMAC 이 전송 시각 헤더(x-n2sf-event-sent-at)를 덮고, 신선도는 그 전송 시각으로 본다.
 같은 서명은 재전송 장부(N2SF_RUNTIME_DIR 의 파일 장부, 없으면 재시작 울타리)로 한 번만 받는다.
 자동 동작은 닫는 방향만 적용한다: PC02 는 상태 파일에 정지를 쓰고 core 는 다음 요청부터 B-APV 로 막는다.
 재개·릴레이 전환·핀 갱신은 제안만 만들고 적용하지 않는다(control 의 관리자 승인·서명).
 
 엔드포인트(모두 원문·식별자 원값 없음)
-  POST /v1/events                  이벤트 v2 받기(core·egress)
+  POST /v1/events                  이벤트 v3 받기(core·egress)
   GET  /v1/flow                    흐름도: 구간·릴레이·목적지 집계와 상태색, 구간별 '누가 무엇을 보는가'
   GET  /v1/requests                최근 요청 참조값 목록(request_ref, 마지막 판정, 코드)
   GET  /v1/requests/{request_ref}  요청 추적: 단계별 결과·코드·통제 ID·key_id·릴레이

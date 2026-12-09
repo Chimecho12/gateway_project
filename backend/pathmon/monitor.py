@@ -1,8 +1,10 @@
 """경로 관제(pathmon) 핵심(FR-PTH-01·03·04·05·06·07, 분석서 F09).
 
-  EventCollector   텔레메트리 이벤트 v1 을 스키마로 검사해 받는다(형식이 틀리면 버리고 센다).
-  PathAggregator   요청·구간·릴레이·목적지 단위로 집계한다.
-  RiskRuleEngine   부록 11 위험 규칙 PC01~PC09 를 평가한다. 발표 전 구현은 PC01·PC02 이고 나머지는 상태만 낸다.
+  EventCollector   텔레메트리 이벤트 v3 를 스키마로 검사해 받는다(형식이 틀리면 버리고 센다).
+  PathAggregator   요청·구간·릴레이·목적지 단위로 집계한다. 비캡슐 응답(resp_kind=unencapsulated)은 누적과 최근 1분 창으로 센다(PC05 입력).
+  RiskRuleEngine   부록 11 위험 규칙 PC01~PC09 를 평가한다. 구현은 PC01~PC04·PC08·PC09 이고 PC05~PC07 은 상태만 낸다.
+                   규칙의 implemented 는 실제 송신 검사와 같아야 한다(FR-PTH-05): PC03 은 egress 키 핀 검사(B-KEY),
+                   PC04 는 식별 위생 검사(B-IDN), PC08 은 egress 가 쓴 키 설정과 공용 게시값 사본 비교, PC09 는 정책 패딩.
   AutoAction       닫는 방향(차단 기록, 목적지 정지, 전체 송신 중지)만 스스로 적용한다(FR-PTH-06).
   ControlProposal  여는 방향(재개, 릴레이 전환, 핀 갱신)은 제안만 만들고 적용하지 않는다(관리자 승인·서명은 control).
 응답에는 원문·탐지 값·사용자 sub·단말 ID 원값이 없다. 이벤트에 있는 request_ref·terminal_ref(기관 HMAC 참조값)만 쓴다.
@@ -54,19 +56,20 @@ class RuleDef:
 RULES = (
     RuleDef("PC01", "평문 격하", "정책이 OHTTP 필수인데 평문 경로", "차단 B-PTH(이벤트·정책 버전 기록)", "P0", True),
     RuleDef("PC02", "처리 출처 위반", "D-FNO 또는 D-DRF 1건", "목적지 자동 정지, 재개는 관리자 승인", "P0", True),
-    RuleDef("PC03", "키 설정 불일치", "키 설정 해시가 핀과 다름", "차단 B-KEY", "P1", False),
-    RuleDef("PC04", "식별 정보 포함", "캡슐 안 허용 목록 밖 헤더, 외부용 확인서 금지 필드", "차단 B-IDN", "P1", False),
+    RuleDef("PC03", "키 설정 불일치", "키 설정 해시가 핀과 다름", "차단 B-KEY, 핀 갱신 제안(승인)", "P1", True),
+    RuleDef("PC04", "식별 정보 포함", "캡슐 안 허용 목록 밖 헤더, 외부용 확인서 금지 필드", "차단 B-IDN", "P1", True),
     RuleDef("PC05", "릴레이 이상", "오류율·p95 지연 임계 초과, 비캡슐 응답 급증", "경고 후 예비 릴레이 전환 제안(승인)", "P1", False),
     RuleDef("PC06", "비공모 조건 미충족", "릴레이 운영 주체와 AI 운영 주체가 같음", "경고(C1 미충족 표시)", "P1", False),
     RuleDef("PC07", "증거 위반 비율", "D-EVI·D-RPL 비율 임계 초과", "경고 후 보류 정책 제안", "P2", False),
-    RuleDef("PC08", "키 설정 분할", "공용 게시값과 다름", "경고 후 정지", "P2", False),
-    RuleDef("PC09", "크기 분석", "크기 분포가 구간 없이 드러남", "패딩 권고", "P2", False),
+    RuleDef("PC08", "키 설정 분할", "공용 게시값과 다름", "경고(정책 key_posting.on_mismatch=suspend 이면 목적지 정지)", "P2", True),
+    RuleDef("PC09", "크기 분석", "크기 분포가 구간 없이 드러남(정책 패딩 꺼짐)", "패딩 권고(정책 판마다 한 번)", "P2", True),
 )
 CLOSING_ACTIONS = ("block", "suspend_destination", "stop_all_sending")
 LIVE_WINDOW = 60.0  # 실시간 관제의 '최근 1분' 창(초)
 LIVE_LIMIT = 20  # 실시간 관제가 한 번에 주는 요청 수 상한(기본)
 PC01_WINDOW = 60.0  # 사용자 참조값별 PC01 묶음 창(초)
 PC01_GROUPS = 4096  # 묶음 표의 상한(오래된 것부터 지운다)
+SEEN_LIMIT = 256  # PC08·PC09 한 번만 알리는 표의 상한
 OPENING_ACTIONS = ("resume_destination", "switch_relay", "update_pin")
 
 
@@ -114,6 +117,7 @@ class ControlProposal:
     ts: float
     requires: str = "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)"
     applied: bool = False
+    detail: dict | None = None  # update_pin: 관측한 공개 값 {key_id, config_sha256}(키 설정 해시, 비밀 아님)
 
     def __post_init__(self) -> None:
         if self.kind not in OPENING_ACTIONS:
@@ -191,6 +195,7 @@ class PathAggregator:
         self.requests: OrderedDict[str, list[dict]] = OrderedDict()
         self.max_requests = max_requests
         self.ohttp = Counter()
+        self.unencapsulated_ts: deque[float] = deque(maxlen=10000)  # 최근 비캡슐 응답 시각(1분 창, PC05 입력)
         self.last_key: dict = {}
         self.seq = 0  # 받은 이벤트 순번(증분 조회용, 재시작하면 0 부터. 그때는 epoch 가 바뀐다)
         self.req_seq: dict[str, int] = {}  # 요청 참조값 -> 그 요청의 마지막 이벤트 순번
@@ -217,8 +222,9 @@ class PathAggregator:
                 self.ohttp[MEDIA_REQUEST] += 1
             if event["resp_kind"] == "ohttp":
                 self.ohttp[MEDIA_RESPONSE] += 1
-            if event["resp_kind"] == "json":
+            if event["resp_kind"] == "unencapsulated":
                 self.ohttp["unencapsulated"] += 1
+                self.unencapsulated_ts.append(event["ts"])
             if event.get("key_config_sha256"):
                 self.last_key = {"key_id": event.get("key_id"), "key_config_sha256": event["key_config_sha256"], "ts": event["ts"]}
 
@@ -261,8 +267,11 @@ class RiskRuleEngine:
     """규칙 평가. 닫는 동작은 바로 적용하고, 여는 동작은 제안만 쌓는다."""
 
     def __init__(self, policy: Callable[[], PolicyBundle], status_path: Path | None, ring: KeyRing,
-                 clock: Callable[[], float] = time.time, pc01_window: float = PC01_WINDOW, mark: StatusMark | None = None) -> None:
+                 clock: Callable[[], float] = time.time, pc01_window: float = PC01_WINDOW, mark: StatusMark | None = None,
+                 posting_sha256: str | None = None) -> None:
+        """posting_sha256 은 등록 때 모든 기관에 나눈 공용 키 설정 게시값 사본의 SHA-256(PC08 기준)이다. 없으면 PC08 은 판정하지 않는다."""
         self.mark = mark if mark is not None else StatusMark()
+        self.posting_sha256 = posting_sha256
         self.policy = policy
         self.status_path = status_path
         self.ring = ring
@@ -273,13 +282,25 @@ class RiskRuleEngine:
         self.proposals: list[ControlProposal] = []
         self.hit_log: deque[dict] = deque(maxlen=500)
         self._pc01_groups: OrderedDict[str, tuple[float, dict]] = OrderedDict()  # actor_ref -> (창 시작, 경보)
+        self._seen: dict[str, OrderedDict] = {"PC08": OrderedDict(), "PC09": OrderedDict()}
+
+    def _once(self, rule_id: str, key: object) -> bool:
+        """같은 열쇠로 처음이면 True. 아니면 묶은 건수만 늘린다(PC08·PC09)."""
+        seen = self._seen[rule_id]
+        if key in seen:
+            self.states[rule_id].suppressed += 1
+            return False
+        seen[key] = True
+        while len(seen) > SEEN_LIMIT:
+            seen.popitem(last=False)
+        return True
 
     def dest_status(self, *, applied: dict[str, dict] | None = None) -> dict[str, str]:
         bundle = self.policy()
         entries = read_status(self.status_path) if self.status_path else []
         return effective_status(bundle, entries, self.ring, self.mark, applied=applied)
 
-    def _hit(self, rule_id: str, event: dict, code: str) -> dict:
+    def _hit(self, rule_id: str, event: dict, code: str | None) -> dict:
         st = self.states[rule_id]
         st.hits += 1
         st.last_ts, st.last_dest_id, st.last_code, st.last_policy_version = event["ts"], event.get("dest_id"), code, event.get("policy_version")
@@ -335,6 +356,35 @@ class RiskRuleEngine:
                 done.append(self.suspend("PC02", event.get("dest_id"), code, event.get("policy_version")))
                 self._propose("PC02", "resume_destination", event.get("dest_id"), code)
                 break
+        if event["source"] == "egress":
+            done.extend(self._egress_rules(event, bundle))
+        return done
+
+    def _egress_rules(self, event: dict, bundle: PolicyBundle) -> list[AutoAction]:
+        """송신 검사(egress)가 낸 이벤트만 본다(core 의 send 단계 이벤트는 같은 요청이라 세지 않는다)."""
+        done: list[AutoAction] = []
+        dest_id = event.get("dest_id")
+        # PC03 키 설정 불일치: egress 키 핀 검사가 이미 막았다. 관측한 공개 값으로 핀 갱신 제안(여는 방향, 승인 필요)
+        if "B-KEY" in event["codes"]:
+            self._hit("PC03", event, "B-KEY")
+            done.append(self._record_block("PC03", event, "B-KEY"))
+            if event.get("key_config_sha256") and event.get("key_id") is not None:
+                self._propose("PC03", "update_pin", dest_id, "B-KEY", {"key_id": event["key_id"], "config_sha256": event["key_config_sha256"]})
+        # PC04 식별 정보 포함: 식별 위생 검사가 이미 막았다
+        if "B-IDN" in event["codes"]:
+            self._hit("PC04", event, "B-IDN")
+            done.append(self._record_block("PC04", event, "B-IDN"))
+        seen = event.get("key_config_sha256")
+        ohttp = event.get("transport") in OHTTP_TRANSPORTS
+        # PC08 키 설정 분할: egress 가 받은 게시값이 등록 때 나눈 공용 게시값과 다르다(이 기관만 다른 키를 받았을 수 있다)
+        if ohttp and seen and self.posting_sha256 and seen != self.posting_sha256:
+            if self._once("PC08", (dest_id, seen)):
+                self._hit("PC08", event, "B-KEY")
+            if bundle.key_posting_action == "suspend":
+                done.append(self.suspend("PC08", dest_id, "B-KEY", event.get("policy_version")))
+        # PC09 크기 분석: 정책 패딩이 꺼진 채 캡슐을 보냈다. 정책 판마다 한 번 권고(동작 없음)
+        if ohttp and event["stage"] == "egress_sent" and not bundle.padding[0] and self._once("PC09", event.get("policy_version")):
+            self._hit("PC09", event, None)
         return done
 
     def _record_block(self, rule_id: str, event: dict, code: str) -> AutoAction:
@@ -366,10 +416,10 @@ class RiskRuleEngine:
         self.actions.append(action)
         return action
 
-    def _propose(self, rule_id: str, kind: str, dest_id: str | None, code: str) -> None:
-        if any(p.kind == kind and p.dest_id == dest_id and not p.applied for p in self.proposals):
+    def _propose(self, rule_id: str, kind: str, dest_id: str | None, code: str, detail: dict | None = None) -> None:
+        if any(p.kind == kind and p.dest_id == dest_id and p.detail == detail and not p.applied for p in self.proposals):
             return
-        self.proposals.append(ControlProposal(len(self.proposals) + 1, rule_id, kind, dest_id, code, self.clock()))
+        self.proposals.append(ControlProposal(len(self.proposals) + 1, rule_id, kind, dest_id, code, self.clock(), detail=detail))
 
     def rules_view(self) -> list[dict]:
         out = []
@@ -386,9 +436,9 @@ class Pathmon:
         """ring 은 재개 검증 링(재개 전용 열쇠)이다(R2-M4)."""
         self.collector = EventCollector()
         self.aggregator = PathAggregator()
-        self.rules = RiskRuleEngine(policy, status_path, ring, clock, mark=mark)
-        self.policy = policy
         self.key_config = key_config or {}
+        self.rules = RiskRuleEngine(policy, status_path, ring, clock, mark=mark, posting_sha256=self.key_config.get("key_config_sha256"))
+        self.policy = policy
         self.clock = clock
         self.epoch = secrets.token_hex(4)  # 이 프로세스의 순번 계열. 다르면 화면이 처음부터 다시 읽는다
         self._lock = threading.Lock()
@@ -422,14 +472,26 @@ class Pathmon:
             seen = last.get("key_config_sha256")
             state = "unknown" if not seen else ("match" if seen == p["config_sha256"] and last.get("key_id") == p["key_id"] else "mismatch")
             pin_rows.append({"dest_id": p["dest_id"], "key_id": p["key_id"], "config_sha256": p["config_sha256"], "state": state})
+        reference = self.key_config.get("key_config_sha256")
+        seen = last.get("key_config_sha256")
+        now = self.clock()
+        enabled, bucket = bundle.padding
         return {
             "key_id": self.key_config.get("key_id", last.get("key_id")),
             "kem_id": f"0x{KEM_ID:04x}", "kdf_id": f"0x{KDF_ID:04x}", "aead_id": f"0x{AEAD_ID:04x}",
             "suite": "DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM",
-            "key_config_sha256": self.key_config.get("key_config_sha256", last.get("key_config_sha256")),
+            "key_config_sha256": reference if reference is not None else seen,
             "pins": pin_rows,
+            # 공용 게시값(FR-ENC-06, PC08): 등록 때 나눈 사본과 egress 가 마지막으로 받아 쓴 키 설정
+            "posting": {"reference_sha256": reference, "observed_key_id": last.get("key_id"), "observed_sha256": seen,
+                        "observed_ts": last.get("ts"),
+                        "state": "unknown" if not (reference and seen) else ("match" if seen == reference else "split"),
+                        "on_mismatch": bundle.key_posting_action},
+            "padding": {"enabled": enabled, "bucket_bytes": bucket},
             "counts": {MEDIA_REQUEST: self.aggregator.ohttp[MEDIA_REQUEST], MEDIA_RESPONSE: self.aggregator.ohttp[MEDIA_RESPONSE]},
             "unencapsulated_responses": self.aggregator.ohttp["unencapsulated"],
+            "unencapsulated_window": {"window_s": int(LIVE_WINDOW),
+                                      "count": sum(1 for t in self.aggregator.unencapsulated_ts if now - t <= LIVE_WINDOW)},
             "unencapsulated_policy": bundle.transport.get("unencapsulated_response"),
         }
 

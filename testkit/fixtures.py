@@ -160,11 +160,15 @@ class World:
         return test_issuer.mint(self.issuer_jwk, sub, roles, ttl=ttl, extra=extra, **kw)
 
 
-def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False) -> dict:
+XCERT_DEST_ID = "node-01"  # 외부 노드 공용 식별자(외부용 확인서 dest_id, 분석서 4.6.2)
+
+
+def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False,
+                  api_key_in_capsule: bool = False) -> dict:
     model = [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None}]
     return {
         "typ": "n2sf-policy-bundle",
-        "bundle_version": "4",
+        "bundle_version": "5",
         "issue": 1,
         "policy_version": "p-2026-12-04-test-1",
         "scope_version": SCOPE_VERSION,
@@ -172,12 +176,13 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
             "mode": mode,
             "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
             "key_pins": [{"dest_id": "ext-ai", "key_id": 1, "config_sha256": TEST_KEY_CONFIG_SHA256}],
-            "padding": {"enabled": False, "bucket_bytes": 0},
+            "padding": {"enabled": False, "bucket_bytes": 1024},
             "unencapsulated_response": "discard",
+            "key_posting": {"on_mismatch": "warn"},
         },
         "destinations": [
             {
-                "dest_id": "ext-ai", "operator": "외부 상용 AI 모사(시험)", "grade_ceiling": "O", "status": "active", "route": "ohttp",
+                "dest_id": "ext-ai", "xcert_dest_id": XCERT_DEST_ID, "operator": "외부 상용 AI 모사(시험)", "grade_ceiling": "O", "status": "active", "route": "ohttp",
                 "request_models": ["ext-gpt2"], "approved_node_kids": ["NODE-EXT-01"], "approved_models": model,
             },
             {
@@ -186,7 +191,7 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
             },
         ],
         "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},
-        "experiments": {"ohttp_only": ohttp_only, "current_certificate": current_certificate},
+        "experiments": {"ohttp_only": ohttp_only, "current_certificate": current_certificate, "api_key_in_capsule": api_key_in_capsule},
     }
 
 
@@ -300,7 +305,7 @@ def build_world(
     world = World(
         catalog, registry, index, baseline, baseline_doc, sessions, ledger, policy, None,  # type: ignore[arg-type]
         gateway_ring, baseline_ring, users, contents,
-        NodePrecheck("ext-ai", Grade.O, boundary_ring, clock=now, external=True), clock,
+        NodePrecheck(XCERT_DEST_ID, Grade.O, boundary_ring, clock=now, external=True), clock,
         dlp=judge, node_keys=node_keys, policy_key=policy_key, resume_key=resume_key, issuer_jwk=issuer_jwk, refs=refs, store=store,
         node_int=NodePrecheck("int-ai", Grade.S, gateway_ring, clock=now),
         boundary_ring=boundary_ring,

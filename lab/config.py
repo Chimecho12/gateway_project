@@ -73,8 +73,16 @@ def policy_status_path(fallback_state: Path | None) -> Path | None:
 
 EXT_MODEL, INT_MODEL = "ext-ai", "int-ai"
 EXT_DEST, INT_DEST = "ext-ai", "int-ai"
+# 외부 노드의 공용 식별자(분석서 4.6.2): 외부용 확인서 dest_id 이며 모든 기관이 같은 값을 쓴다. 정책 목적지 ext-ai 의 xcert_dest_id 와 같아야 한다.
+EXT_NODE_ID = os.environ.get("N2SF_NODE_ID", "node-01")
 EXT_NODE_KEY_ID, INT_NODE_KEY_ID = "NODE-EXT-01", "NODE-INT-01"
 OHTTP_KEY_ID = 1
+# OHTTP 키 설정 게시(FR-ENC-05·06, RFC 9458 3절): 외부 노드가 GET OHTTP_KEYS_PATH 로 지금 키 설정을 application/ohttp-keys 로 낸다.
+# egress 는 릴레이를 거쳐 이 게시값을 받아 쓰고(모든 기관이 같은 릴레이·같은 게시값, 조건 C2), 정책 핀과 다르면 B-KEY 로 막는다.
+OHTTP_KEYS_PATH = "/ohttp-keys"
+MEDIA_OHTTP_KEYS = "application/ohttp-keys"
+# 바깥 HTTP 요청(egress → 릴레이)의 User-Agent. 모든 기관이 같은 고정값을 쓴다(FR-ENC-04 지문성 헤더 고정, httpx 판 번호를 내지 않는다).
+FIXED_USER_AGENT = "ohttp-client"
 # 공용 경계 키(FR-CRT-06): 승인된 기관 게이트웨이들이 같은 키·같은 키 ID 로 외부용 확인서에 서명한다.
 # 비밀키는 각 기관 core 상태 폴더에만, 공개키 링은 egress 와 외부 노드에만 둔다(provision).
 SHARED_BOUNDARY_KID = "bnd-2026-12"

@@ -18,6 +18,10 @@ core 는 요청마다 상태 파일의 수정 시각을 보고 바뀌었으면 �
 재개 서명 열쇠 분리(R2-M4, R1-M5): 재개 항목은 정책 묶음 서명 열쇠(POL-ADMIN-01)가 아니라 재개 전용 열쇠
 (POL-RESUME-01, control 만 가짐)로 서명한다. effective_status 에는 재개 검증 링만 넘긴다. 묶음 서명 열쇠는 호스트의
 관리자 도구(lab.tools.policy)만 갖고 어느 컨테이너에도 붙이지 않는다.
+묶음 판 5(D1): 목적지 xcert_dest_id(외부용 확인서 dest_id, 분석서 4.6.2 의 노드 공용 식별자), transport.key_posting
+(공용 게시값과 키 설정이 다를 때 PC08 동작: warn | suspend), experiments.api_key_in_capsule(PC04 시나리오·H 구성 대조용 실험 판:
+egress 가 캡슐 안에 기관 API 키 헤더를 넣어 보내려 하고 식별 위생 검사가 B-IDN 으로 막는다)를 더했다. 서명은 늘 판 5 로 하고,
+판 4 묶음도 읽는다(없는 칸은 기본값: xcert_dest_id = dest_id, key_posting = warn, api_key_in_capsule = false).
 판 이관: 묶음 판 2·3 은 받지 않는다(provision·lab.tools.policy 로 다시 서명). 상태 파일 판 1·2 는 사슬이 없으므로
 정지 항목만 효력이 있고 재개 항목은 효력이 없다(닫는 방향). 그런 파일에 새 항목을 쓰면 정지 항목만 새 사슬(판 3)로 옮긴다.
 """
@@ -37,6 +41,9 @@ from .signing import KeyRing, SigningKey, sign_object, strip_signature, verify_o
 
 STATUS_VERSION = "3"
 LEGACY_STATUS_VERSIONS = ("1", "2")
+BUNDLE_VERSION = "5"
+READABLE_BUNDLE_VERSIONS = ("4", "5")
+KEY_POSTING_ACTIONS = ("warn", "suspend")
 BUNDLE_TYP = "n2sf-policy-bundle"
 STATUS_TYP = "n2sf-policy-status"
 GENESIS = "0" * 64  # 상태 사슬 첫 항목의 prev
@@ -64,10 +71,16 @@ class Destination:
     request_models: tuple[str, ...]
     approved_node_kids: tuple[str, ...]
     approved_models: tuple[ApprovedModel, ...]
+    xcert_dest_id: str | None = None  # 외부용 확인서 dest_id(노드 공용 식별자). 없으면 dest_id
 
     @property
     def via_ohttp(self) -> bool:
         return self.route == "ohttp"
+
+    @property
+    def public_dest_id(self) -> str:
+        """외부용 확인서에 적는 목적지(FR-CRT-07: 모든 기관이 같은 값). 기관 안 목적지 이름(dest_id)과 다를 수 있다."""
+        return self.xcert_dest_id or self.dest_id
 
     def node_ok(self, node_kid: str) -> bool:
         return node_kid in self.approved_node_kids
@@ -107,6 +120,24 @@ class PolicyBundle:
         """현행 확인서(FR-CRT-09 의 O1 구성) 실험 판인가. 실험자 역할과 함께여야 열린다(core 5단계)."""
         return bool(self.experiments.get("current_certificate"))
 
+    @property
+    def api_key_in_capsule(self) -> bool:
+        """PC04 실험 판인가(egress 가 캡슐 안에 기관 API 키 헤더를 넣으려 하고 식별 위생 검사가 막는다)."""
+        return bool(self.experiments.get("api_key_in_capsule"))
+
+    @property
+    def key_posting_action(self) -> str:
+        """키 설정이 공용 게시값과 다를 때(PC08) pathmon 동작. warn(경고만) | suspend(경고 뒤 목적지 정지, 닫는 방향)."""
+        action = (self.transport.get("key_posting") or {}).get("on_mismatch", "warn")
+        return action if action in KEY_POSTING_ACTIONS else "suspend"
+
+    @property
+    def padding(self) -> tuple[bool, int]:
+        """(켜짐, 구간 바이트). 꺼졌거나 구간이 0 이면 패딩하지 않는다(FR-ENC-08, 기본 끔)."""
+        pad = self.transport.get("padding") or {}
+        bucket = int(pad.get("bucket_bytes") or 0)
+        return bool(pad.get("enabled")) and bucket > 0, bucket
+
 
 def finalize_source(source: dict, key_config_sha256: dict[str, str]) -> dict:
     """원본의 key_pins 에서 config_sha256 = "provision" 인 칸을 실제 키 설정 해시로 채운다."""
@@ -119,7 +150,9 @@ def finalize_source(source: dict, key_config_sha256: dict[str, str]) -> dict:
 
 def sign_bundle(key: SigningKey, bundle: dict) -> dict:
     body = strip_signature(bundle)
-    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4, issue >= 1
+    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5, issue >= 1
+    if body["bundle_version"] != BUNDLE_VERSION:
+        raise PolicyError(f"새로 서명하는 묶음은 판 {BUNDLE_VERSION} 이다")
     if any(p["config_sha256"] == "provision" for p in body["transport"]["key_pins"]):
         raise PolicyError("key_pins 에 채우지 않은 값이 있음")
     return sign_object(key, body)
@@ -134,6 +167,8 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
         schema_check("policy_bundle", signed)
     except ValueError as exc:
         raise PolicyError(str(exc)) from exc
+    if signed.get("bundle_version") not in READABLE_BUNDLE_VERSIONS:
+        raise PolicyError("읽지 않는 묶음 판")
     dests = {}
     for d in signed["destinations"]:
         dests[d["dest_id"]] = Destination(
@@ -145,6 +180,7 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
             request_models=tuple(d["request_models"]),
             approved_node_kids=tuple(d["approved_node_kids"]),
             approved_models=tuple(ApprovedModel(m["model_id"], m["file_sha256"], m.get("deepprove_commitment")) for m in d["approved_models"]),
+            xcert_dest_id=d.get("xcert_dest_id"),
         )
     return PolicyBundle(
         policy_version=signed["policy_version"],
@@ -152,7 +188,7 @@ def load_bundle(signed: dict, ring: KeyRing) -> PolicyBundle:
         destinations=dests,
         transport=signed["transport"],
         auto_rules=signed["auto_rules"],
-        experiments=signed["experiments"],
+        experiments={"api_key_in_capsule": False, **signed["experiments"]},
         bundle_hash=hash_obj(signed),
         signer_key_id=signed["sig"]["key_id"],
         issue=int(signed["issue"]),

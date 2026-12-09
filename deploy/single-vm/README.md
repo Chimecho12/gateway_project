@@ -27,7 +27,7 @@ bash scripts/suite.sh docker                                          # 마지�
 
 ```bash
 docker compose up -d
-bash scripts/attacks.sh docker        # 마지막 줄: 합계: 15 일치, 0 불일치
+bash scripts/attacks.sh docker        # 마지막 줄: 합계: 18 일치, 0 불일치
 python3 -m lab.tools.collect_observations --mode local --obs-dir state/obs --control http://127.0.0.1:8087
 ```
 

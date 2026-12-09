@@ -1,4 +1,4 @@
-"""텔레메트리 이벤트 v2(DR-SCH-07) 발행과 수신 인증.
+"""텔레메트리 이벤트 v3(DR-SCH-07) 발행과 수신 인증.
 
 core·egress 가 같은 발행기를 쓴다. 받는 쪽은 경계 VM 내부의 pathmon(N2SF_PATHMON_URL)뿐이다.
 관제는 판정 경로가 아니므로 받는 쪽이 없거나 느려도 요청 처리를 막지 않는다.
@@ -7,7 +7,7 @@ core·egress 가 같은 발행기를 쓴다. 받는 쪽은 경계 VM 내부의 p
     재시도로 바로 보낸다. 응답은 이미 차단이므로 닫는 방향이다. 끝내 못 보내면 urgent_failed 로 센다.
   - 버린 이벤트는 사유별로 센다(queue_full, network, rejected, urgent_failed). core·egress healthz 와 관제 화면이 보여 준다.
   - 판정의 정본은 판정 기록(경계 VM 저장소)이고, 이벤트는 관제용 사본이다.
-서명: HMAC(출처별 키, "n2sf-event:2:" + 전송 시각 + "\\n" + 이벤트 원본 바이트). 전송 시각은 보내기 직전에 정하고
+서명: HMAC(출처별 키, "n2sf-event:" + 판(3) + ":" + 전송 시각 + "\\n" + 이벤트 원본 바이트). 전송 시각은 보내기 직전에 정하고
 x-n2sf-event-sent-at 헤더로 함께 보낸다. 받는 쪽은 신선도 창을 이벤트 ts 가 아니라 서명에 든 전송 시각으로 판단하므로
 큐에서 오래 기다린 이벤트도 버려지지 않는다. 같은 서명은 재전송 장부(backend.common.replay)로 한 번만 받는다.
 이벤트에는 원문·식별자 원값을 넣지 않는다. actor_ref 는 B-PTH 경보 묶음용 기관 HMAC 참조값이다. 형식이 틀린 이벤트는 보내지 않는다.
@@ -29,7 +29,7 @@ from .canonical import canonical_json, hmac_hex
 from .replay import ReplayLedger
 from .schema import errors as schema_errors
 
-EVENT_VERSION = "2"
+EVENT_VERSION = "3"
 SOURCE_HEADER = "x-n2sf-event-source"
 SIGNATURE_HEADER = "x-n2sf-event-signature"
 SENT_AT_HEADER = "x-n2sf-event-sent-at"

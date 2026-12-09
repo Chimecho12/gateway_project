@@ -77,7 +77,22 @@
       "reason_code": "D-DRF",
       "ts": 1796336593.9191754,
       "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
-      "applied": false
+      "applied": false,
+      "detail": null
+    },
+    {
+      "proposal_id": 2,
+      "rule_id": "PC03",
+      "kind": "update_pin",
+      "dest_id": "ext-ai",
+      "reason_code": "B-KEY",
+      "ts": 1796336600.25,
+      "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
+      "applied": false,
+      "detail": {
+        "key_id": 2,
+        "config_sha256": "3f0c000000000000000000000000000000000000000000000000000000009a1b"
+      }
     }
   ]
 }

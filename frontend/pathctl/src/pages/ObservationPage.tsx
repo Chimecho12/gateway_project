@@ -123,7 +123,7 @@ function BytesCompare({ rows }: { rows: BytesRow[] }) {
   return (
     <div className="card" data-testid="bytes-compare">
       <h2>릴레이 관측 바이트 수 비교</h2>
-      <p className="small muted">같은 요청 묶음을 경로별로 보냈을 때 릴레이가 받은 본문 크기다. ①은 평문 본문, ②③은 캡슐(message/ohttp-req) 크기만 보인다. 릴레이는 ②(확인서 없음)와 ③(확인서가 캡슐 안)을 구분하지 못하고, 크기 차이는 확인서 유무에서 온다(패딩은 12/7 뒤, PC09).</p>
+      <p className="small muted">같은 요청 묶음을 경로별로 보냈을 때 릴레이가 받은 본문 크기다. ①은 평문 본문, ②③은 캡슐(message/ohttp-req) 크기만 보인다. 릴레이는 ②(확인서 없음)와 ③(확인서가 캡슐 안)을 구분하지 못하고, 크기 차이는 확인서 유무에서 온다(정책 패딩은 기본 끔, 켜면 구간 배수로 맞춘다. PC09).</p>
       {rows.length === 0 ? <p className="muted">릴레이 관측 기록 없음</p> : null}
       {rows.map((r) => (
         <div key={r.path} style={{ marginBottom: 8 }}>

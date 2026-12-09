@@ -21,13 +21,17 @@
     ],
     "padding": {
       "enabled": false,
-      "bucket_bytes": 0
+      "bucket_bytes": 1024
     },
-    "unencapsulated_response": "discard"
+    "unencapsulated_response": "discard",
+    "key_posting": {
+      "on_mismatch": "warn"
+    }
   },
   "experiments": {
     "ohttp_only": false,
-    "current_certificate": false
+    "current_certificate": false,
+    "api_key_in_capsule": false
   },
   "auto_rules": {
     "suspend_on": [
@@ -38,6 +42,7 @@
   "destinations": [
     {
       "dest_id": "ext-ai",
+      "xcert_dest_id": "node-01",
       "operator": "외부 AI 사업자(시험)",
       "grade_ceiling": "O",
       "route": "ohttp",
@@ -54,6 +59,7 @@
     },
     {
       "dest_id": "int-ai",
+      "xcert_dest_id": "int-ai",
       "operator": "기관 내부 AI(가정)",
       "grade_ceiling": "S",
       "route": "internal",

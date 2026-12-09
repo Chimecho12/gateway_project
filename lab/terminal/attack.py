@@ -8,12 +8,15 @@
   python -m lab.terminal.attack resume ext-ai               작성자 요청 → 같은 계정 승인 거부 확인 → 다른 관리자 승인
   python -m lab.terminal.attack pc01                        정책 ohttp_required 에서 평문 → B-PTH, 판정 기록·관제 경보의 정책 버전 확인
   python -m lab.terminal.attack pc01 --phase send|check     docker 모드: 보내기는 단말 컨테이너, 확인은 호스트(control 127.0.0.1:8087)
+  python -m lab.terminal.attack alert PC03 KEY             마지막 KEY 요청(참조값)이 관제 경보 PC03 으로 나왔는지(control 을 거쳐, 호스트에서)
   python -m lab.terminal.attack table --out docs/path_comparison.md
 결과 한 줄씩을 .run/attacks/results.jsonl 에 남긴다(표 만들기용, 원문 없음). N2SF_ATTACK_RESULTS 로 바꿀 수 있고, "-" 이면
 "N2SF-RESULT " 로 시작하는 줄로 표준 출력에 낸다(읽기 전용 단말 컨테이너 안에서 돌 때, 호스트 스크립트가 받아 파일에 덧붙임).
 토큰은 단말 밖에서 발급해 환경 변수로만 받는다(R2-H1): N2SF_TOKEN(사용자), N2SF_TOKEN_EXPERIMENTER(경로 ①·②),
 N2SF_TOKEN_ADMIN(control 읽기·승인), N2SF_TOKEN_ADMIN_AUTHOR(같은 계정 승인 거부 확인). 없으면 분명한 오류로 끝낸다.
 PC01 경보는 사용자 참조값별로 창마다 한 번만 발화하므로(R2-L6) 이 요청이 묶였으면 경보의 last_request_ref 로 확인한다.
+PC03(키 설정 불일치)·PC04(식별 정보 포함)는 송신 검사가 막은 요청(KEY·IDN)의 참조값이 관제 경보에 같은 규칙으로 나오는지 본다(FR-PTH-05·FR-TST-07).
+노드 키 교체(lab.tools.ctl node keys rotate)와 정책 판(api_key_in_capsule, --pin)은 scripts/attacks.sh 가 바꾼다.
 """
 from __future__ import annotations
 
@@ -56,6 +59,9 @@ ATTACKS = {
     "C07": Attack("C07", "노드가 서명한 것과 다른 응답", "swap_response", "BLOCK", ("D-EVI",)),
     "APV": Attack("APV", "정지된 목적지로 보낸 정상 요청(PC02)", "normal", "BLOCK", ("B-APV",)),
     "OK": Attack("OK", "재개 승인 뒤 정상 요청(PC02)", "normal", "PASS", ("PASS",)),
+    "KEY": Attack("KEY", "노드가 키 설정을 바꾼 뒤 옛 핀 정책으로 보낸 요청(PC03)", "keys rotate", "BLOCK", ("B-KEY",)),
+    "PIN": Attack("PIN", "새 키 설정으로 핀을 갱신한 판 뒤 정상 요청(PC03)", "normal", "PASS", ("PASS",)),
+    "IDN": Attack("IDN", "캡슐 안에 기관 API 키 헤더를 넣으려는 실험 판의 요청(PC04)", "normal", "BLOCK", ("B-IDN",)),
 }
 
 
@@ -189,6 +195,35 @@ def pc01(phase: str = "all") -> bool:
     return ok
 
 
+def _last_row(aid: str) -> dict | None:
+    if not RESULTS.exists():
+        return None
+    rows = [json.loads(line) for line in RESULTS.read_text(encoding="utf-8").splitlines() if line.strip()]
+    return next((r for r in reversed(rows) if r.get("aid") == aid), None)
+
+
+def alert(rule_id: str, aid: str) -> bool:
+    """마지막 aid 요청이 기대 판정이었고, 그 참조값이 관제 경보 rule_id 로 같은 정책 판에 나왔는지(FR-PTH-05)."""
+    sent = _last_row(aid)
+    if sent is None or not sent.get("request_ref"):
+        print(f"{rule_id}  보낸 기록({aid})이 없다")
+        return False
+    ref, pv = sent["request_ref"], sent["policy_version"]
+    hit = None
+    for _ in range(25):
+        alerts = _control("GET", "/v1/pathmon/alerts").json().get("alerts", [])
+        hit = next((a for a in alerts if a["rule_id"] == rule_id and ref in (a["request_ref"], a.get("last_request_ref"))), None)
+        if hit:
+            break
+        time.sleep(0.2)
+    ok = bool(sent["ok"]) and hit is not None and hit["policy_version"] == pv
+    _record({"aid": f"{rule_id}-{aid}", "path": sent["path"], "tag": None, "action": sent["action"], "codes": sent["codes"], "detected": True,
+             "expect": sent["expect"], "ok": ok, "request_ref": ref, "policy_version": pv, "ts": round(time.time(), 3)})
+    print(f"{rule_id}  {aid} → {sent['action']} {','.join(sent['codes'])}  관제 경보 {rule_id + ' ' + str(hit['policy_version']) if hit else '없음'}  "
+          f"{'일치' if ok else '불일치'}")
+    return ok
+
+
 def _cell(r: dict | None) -> str:
     if r is None:
         return "-"
@@ -235,6 +270,9 @@ def main() -> None:
     w.add_argument("status", choices=["suspended", "active"])
     r = sub.add_parser("resume")
     r.add_argument("dest")
+    al = sub.add_parser("alert")
+    al.add_argument("rule_id", choices=["PC03", "PC04"])
+    al.add_argument("aid", choices=sorted(ATTACKS))
     pc = sub.add_parser("pc01")
     pc.add_argument("--phase", default="all", choices=["all", "send", "check"])
     tb = sub.add_parser("table")
@@ -249,6 +287,8 @@ def main() -> None:
             sys.exit(0 if resume(a.dest) else 1)
         if a.cmd == "pc01":
             sys.exit(0 if pc01(a.phase) else 1)
+        if a.cmd == "alert":
+            sys.exit(0 if alert(a.rule_id, a.aid) else 1)
     except MissingToken as exc:
         print(f"토큰 없음: {exc}", file=sys.stderr)
         sys.exit(2)
