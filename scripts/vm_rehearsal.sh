@@ -159,7 +159,7 @@ fi
 # 3) PC 도구(실제 VM 과 같은 명령)
 pc "doctor" doctor
 pc "build(이미지·가중치·VM 별 묶음, 관리 PC 전용 열쇠는 pc-state 에만)" build
-last_has "관리 PC(pc-state): 전용 열쇠 2/2  정상"; step "묶음 검사: VM 마다 자기 열쇠만, 관리 PC 전용 열쇠 없음, sha256 일치" $?
+last_has "관리 PC(pc-state): 전용 열쇠 3/3  정상"; step "묶음 검사: VM 마다 자기 열쇠만, 관리 PC 전용 열쇠 없음, sha256 일치" $?
 pc "push(옛 서비스 내리기·옛 폴더 보관·설치)" push
 bad=0
 for h in $HOSTS; do
@@ -219,7 +219,8 @@ if [ "$GPT2" = 1 ] && [ "$GEMMA" = 1 ]; then
   # GPT-2 → Gemma 3(열쇠 그대로). 아래 단말 화면·R01·재개를 Gemma 3 위에서 하고 끝에 GPT-2 로 되돌린다
   pc "model gemma3(열쇠 그대로, 정책은 두 모델 승인을 거쳐 Gemma 3 만)" model gemma3
   last_has "(Gemma 3 270M-it)" && last_has "승인 모델(ext-ai) mock-llm-1,gemma-3-270m-it$"; step "node Gemma 3, gw 승인 모델에 Gemma 3 만" $?
-  ps1 model test 2>&1 | tr -d '' | sed 's/^/    /'; echo "    (model test 는 참고: 모의 node 는 CPU 1개 할당량)"
+  ps1 model test 2>&1 | tr -d '
+' | sed 's/^/    /'; echo "    (model test 는 참고: 모의 node 는 CPU 1개 할당량)"
 elif [ "$GEMMA" = 0 ]; then
   echo "[건너뜀] model gemma3: PC 에 Gemma 3 가중치가 없다(Hugging Face 토큰으로 build 가 받는다)"
 fi
@@ -238,14 +239,33 @@ if git cat-file -e HEAD:lab/terminal/termui.py 2>/dev/null && git show HEAD:dock
   code=$(http_status "$ui_url/api/ask" -H 'Origin: http://127.0.0.1:8090' -H 'Content-Type: application/json' --data '{}') && [ "$code" = 403 ]
   step "단말 화면 동일 출처 확인" $?
   # 본문은 파일로 넘긴다(Windows curl.exe 는 명령줄의 한글을 ANSI 코드 페이지로 바꿔 UTF-8 JSON 이 깨진다)
-  ask() { printf '%s' "$1" > "$WORK/ask.json"; curl -s -m 180 "$ui_url/api/ask" -H "Origin: $ui_url" -H 'Content-Type: application/json' --data-binary @"$WORK/ask.json"; }
+  jar="$WORK/ui.cookies"; rm -f "$jar"
+  ask() { printf '%s' "$1" > "$WORK/ask.json"; curl -s -m 180 -b "$jar" "$ui_url/api/ask" -H "Origin: $ui_url" -H 'Content-Type: application/json' --data-binary @"$WORK/ask.json"; }
+  out=$(ask '{"text":"hello"}')
+  echo "$out" | grep -q '"login_required"'; step "단말 화면 로그인 없이 질문 거부(login_required)" $?
+  # 화면 로그인(FR-OPS-07): build 가 관리 PC 에 둔 단말 계정 비밀번호를 표준 입력으로만 넘긴다(명령줄·파일에 쓰지 않는다)
+  login_ui() {
+    local pwv; pwv=$(grep "^$2=" "$WORK/dist/pc-state/login/terminal.env" | head -1 | cut -d= -f2-)
+    printf '{"account":"%s","password":"%s"}' "$1" "$pwv" | curl -s -m 15 -o "$WORK/login.out" -w '%{http_code}' -c "$jar" -b "$jar" \
+      "$ui_url/api/login" -H "Origin: $ui_url" -H 'Content-Type: application/json' --data-binary @-
+  }
+  code=$(printf '{"account":"lab-user","password":"wrong-password-000"}' | curl -s -m 15 -o /dev/null -w '%{http_code}' "$ui_url/api/login" \
+    -H "Origin: $ui_url" -H 'Content-Type: application/json' --data-binary @-)
+  [ "$code" = 401 ]; step "단말 화면 로그인 틀린 비밀번호 401" $?
+  code=$(login_ui lab-user N2SF_KC_PW_LAB_USER) && [ "$code" = 200 ] && grep -q '"account": *"lab-user"' "$WORK/login.out"
+  step "단말 화면 로그인 lab-user(세션 쿠키, 토큰은 화면에 오지 않음)" $?
+  ! grep -q 'eyJ' "$WORK/login.out"; step "단말 화면 로그인 응답에 토큰 없음" $?
   out=$(ask '{"text":"Please summarize in one sentence why public transport matters."}')
   echo "$out" | grep -q '"action": *"PASS"'; step "L1 단말 화면 정상 질문 → PASS" $?
   if [ "$GPT2" = 1 ] && [ "$GEMMA" = 1 ]; then
     echo "$out" | grep -q '"model_id": *"gemma-3-270m-it"'; step "L1 응답 모델 = Gemma 3 270M-it" $?
   fi
+  echo "$out" | grep -q '"label": *{[^}]*"basis": *"inherit_request"'; step "L1 반입 라벨(요청 등급 상속) 표시" $?
   out=$(ask '{"text":"주민등록번호 900101-1234567 인 직원의 연락처를 정리해 주세요."}')
   echo "$out" | grep -q '"action": *"BLOCK"'; step "L2 단말 화면 민감 정보 → BLOCK" $?
+  code=$(curl -s -m 10 -o /dev/null -w '%{http_code}' -b "$jar" -c "$jar" "$ui_url/api/logout" -H "Origin: $ui_url" -H 'Content-Type: application/json' --data '{}')
+  out=$(ask '{"text":"hello"}'); [ "$code" = 200 ] && echo "$out" | grep -q '"login_required"'; step "단말 화면 로그아웃 뒤 질문 거부" $?
+  rm -f "$jar" "$WORK/login.out"
   pc "ui -Stop(전달 닫기)" ui -Stop
 else
   echo "[건너뜀] 단말 화면 L1·L2: live-a 의 termui 가 아직 커밋되지 않았다(live-c 가 확인)"

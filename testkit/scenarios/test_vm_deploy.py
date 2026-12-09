@@ -418,6 +418,23 @@ def test_each_bundle_holds_only_its_own_keys_and_no_pc_only_key(dist):
         assert (dist / "pc-state" / rel).is_file(), rel
 
 
+def test_terminal_login_passwords_stay_on_the_pc_and_only_for_terminal_accounts(dist):
+    # FR-OPS-07: 단말 화면 계정 비밀번호는 관리 PC(n2sf.ps1 clip user|experimenter)에만. term 에는 대조값만, 관리자 비밀번호는 없다
+    env = dist / "pc-state" / vm_bundle.TERMINAL_LOGIN_FILE
+    lines = [line for line in env.read_text(encoding="utf-8").splitlines() if line]
+    assert [line.split("=", 1)[0] for line in lines] == list(vm_bundle.TERMINAL_LOGIN_ENV)
+    assert all(len(line.split("=", 1)[1]) >= 16 for line in lines)
+    for role in vm_bundle.ROLES:
+        members = set(vm_bundle.state_names(dist / "vm-bundles" / role / "state.tar.gz"))
+        assert not any(n.endswith("terminal.env") or n.endswith("keycloak.env") and role != "gw" for n in members), role
+    with tarfile.open(dist / "vm-bundles" / "term" / "state.tar.gz") as tar:
+        accounts = json.loads(tar.extractfile("state/terminal/login/accounts.json").read())["accounts"]
+    assert set(accounts) == {"lab-user", "lab-experimenter"}
+    passwords = {line.split("=", 1)[1] for line in lines}
+    for entry in accounts.values():
+        assert entry["verifier"]["alg"] == "scrypt" and not passwords & {str(v) for v in entry["verifier"].values()}
+
+
 def test_state_archive_modes_keep_secrets_from_the_ssh_user(dist):
     with tarfile.open(dist / "vm-bundles" / "gw" / "state.tar.gz") as tar:
         modes = {m.name: m.mode for m in tar.getmembers()}
@@ -525,7 +542,7 @@ def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path):
     # 승인 목록 밖의 모델(R01 바꿔치기의 distilgpt2·mock-llm-2)은 어느 쪽에서도 승인되지 않는다(D-DRF 그대로)
     pc = tmp_path / "pc"
     shutil.copytree(dist / "pc-state", pc)
-    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
+    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and "audit" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
     r = _tool("policy", "--pc-state", str(pc), "--base", "gpt2")
     assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gpt2" in r.stdout, r.stdout + r.stderr
     gpt2 = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
@@ -553,7 +570,10 @@ def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path):
     assert gemma["issue"] > both["issue"] > mock["issue"]
     for b in (both, gemma):
         assert not {"distilgpt2", "mock-llm-2"} & set(_approved(b))
-    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
+    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and "audit" not in p.parts
+                    and p.name not in ("policy_base.json", "policy_issue.json")}
+    signs = [json.loads(line) for line in (pc / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["kind"] for r in signs].count("policy_sign") >= 5 and all(r["kid"] == "ADM-AUDIT-01" for r in signs)  # 정책 배포 기록(FR-LOG-08)
     for bad in ("llama", "gpt2,llama"):
         assert _tool("policy", "--pc-state", str(pc), "--base", bad).returncode != 0
 

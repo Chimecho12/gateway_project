@@ -1,4 +1,6 @@
 /* 생성물: 손으로 고치지 않는다. 다시 만들기: cd frontend && npm run gen */
+export type { AdminAuditRow } from "./admin_audit_row";
+export { AdminAuditRowSchemaId } from "./admin_audit_row";
 export type { DlpJudgeRequest } from "./dlp_judge_request";
 export { DlpJudgeRequestSchemaId } from "./dlp_judge_request";
 export type { DlpJudgeResponse } from "./dlp_judge_response";
@@ -7,6 +9,8 @@ export type { DlpScope } from "./dlp_scope";
 export { DlpScopeSchemaId } from "./dlp_scope";
 export type { EmitterStats } from "./emitter_stats";
 export { EmitterStatsSchemaId } from "./emitter_stats";
+export type { EvidenceExport } from "./evidence_export";
+export { EvidenceExportSchemaId } from "./evidence_export";
 export type { ExternalCertificate } from "./external_certificate";
 export { ExternalCertificateSchemaId } from "./external_certificate";
 export type { InternalCertificate } from "./internal_certificate";

@@ -1,16 +1,21 @@
-// 업무 단말 화면(시연). 사람이 그 자리에서 입력한 질문을 termui 서버로 보내고, 서버가 기존 Terminal 클라이언트로
-// 게이트웨이(내용 판정은 dlp-svc)를 거쳐 받은 판정·코드·설명·모델 응답·걸린 시간을 보인다. 미리 만든 결과가 아니다.
+// 업무 단말 화면(시연). 사람이 화면에서 계정으로 로그인하고(FR-OPS-07), 그 자리에서 입력한 질문을 termui 서버로 보내면
+// 서버가 기존 Terminal 클라이언트로 게이트웨이(내용 판정은 dlp-svc)를 거쳐 받은 판정·코드·설명·모델 응답·반입 라벨·걸린 시간을
+// 보인다. 미리 만든 결과가 아니다. 비밀번호는 로그인 요청에만 쓰고 바로 지운다. 토큰은 화면에 오지 않는다.
 // 모델 응답은 React 텍스트로만 그린다(HTML 해석 없음). 지난 질의는 이 탭의 메모리에만 있고 새로 고치면 사라진다.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ErrorBanner, ExperimentBanner } from "../../shared/components/Banner";
 import { CodeBadge } from "../../shared/components/CodeBadge";
 import { GradeMark } from "../../shared/components/GradeMark";
 import { toneOfAction } from "../../shared/codes";
 import { modelLabel } from "../../shared/models";
-import { type Answer, type Declare, type Question, type StageResult, type TermInfo, TermError, ask, getInfo } from "./api";
+import { type Answer, type Declare, type Question, type StageResult, type TemplateInfo, type TermInfo, TermError, ask, getInfo, login, logout } from "./api";
 import { EXAMPLES, type Example } from "./examples";
 
 export const TOKEN_MESSAGE = "토큰 없음·만료, PC 에서 다시 넣으세요";
+export const LOGIN_MESSAGE = "로그인하지 않았거나 로그인이 만료됐다. 계정으로 다시 로그인한다";
+const AUTO = "auto";
+const SLOT_LABEL: Record<string, string> = { length: "분량", lang: "언어", dept_code: "부서 코드", year: "연도" };
+const BASIS_LABEL: Record<string, string> = { inherit_request: "요청 등급 상속(하향 금지)" };
 const INFO_POLL = 10000;
 const DECLARE_LABEL: Record<Declare, string> = { O: "O 공개", S: "S 민감", C: "C 기밀", none: "선언 안 함" };
 const ACTION_LABEL: Record<string, string> = { PASS: "허용", BLOCK: "차단", HOLD: "보류" };
@@ -140,11 +145,79 @@ function ResultCard({ a }: { a: Answer }) {
       ) : (
         <p className="tu-noanswer">{a.action === "PASS" ? "응답 본문 없음" : "외부로 보내지 않았거나 응답을 들이지 않았다(모델 응답 없음)."}</p>
       )}
+      {a.action === "PASS" && a.label ? (
+        <p className="tu-label-line" data-testid="response-label">
+          반입 라벨 <GradeMark grade={a.label.grade} /> {BASIS_LABEL[a.label.basis] ?? a.label.basis}
+          <span className="muted small">
+            {" "}
+            · 세션 하한 {a.label.floor_after ?? "-"} · 턴 {a.label.turn_ref ?? "-"}
+          </span>
+        </p>
+      ) : null}
       <p className="muted small">
-        요청 참조값 {a.request_ref ?? "-"} · 처리 증거 대조 {a.evidence_check ?? "-"} · 실시간 관제 화면에서 같은 요청을 볼 수 있다(원문 없이 단계·코드만)
+        요청 참조값 {a.request_ref ?? "-"}
+        {a.template ? ` · 템플릿 ${a.template}` : ""} · 처리 증거 대조 {a.evidence_check ?? "-"} · 실시간 관제 화면에서 같은 요청을 볼 수
+        있다(원문 없이 단계·코드만)
       </p>
     </section>
   );
+}
+
+function LoginCard({ info, onDone }: { info: TermInfo; onDone: () => void }) {
+  const [account, setAccount] = useState(info.login.accounts[0] ?? "lab-user");
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy || !password) return;
+    const pw = password;
+    setPassword("");
+    setBusy(true);
+    setError(null);
+    try {
+      await login(account, pw);
+      onDone();
+    } catch (err) {
+      setError(err instanceof TermError ? (err.tokenProblem ? TOKEN_MESSAGE : `${err.message} (${err.code})`) : "알 수 없는 오류");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="card tu-login" aria-label="로그인" onSubmit={(e) => void submit(e)} data-testid="login">
+      <h2>로그인</h2>
+      <p className="muted small">
+        {info.login.mode === "keycloak" ? "기관 계정(Keycloak)으로 로그인한다." : "시험 계정으로 로그인한다(로컬·모의: 토큰은 관리 PC 가 넣은 것을 쓴다)."}{" "}
+        비밀번호는 이 화면에 남지 않는다.
+      </p>
+      <label className="tu-label">
+        계정
+        <select value={account} onChange={(e) => setAccount(e.target.value)} autoComplete="username">
+          {info.login.accounts.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="tu-label">
+        비밀번호
+        <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" maxLength={256} />
+      </label>
+      <button type="submit" className="btn btn-primary" disabled={busy || !password}>
+        {busy ? "로그인 중…" : "로그인"}
+      </button>
+      {error ? <ErrorBanner message={error} /> : null}
+    </form>
+  );
+}
+
+function templateProblem(t: TemplateInfo | undefined, docs: string[]): string | null {
+  if (!t) return null;
+  if (t.docs === "required" && docs.length === 0) return "이 템플릿은 자료를 하나 이상 고른다";
+  if (t.docs === "none" && docs.length > 0) return "이 템플릿은 자료를 붙이지 않는다";
+  return null;
 }
 
 export function App() {
@@ -155,6 +228,8 @@ export function App() {
   const [declare, setDeclare] = useState<Declare>("O");
   const [model, setModel] = useState("ext-ai");
   const [transport, setTransport] = useState("ohttp");
+  const [template, setTemplate] = useState(AUTO);
+  const [slots, setSlots] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [history, setHistory] = useState<HistoryItem[]>([]);
@@ -186,21 +261,41 @@ export function App() {
   const limit = info?.limits.text_chars ?? 2000;
   const chars = useMemo(() => [...text].length, [text]);
   const tokenOk = info?.token.state === "ok";
+  const testIssuer = info?.login.mode !== "keycloak";
+  const sessionOk = info?.session.state === "ok";
+  const chosen = info?.templates.find((t) => t.id === template);
+  const tplProblem = templateProblem(chosen, docs);
   const current = history.find((h) => h.id === shown) ?? null;
-  const canSend = !busy && tokenOk && text.trim().length > 0 && chars <= limit;
+  const canSend = !busy && sessionOk && text.trim().length > 0 && chars <= limit && tplProblem === null;
+
+  const pickTemplate = (id: string) => {
+    setTemplate(id);
+    const t = info?.templates.find((x) => x.id === id);
+    setSlots(Object.fromEntries((t?.slots ?? []).map((s) => [s.name, s.values[0] ?? ""])));
+  };
 
   const fill = (ex: Example) => {
     setText(ex.text);
     setDocs(ex.docs.filter((d) => info?.documents.some((x) => x.doc_id === d) ?? true));
     setDeclare(ex.declare);
+    pickTemplate(AUTO);
     setError(null);
+  };
+
+  const signOut = async () => {
+    try {
+      await logout();
+    } catch {
+      // 세션은 서버에서 만료로도 닫힌다. 화면 상태만 새로 읽는다
+    }
+    loadInfo();
   };
 
   const toggleDoc = (id: string) => setDocs((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id].slice(0, info?.limits.docs ?? 3)));
 
   const send = async () => {
     if (!canSend) return;
-    const q: Question = { text, docs, declare, model, transport };
+    const q: Question = template === AUTO ? { text, docs, declare, model, transport } : { text, docs, declare, model, transport, template, slots };
     const id = nextId.current++;
     setBusy(true);
     setError(null);
@@ -210,10 +305,11 @@ export function App() {
       setHistory((h) => [{ id, at: Date.now(), question: text, docs, answer: a, error: null }, ...h].slice(0, 50));
       setShown(id);
     } catch (e) {
-      const msg = e instanceof TermError ? (e.tokenProblem ? TOKEN_MESSAGE : `${e.message} (${e.code})`) : "알 수 없는 오류";
+      const msg =
+        e instanceof TermError ? (e.tokenProblem ? TOKEN_MESSAGE : e.loginProblem ? LOGIN_MESSAGE : `${e.message} (${e.code})`) : "알 수 없는 오류";
       setError(msg);
       setHistory((h) => [{ id, at: Date.now(), question: text, docs, answer: null, error: msg }, ...h].slice(0, 50));
-      if (e instanceof TermError && e.tokenProblem) loadInfo();
+      if (e instanceof TermError && (e.tokenProblem || e.loginProblem)) loadInfo();
     } finally {
       setBusy(false);
     }
@@ -224,18 +320,34 @@ export function App() {
       <header className="tu-head">
         <h1>업무 단말</h1>
         <span className="tu-meta">단말 {info?.terminal ?? "-"}</span>
-        <span className={`badge tone-${tokenOk ? "ok" : "bad"}`} data-testid="token-state">
-          {tokenOk ? `토큰 있음${info?.token.expires_at ? ` · 만료 ${new Date(info.token.expires_at * 1000).toLocaleTimeString("ko-KR", { hour12: false })}` : ""}` : "토큰 없음·만료"}
-        </span>
+        {testIssuer ? (
+          <span className={`badge tone-${tokenOk ? "ok" : "bad"}`} data-testid="token-state">
+            {tokenOk ? `토큰 있음${info?.token.expires_at ? ` · 만료 ${new Date(info.token.expires_at * 1000).toLocaleTimeString("ko-KR", { hour12: false })}` : ""}` : "토큰 없음·만료"}
+          </span>
+        ) : (
+          <span className="badge tone-ok" data-testid="token-state">
+            Keycloak 로그인
+          </span>
+        )}
+        {sessionOk ? (
+          <span className="tu-meta" data-testid="session">
+            로그인 <strong>{info?.session.account}</strong>
+            {info?.session.experimenter ? " (실험자)" : ""}
+            <button type="button" className="btn tu-logout" onClick={() => void signOut()}>
+              로그아웃
+            </button>
+          </span>
+        ) : null}
         <span className="tu-meta muted">질문은 게이트웨이 검사를 거쳐서만 나간다</span>
       </header>
       {infoError ? <ErrorBanner message={infoError} /> : null}
-      {info && !tokenOk ? (
+      {info && testIssuer && !tokenOk ? (
         <div className="banner banner-error tu-token" role="alert" data-testid="token-banner">
           <strong>{TOKEN_MESSAGE}</strong>
-          <span>토큰 파일을 바꿔 넣으면 다시 띄우지 않아도 다음 질문부터 쓴다.</span>
+          <span>토큰 파일을 바꿔 넣은 뒤 다시 로그인한다.</span>
         </div>
       ) : null}
+      {info && !sessionOk ? <LoginCard info={info} onDone={() => loadInfo()} /> : null}
 
       <div className="tu-grid">
         <section className="card tu-form" aria-label="질문 보내기">
@@ -277,6 +389,29 @@ export function App() {
 
           <div className="tu-selects">
             <label className="tu-label">
+              템플릿
+              <select value={template} onChange={(e) => pickTemplate(e.target.value)}>
+                <option value={AUTO}>자동(자료가 있으면 자료 근거 질의응답, 없으면 자유 질문)</option>
+                {(info?.templates ?? []).map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.title} ({t.id})
+                  </option>
+                ))}
+              </select>
+            </label>
+            {(chosen?.slots ?? []).map((sl) => (
+              <label key={sl.name} className="tu-label">
+                {SLOT_LABEL[sl.name] ?? sl.name}
+                <select value={slots[sl.name] ?? ""} onChange={(e) => setSlots((cur) => ({ ...cur, [sl.name]: e.target.value }))}>
+                  {sl.values.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+            <label className="tu-label">
               등급 선언
               <select value={declare} onChange={(e) => setDeclare(e.target.value as Declare)}>
                 {(info?.declares ?? (["O", "S", "C", "none"] as Declare[])).map((d) => (
@@ -309,6 +444,8 @@ export function App() {
               </label>
             ) : null}
           </div>
+          {tplProblem ? <p className="tu-hint muted small">{tplProblem}</p> : null}
+          {info && !sessionOk ? <p className="tu-hint muted small">로그인한 뒤 보낼 수 있다</p> : null}
           <button type="button" className="btn btn-primary tu-send" disabled={!canSend} onClick={() => void send()}>
             {busy ? "보내는 중…" : "보내기"}
           </button>

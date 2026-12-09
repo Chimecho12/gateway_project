@@ -414,8 +414,9 @@ def test_op13_vm_state_split_gives_each_vm_only_its_own_secrets(tmp_path):
     vm_state.split(master, tmp_path / "vms")
     assert vm_state.check(tmp_path / "vms") == 0
     table = vm_state.secrets_by_vm()
-    assert table["pc"] == ["admin/keys/policy_signing.json", "issuer/issuer_key.json"]
-    assert "control/keys/resume_signing.json" in table["gw"] and table["term"] == ["terminal/keys/user-001.json"]
+    assert table["pc"] == ["admin/keys/audit_hmac.json", "admin/keys/policy_signing.json", "issuer/issuer_key.json"]
+    assert "control/keys/resume_signing.json" in table["gw"] and "control/keys/audit_hmac.json" in table["gw"]
+    assert table["term"] == ["terminal/keys/user-001.json", "terminal/login/accounts.json"]
     for vm in vm_state.VMS:
         assert not (tmp_path / "vms" / vm / "admin").exists() and not (tmp_path / "vms" / vm / "issuer").exists()
     (tmp_path / "vms" / "node" / "core").mkdir()  # 다른 VM 의 폴더가 섞이면 잡는다

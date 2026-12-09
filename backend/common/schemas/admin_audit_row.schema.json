@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:common:admin-audit-row:1",
+  "title": "관리 조작·조회 기록 한 행 판 1(FR-LOG-08, GOV-PRV-02)",
+  "description": "추가 전용 HMAC 사슬(backend.common.audit_trail). mac = HMAC(키 kid, 'n2sf-trail:1:' + mac 을 뺀 행의 JCS). prev 는 앞 행의 mac(첫 행은 0 64개). 행위자는 HMAC 참조값만 두고 원문·sub·토큰·열쇠는 두지 않는다",
+  "type": "object",
+  "required": [
+    "trail_version",
+    "seq",
+    "ts",
+    "kind",
+    "kid",
+    "prev",
+    "mac"
+  ],
+  "properties": {
+    "trail_version": {
+      "const": "1"
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "ts": {
+      "type": "number"
+    },
+    "kind": {
+      "type": "string",
+      "pattern": "^[a-z_]{1,40}$"
+    },
+    "kid": {
+      "type": "string",
+      "maxLength": 32
+    },
+    "prev": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "mac": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "actor_ref": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    },
+    "policy_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 64
+    }
+  },
+  "additionalProperties": true
+}

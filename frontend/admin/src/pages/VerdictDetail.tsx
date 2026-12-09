@@ -1,5 +1,5 @@
 // 판정 기록 상세. 9단계 결과를 줄로 보이고, 단계를 고르면 그 단계의 근거(해시·규칙 ID·버전)를 연다. 원문 없음.
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ErrorBanner, ExperimentBanner, experimentReasons } from "../../../shared/components/Banner";
 import { ActionBadge, CodeExplain, CodeList } from "../../../shared/components/CodeBadge";
 import { GradeMark } from "../../../shared/components/GradeMark";
@@ -21,6 +21,33 @@ export function firstInteresting(r: VerdictRecord): string {
 }
 
 /** 고른 단계 근거에 이미 보인 코드를 뺀 나머지(같은 표를 두 번 그리지 않는다). */
+const SCAN_LABEL: Record<string, string> = { no_result: "결과 없음", clean: "이상 없음", flagged: "검출" };
+
+/** 판 3 칸(반입 라벨, 반입 검사 결과, 참조값 키 ID). 판 1·2 기록에는 없으므로 보이지 않는다. */
+export function v3Rows(r: VerdictRecord): [string, ReactNode][] {
+  if (r.record_version !== "3") return [];
+  const label = r.response_label;
+  const scan = r.inbound_scan;
+  return [
+    ["기록 판", "3"],
+    ["참조값 키 ID", <span className="mono">{r.ref_kid ?? "-"}</span>],
+    [
+      "반입 라벨",
+      label ? (
+        <span data-testid="detail-label">
+          <GradeMark grade={label.grade} /> 요청 등급 상속(하향 금지) · 세션 하한 {label.floor_before} → {label.floor_after}
+        </span>
+      ) : (
+        "전달하지 않음"
+      ),
+    ],
+    [
+      "반입 검사(CDS·백신)",
+      scan ? `${SCAN_LABEL[scan.status] ?? scan.status}${scan.source ? ` · ${scan.source}` : ""}${scan.detail ? ` (${scan.detail})` : ""}` : "-",
+    ],
+  ];
+}
+
 export function otherCodes(r: VerdictRecord, stage: string): string[] {
   const shown = new Set(r.stages.find((s) => s.stage === stage)?.codes ?? []);
   return r.codes.filter((c) => !shown.has(c));
@@ -61,6 +88,7 @@ export function VerdictDetail({ requestRef }: { requestRef: string }) {
                         ["defaults_used", `${r.defaults_used.length}칸`],
                         ["확인서 해시", <span className="mono">{shortRef(r.cert_hash, 16)}</span>],
                         ["처리 증거 해시", <span className="mono">{shortRef(r.evidence_hash, 16)}</span>],
+                        ...v3Rows(r),
                       ]}
                     />
                   </div>

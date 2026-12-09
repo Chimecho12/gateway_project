@@ -75,8 +75,9 @@ services:
       N2SF_UI_GID: "${N2SF_UI_GID:-}"
       N2SF_UI_DIR: /ui
       N2SF_UI_ALLOWED_HOSTS: "${N2SF_UI_ALLOWED_HOSTS:-}"
+      N2SF_LOGIN_URL: "${N2SF_LOGIN_URL:-}"  # 비우면 시험 발급자 모드(토큰 파일 + 대조값 login/accounts.json). Keycloak 모드는 렐름 token 끝점
     volumes:
-      - "${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"  # terminal 과 같은 단말 상태(발급자 열쇠 없음)
+      - "${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"  # terminal 과 같은 단말 상태(발급자 열쇠 없음, 화면 로그인 대조값)
       - "${N2SF_UI_SOCK_DIR:-./run/ui}:/run/n2sf-ui"  # 토큰 파일(호스트가 넣음)과 VM 의 유닉스 소켓
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.terminal.termui", "check", "--port", "8090"]}
     networks: [zone_a, ui_net]

@@ -92,7 +92,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `resume [목적지]` | 관리자 A(작성자) 재개 요청 → 관리자 B(다른 계정) 승인(control API, 토큰은 메모리에만). 화면이 기본이고 이것은 예비 | |
 | `reset` | 공격 끄기, 경로 ② 끄기, 정지 상태면 안내(정지 해제는 두 관리자 절차로만) | |
 | `model status\|test\|gpt2\|gemma3\|mock` | `status` 는 node 모델과 gw 승인 모델을 본다. `test` 는 문서 없는 짧은 질문과 문서 첨부 요청을 각각 세 번 잰다. 기준은 모의 모델 10초 미만, GPT-2 15초 미만, Gemma 3 18초 미만이다. 모델 변경은 열쇠·이미지를 유지하며 정책과 node 모델을 바꾼다 | `test` 는 기준 이상이거나 PASS 가 아닌 건이 있으면 종료 1. 모델을 바꿀 선행 조건이 안 맞으면 종료 3 |
-| `clip A\|B\|clear` | `token` 이 쓴 관리자 A·B 토큰 파일을 클립보드에 하나 넣는다(값은 찍지 않음). 관제 화면의 토큰 칸에 Ctrl+V 한 뒤 `clip clear` | 토큰 파일이 없으면 `token` 안내 |
+| `clip A\|B\|user\|experimenter\|clear` | `token` 이 쓴 관리자 A·B 토큰 파일, 또는 업무 단말 화면 계정(lab-user·lab-experimenter, `build` 가 `pc-state\login\terminal.env` 에 둔다) 비밀번호를 클립보드에 하나 넣는다(값은 찍지 않음). 관제 화면 토큰 칸·단말 화면 로그인 칸에 Ctrl+V 한 뒤 `clip clear` | 파일이 없으면 `token`·`build` 안내 |
 | `open term\|live\|risk\|admin [-NoBrowser]` | 설정의 `ui_port`·`control_url` 로 단말 화면, 관제 실시간, 관제 위험·통제, 관리 대시보드를 기본 브라우저 새 탭으로 연다(관리자 B 용 탭 등). `-NoBrowser` 는 주소만 출력 | 모르는 이름은 종료 2 |
 
 설정 파일은 `-Config` → 환경 변수 `N2SF_CONFIG` → 기본 `n2sf.config.json` 순서로 고른다(환경 변수를 쓰면 첫 줄에 출처를 찍는다). 같은 PowerShell 창에서 `$env:N2SF_CONFIG` 를 리허설 모의 설정으로 두면 실제 VM 과 같은 명령이 모의를 향한다. `N2SF_NO_BROWSER=1` 이면 `ui`·`open` 이 브라우저를 띄우지 않는다(자동 점검용).

@@ -28,7 +28,8 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   resume [목적지]   자동 정지된 목적지를 관리자 A 요청 → 관리자 B 승인으로 재개(화면이 기본, 이것은 예비)
   reset             공격 끄기, 경로 ② 끄기, 정지 상태면 안내
   model <status|test|gpt2|gemma3|mock>   node 모델 보기, 문서 유무별 시간 재기, 열쇠를 바꾸지 않고 GPT-2 ↔ Gemma 3 ↔ 모의 모델 바꾸기
-  clip <A|B|clear>  token 이 만든 관리자 A·B 토큰 파일을 클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
+  clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
+                    클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
   open <term|live|risk|admin> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드)
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
@@ -1160,10 +1161,23 @@ function Cmd-Open {
 
 function Cmd-Clip {
   # token 이 쓴 관리자 토큰 파일을 클립보드에 넣는다(값은 화면·기록에 찍지 않는다). 브라우저 창마다 하나씩 붙여 넣고 끝나면 clear
-  if ($Rest.Count -lt 1 -or @("a", "b", "clear") -notcontains $Rest[0].ToLower()) { Die "사용: clip <A|B|clear>" 2 }
+  if ($Rest.Count -lt 1 -or @("a", "b", "user", "experimenter", "clear") -notcontains $Rest[0].ToLower()) { Die "사용: clip <A|B|user|experimenter|clear>" 2 }
   $x = $Rest[0].ToUpper()
   Add-Type -AssemblyName System.Windows.Forms
   if ($x -eq "CLEAR") { [System.Windows.Forms.Clipboard]::Clear(); Ok "클립보드를 비웠다"; return 0 }
+  if ($x -eq "USER" -or $x -eq "EXPERIMENTER") {
+    # 업무 단말 화면 로그인 비밀번호(build 가 pc-state\login\terminal.env 에 둔다). term VM 에는 원문이 없다
+    $f = Join-Path $PcState "login\terminal.env"
+    if (-not (Test-Path -LiteralPath $f)) { Die "단말 화면 계정 파일이 없다: $f (build 를 다시 한다)" 3 }
+    $account = "lab-user"; $envName = "N2SF_KC_PW_LAB_USER"
+    if ($x -eq "EXPERIMENTER") { $account = "lab-experimenter"; $envName = "N2SF_KC_PW_LAB_EXPERIMENTER" }
+    $line = Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_.StartsWith($envName + "=") } | Select-Object -First 1
+    if (-not $line) { Die "단말 화면 계정 $account 의 비밀번호가 없다: $f" 3 }
+    [System.Windows.Forms.Clipboard]::SetText($line.Substring($envName.Length + 1))
+    Ok "업무 단말 화면 계정 $account 비밀번호를 클립보드에 넣었다(값은 찍지 않는다)"
+    Say "  단말 화면 로그인 칸: 계정 $account 를 고르고 비밀번호 칸에 Ctrl+V → [로그인]. 로그인했으면: clip clear"
+    return 0
+  }
   $f = Join-Path $PcState "tokens\admin-$($x.ToLower()).txt"
   if (-not (Test-Path -LiteralPath $f)) { Die "관리자 토큰 파일이 없다: $f (token 을 먼저 한다)" 3 }
   [System.Windows.Forms.Clipboard]::SetText((Get-Content -LiteralPath $f -Raw).Trim())

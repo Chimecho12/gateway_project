@@ -56,7 +56,8 @@ def test_ct01_schema_versions_are_published():
     assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
     assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "5" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "2"
+    assert v["policy_bundle"] == "5" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"
+    assert v["evidence_export"] == "1" and v["admin_audit_row"] == "1"  # D2: 증적 내보내기, 조작·조회 기록
 
 
 def test_ct02_code_dictionary_fills_only_confirmed_controls():
@@ -343,6 +344,9 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
         assert "rendered_user" not in body["n2sf"] and "일정 위주로" not in json.dumps(body, ensure_ascii=False)
         assert ok.status_code == 200 and body["n2sf"]["action"] == "PASS" and body["choices"][0]["message"]["content"] == "모의 응답"
         assert body["n2sf"]["evidence_check"] == "일치" and [s["stage"] for s in body["n2sf"]["stages"]][-1] == "record"
+        label = body["n2sf"]["label"]  # 반입 라벨(FR-VER-09): 요청 등급 상속
+        assert label["grade"] == "O" and label["basis"] == "inherit_request" and label["turn_ref"] == body["n2sf"]["turn_ref"]
+        assert blocked.json()["n2sf"]["label"] is None
 
         ref = body["n2sf"]["request_ref"]
         for url in ("/v1/verdicts", f"/v1/verdicts/{ref}"):
@@ -352,7 +356,7 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
             assert tc.get(url, headers={"authorization": "Bearer invalid"}).status_code == 401
         assert tc.get("/audit", headers=admin()).status_code == 404
         listing = tc.get("/v1/verdicts", headers=admin()).json()
-        assert listing["record_version"] == "2" and listing["count"] == 3
+        assert listing["record_version"] == "3" and listing["count"] == 3
         assert [r["action"] for r in listing["records"]] == ["PASS", "BLOCK", "BLOCK"]
         for r in listing["records"]:
             assert schema_errors("verdict_record", r) == []
@@ -372,10 +376,17 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
         assert cert["dlp"]["defaults_used"] == saved["defaults_used"]
         assert cert["dlp"]["engines"] == saved["detail"]["dlp"]["engines"]
         assert [c["rule_ids"] for c in cert["labels"]] == [c["rule_ids"] for c in saved["detail"]["components"]]
+        assert saved["record_version"] == "3" and saved["ref_kid"] == "HMAC-01"
+        assert saved["response_label"]["grade"] == "O" and saved["inbound_scan"] == {"status": "no_result", "source": None, "result_ref": None}
+        blocked_rec = [r for r in listing["records"] if r["action"] == "BLOCK"][0]
+        assert blocked_rec["response_label"] is None and blocked_rec["inbound_scan"]["detail"] == "not_delivered"
         saved["detail"]["components"][0].pop("rule_ids")
         assert schema_errors("verdict_record", saved)
+        for key in ("ref_kid", "response_label", "inbound_scan"):
+            saved.pop(key)
+        assert schema_errors("verdict_record", saved)  # 판 3 은 새 칸이 있어야 한다
         saved["record_version"] = "1"
-        assert not schema_errors("verdict_record", saved)
+        assert not schema_errors("verdict_record", saved)  # 옛 판 기록은 그대로 읽는다
         assert tc.get("/v1/codes").json()["dictionary_version"]
         dumped = json.dumps(listing, ensure_ascii=False)
         assert "user-001" not in dumped and "TERM-LAB-001" not in dumped and "일정 위주로" not in dumped

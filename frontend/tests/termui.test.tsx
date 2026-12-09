@@ -1,14 +1,29 @@
-// 업무 단말 화면: 모델 응답을 HTML 로 해석하지 않고, 판정 위치·코드 설명을 보이며, 토큰이 없거나 만료면 안내하고,
-// 예시 버튼은 입력창만 채운다(보내지 않는다).
+// 업무 단말 화면: 모델 응답을 HTML 로 해석하지 않고, 판정 위치·코드 설명·반입 라벨을 보이며, 토큰이 없거나 만료면 안내하고,
+// 로그인하지 않았으면 로그인 칸을 보이고 보내기를 막고, 예시 버튼은 입력창만 채운다(보내지 않는다). 템플릿은 정해진 칸 값만.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { App, TOKEN_MESSAGE, progressSteps } from "../termui/src/App";
+import { App, LOGIN_MESSAGE, TOKEN_MESSAGE, progressSteps } from "../termui/src/App";
 import type { Answer, TermInfo } from "../termui/src/api";
 import { EXAMPLES } from "../termui/src/examples";
 
 const INFO: TermInfo = {
   terminal: "TERM…",
   token: { state: "ok", expires_at: 4102444800 },
+  login: { mode: "test-issuer", accounts: ["lab-user", "lab-experimenter"] },
+  session: { state: "ok", account: "lab-user", expires_at: 4102444800, experimenter: false },
+  templates: [
+    { id: "TPL-FREE-01", title: "자유 질문", docs: "none", slots: [] },
+    { id: "TPL-QA-DOC-01", title: "자료 근거 질의응답", docs: "required", slots: [] },
+    {
+      id: "TPL-SUMMARY-01",
+      title: "자료 요약",
+      docs: "required",
+      slots: [
+        { name: "length", values: ["3문장", "5문장", "한 문단"] },
+        { name: "lang", values: ["한국어로", "영어로"] },
+      ],
+    },
+  ],
   experimenter: false,
   destinations: [
     { model: "ext-ai", label: "외부 AI(ext-ai)" },
@@ -45,6 +60,8 @@ const PASS: Answer = {
   ohttp: true,
   experimental: false,
   evidence_check: "ok",
+  label: { grade: "S", basis: "inherit_request", floor_after: "S", turn_ref: "abcdef012345…" },
+  template: "TPL-FREE-01",
 };
 
 const BLOCK: Answer = {
@@ -61,24 +78,48 @@ const BLOCK: Answer = {
   stopped_at: "dlp",
   answer: null,
   model_id: null,
+  label: null,
 };
 
 interface Posted {
   body: Record<string, unknown>;
+  credentials?: RequestCredentials;
 }
 
-function mockTerm(info: TermInfo, onAsk: (body: Record<string, unknown>) => { status?: number; body: unknown }): Posted[] {
-  const posted: Posted[] = [];
+interface LoginLog {
+  posted: Posted[];
+  logins: Record<string, unknown>[];
+}
+
+function mockTerm(
+  info: TermInfo,
+  onAsk: (body: Record<string, unknown>) => { status?: number; body: unknown },
+  onLogin?: (body: Record<string, unknown>) => { status?: number; body: unknown },
+): Posted[] & LoginLog {
+  const posted = [] as unknown as Posted[] & LoginLog;
+  posted.posted = posted;
+  posted.logins = [];
+  let current = info;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const path = new URL(String(input), "http://term.test").pathname;
       let status = 200;
       let body: unknown;
-      if (path === "/api/info") body = info;
-      else if (path === "/api/ask" && init?.method === "POST") {
+      if (path === "/api/info") body = current;
+      else if (path === "/api/login" && init?.method === "POST") {
         const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
-        posted.push({ body: sent });
+        posted.logins.push(sent);
+        const r = onLogin ? onLogin(sent) : { body: { session: { state: "ok", account: sent.account, expires_at: 4102444800, experimenter: false } } };
+        status = r.status ?? 200;
+        body = r.body;
+        if (status === 200) current = { ...current, session: (r.body as { session: TermInfo["session"] }).session };
+      } else if (path === "/api/logout" && init?.method === "POST") {
+        current = { ...current, session: { state: "none", account: null, expires_at: null, experimenter: false } };
+        body = { session: current.session };
+      } else if (path === "/api/ask" && init?.method === "POST") {
+        const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
+        posted.push({ body: sent, credentials: init.credentials });
         const r = onAsk(sent);
         status = r.status ?? 200;
         body = r.body;
@@ -116,6 +157,10 @@ describe("업무 단말 화면", () => {
     expect(within(result).getByText(/812ms/)).toBeTruthy();
     expect(within(result).getByText(/lab-ext-1/)).toBeTruthy();
     expect(posted[0]?.body).toEqual({ text: "Summarize the training program.", docs: [], declare: "O", model: "ext-ai", transport: "ohttp" });
+    expect(posted[0]?.credentials).toBe("same-origin"); // 세션 쿠키만 같은 출처로
+    const label = screen.getByTestId("response-label");
+    expect(label.textContent).toContain("요청 등급 상속(하향 금지)");
+    expect(label.textContent).toContain("세션 하한 S");
     // 지난 질의 목록(이 탭에서만)
     expect(screen.getByRole("region", { name: "지난 질의(이 탭에서만)" }).textContent).toContain("Summarize the training program.");
   });
@@ -144,26 +189,80 @@ describe("업무 단말 화면", () => {
     expect(result.getAttribute("data-action")).toBe("BLOCK");
     expect(within(result).getByText("등급이 목적지 상한을 넘음")).toBeTruthy();
     expect(screen.queryByTestId("answer")).toBeNull();
+    expect(screen.queryByTestId("response-label")).toBeNull();
     const progress = screen.getByTestId("progress");
     expect(progress.querySelector('[data-step="gw"]')?.getAttribute("data-result")).toBe("block");
     expect(progress.querySelector('[data-step="cert"]')?.getAttribute("data-result")).toBe("not_reached");
     expect(progress.textContent).toContain("판정 위치: 게이트웨이 검사에서 차단");
   });
 
-  it("토큰이 없으면 안내를 보이고 보내기를 막는다", async () => {
-    mockTerm({ ...INFO, token: { state: "missing", expires_at: null } }, () => ({ body: PASS }));
+  it("토큰이 없으면 안내를 보이고, 로그인 전에는 보내기를 막는다", async () => {
+    mockTerm({ ...INFO, token: { state: "missing", expires_at: null }, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({
+      body: PASS,
+    }));
     render(<App />);
     const banner = await screen.findByTestId("token-banner");
     expect(banner.textContent).toContain(TOKEN_MESSAGE);
+    expect(screen.getByTestId("login")).toBeTruthy();
     fireEvent.change(screen.getByLabelText("질문"), { target: { value: "질문" } });
     expect((screen.getByRole("button", { name: "보내기" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("보내는 사이 토큰이 만료되면(401) 같은 안내를 보인다", async () => {
-    mockTerm(INFO, () => ({ status: 401, body: { error: { code: "token_expired", message: TOKEN_MESSAGE } } }));
+  it("보내는 사이 로그인이 만료되면(401) 다시 로그인하라고 안내한다", async () => {
+    mockTerm(INFO, () => ({ status: 401, body: { error: { code: "login_required", message: LOGIN_MESSAGE } } }));
     render(<App />);
     await typeAndSend("질문");
-    expect(await screen.findByText(TOKEN_MESSAGE, { selector: ".banner span" })).toBeTruthy();
+    expect(await screen.findByText(LOGIN_MESSAGE, { selector: ".banner span" })).toBeTruthy();
+  });
+
+  it("로그인하지 않았으면 로그인 칸을 보이고, 로그인하면 비밀번호를 지우고 보낼 수 있다", async () => {
+    const posted = mockTerm({ ...INFO, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({ body: PASS }));
+    render(<App />);
+    const form = await screen.findByTestId("login");
+    fireEvent.change(screen.getByLabelText("질문"), { target: { value: "질문" } });
+    expect((screen.getByRole("button", { name: "보내기" }) as HTMLButtonElement).disabled).toBe(true);
+    const pw = within(form).getByLabelText("비밀번호") as HTMLInputElement;
+    expect(pw.type).toBe("password");
+    fireEvent.change(within(form).getByLabelText("계정"), { target: { value: "lab-experimenter" } });
+    fireEvent.change(pw, { target: { value: "synthetic-pw" } });
+    fireEvent.click(within(form).getByRole("button", { name: "로그인" }));
+    await screen.findByTestId("session");
+    expect(posted.logins).toEqual([{ account: "lab-experimenter", password: "synthetic-pw" }]);
+    expect(screen.queryByTestId("login")).toBeNull();
+    expect(document.body.innerHTML).not.toContain("synthetic-pw");
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await screen.findByTestId("result");
+    fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
+    expect(await screen.findByTestId("login")).toBeTruthy();
+  });
+
+  it("로그인 실패 문구를 그대로 보이고 비밀번호 칸을 비운다", async () => {
+    mockTerm({ ...INFO, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({ body: PASS }), () => ({
+      status: 401,
+      body: { error: { code: "login_failed", message: "계정 또는 비밀번호가 맞지 않는다" } },
+    }));
+    render(<App />);
+    const form = await screen.findByTestId("login");
+    const pw = within(form).getByLabelText("비밀번호") as HTMLInputElement;
+    fireEvent.change(pw, { target: { value: "wrong" } });
+    fireEvent.click(within(form).getByRole("button", { name: "로그인" }));
+    expect(await within(form).findByText(/계정 또는 비밀번호가 맞지 않는다/)).toBeTruthy();
+    expect(pw.value).toBe("");
+  });
+
+  it("템플릿을 고르면 정해진 칸 값만 보내고, 자료 조건이 안 맞으면 보내지 않는다", async () => {
+    const posted = mockTerm(INFO, () => ({ body: PASS }));
+    render(<App />);
+    await screen.findByText("대외비 시험 문서(합성)");
+    fireEvent.change(screen.getByLabelText("템플릿"), { target: { value: "TPL-SUMMARY-01" } });
+    fireEvent.change(screen.getByLabelText("질문"), { target: { value: "일정 위주로" } });
+    expect(screen.getByText("이 템플릿은 자료를 하나 이상 고른다")).toBeTruthy();
+    expect((screen.getByRole("button", { name: "보내기" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: /D-1001/ }));
+    fireEvent.change(screen.getByLabelText("언어"), { target: { value: "영어로" } });
+    fireEvent.click(screen.getByRole("button", { name: "보내기" }));
+    await screen.findByTestId("result");
+    expect(posted[0]?.body).toMatchObject({ template: "TPL-SUMMARY-01", slots: { length: "3문장", lang: "영어로" }, docs: ["D-1001"] });
   });
 
   it("예시 버튼은 입력창(과 자료·등급 선언)만 채우고 보내지 않는다", async () => {

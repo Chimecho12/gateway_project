@@ -34,7 +34,8 @@ start relay relay lab.services.relay_app:app 8082
 start node node lab.services.node_app:app 8083 ext
 start node_int node_int lab.services.node_app:app 8084 int
 # 업무 단말 화면(termui, 127.0.0.1:8090). 단말 상태(state/terminal)로 질문을 만들어 core(8080)로만 보낸다.
-# 토큰은 이 스크립트가 넣지 않는다. 호스트에서 .run/ui/token.json 에 넣으면 요청마다 다시 읽는다(docs/demo_runbook.md 1-1절).
+# 토큰은 이 스크립트가 넣지 않는다. 호스트에서 .run/ui/token.json 에 넣고 화면에서 lab-user 로 로그인한다(비밀번호는
+# state/iam/keycloak.env, 단말 상태에는 대조값만. docs/demo_runbook.md 1-1절).
 mkdir -p "$RUN/ui"
 N2SF_STATE="$ROOT/state/terminal" N2SF_TOKEN_FILE="$RUN/ui/token.json" nohup "$PY" -m lab.terminal.termui --host 127.0.0.1 --port 8090 >"$RUN/termui.log" 2>&1 &
 echo $! >"$RUN/termui.pid"
@@ -60,7 +61,7 @@ for port in 8086 8087 8085 8080 8081 8082 8083 8084 8090; do
   fi
 done
 echo "여덟 서비스를 띄웠습니다(dlp 8085, pathmon 8086, control 8087 포함). 로그: $RUN/*.log"
-echo "업무 단말 화면: http://127.0.0.1:8090/ (토큰 파일 .run/ui/token.json, 넣는 법은 docs/demo_runbook.md 1-1절)"
+echo "업무 단말 화면: http://127.0.0.1:8090/ (토큰 파일 .run/ui/token.json 을 넣고 화면에서 로그인, docs/demo_runbook.md 1-1절)"
 if ! curl -fs http://127.0.0.1:8090/healthz | grep -q '"ui":true'; then
   echo "주의: 업무 단말 화면 자산이 없습니다. cd frontend && npm ci && npm run build 뒤 새로 고칩니다(서버는 다시 띄우지 않아도 됩니다)" >&2
 fi

@@ -15,7 +15,8 @@ from backend.common.delegation import RING_FILE as DELEGATION_RING_FILE
 from backend.common.delegation import DelegationVerifier
 from backend.common.policy import load_bundle
 from backend.common.policy_live import BUNDLE_FILE, BundleWatcher, floor_path, status_mark
-from backend.common.refs import InstitutionRefs
+from backend.common.refs import KEY_FILE as REFS_KEY_FILE
+from backend.common.refs import load_refs
 from backend.common.replay import ReplayLedger, ledger_for
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing
@@ -109,7 +110,7 @@ def load_resume_ring(state: Path) -> KeyRing:
 
 
 def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
-    refs = InstitutionRefs(base64.b64decode(read_json(state / "keys" / "hmac_key.json")["key"]))
+    refs = load_refs(state / "keys" / REFS_KEY_FILE)  # 키 ID(HMAC-01 등)와 함께 읽는다(GOV-PRV-01)
     catalog = load_catalog(state)
     registry = RegistryStore.build(read_json(state / "registry.json"), load_documents(state), load_ring(state / "rings" / "classifier.json"))
     policy_ring = load_ring(state / "rings" / "policy.json")

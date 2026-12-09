@@ -13,11 +13,6 @@ const PAGES = {
     items: ["Keycloak 사용자·역할 읽기", "역할별 허용 템플릿·목적지", "역할 매핑 수정(정책 묶음 서명)"],
     ids: "FR-OPS-01, FR-LAB-01",
   },
-  export: {
-    title: "증적 내보내기",
-    items: ["통제 ID 별 판정 건수·최근 사례·기록 위치(매핑표 이행 증적 열)", "CSV·JSON 내보내기", "부록 1 대조가 끝난 통제부터 채움(NFR-POL-07)"],
-    ids: "FR-OPS-01, UC-04",
-  },
 } as const;
 
 export function LaterPage({ which }: { which: keyof typeof PAGES }) {

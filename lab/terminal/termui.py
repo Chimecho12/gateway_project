@@ -11,14 +11,22 @@
   python -m lab.terminal.termui check (--uds PATH | --port N)      건강 확인(compose healthcheck). 화면 자산이 없어도 실패
   python -m lab.terminal.termui put-token --out PATH [--kind user] 표준 입력의 토큰 한 줄을 토큰 파일에 원자적으로 쓴다(PC·호스트 쪽)
 
-토큰: N2SF_TOKEN_FILE(기본 /run/n2sf-ui/token.json, {"user": "<JWT>", "experimenter": "<JWT>"})을 요청마다 다시 읽는다.
-단말에는 발급자 열쇠가 없다(R2-H1). 토큰이 없거나 만료면 게이트웨이에 보내지 않고 "토큰 없음·만료"를 알린다.
+로그인(FR-OPS-07, lab.terminal.login): 화면에서 Keycloak 계정(lab-user·lab-experimenter)과 비밀번호를 넣는다.
+  Keycloak 모드(N2SF_LOGIN_URL 이 렐름 token 끝점): 그 자리에서 토큰을 받는다.
+  시험 발급자 모드(기본): 관리 PC 가 넣은 토큰 파일 N2SF_TOKEN_FILE(기본 /run/n2sf-ui/token.json, {"user": "<JWT>",
+  "experimenter": "<JWT>"})을 쓰고, 비밀번호는 단말 상태의 대조값(login/accounts.json)과 맞춘다. 파일은 요청마다 다시 읽는다.
+토큰은 서버 메모리의 세션에만 있고 브라우저에는 세션 쿠키(HttpOnly, SameSite=Strict, Path=/api)만 간다.
+단말에는 발급자 열쇠가 없다(R2-H1). 로그인하지 않았거나 토큰이 만료면 게이트웨이에 보내지 않는다.
+Host 허용 목록·Origin 정확 일치(BrowserOrigin), POST 의 Content-Type: application/json 요구는 로그인·로그아웃에도 같다.
 기록: 질문 원문과 모델 응답은 서버 로그·파일에 남기지 않는다. 오류는 코드와 짧은 이유만 남긴다.
 화면: N2SF_UI_DIR(기본 frontend/dist, 단말 이미지는 /ui)의 termui/index.html 과 그것이 읽는 assets 만 `/` 에서 낸다.
 
 API
-  GET  /api/info   단말 ID 의 가린 값, 목적지, 시연용 자료(ID·제목·표지 등급), 토큰 상태, 입력 상한
-  POST /api/ask    {text, docs[], declare O|S|C|none, model, transport} → 판정·코드·설명·단계·응답(PASS 만)·시간
+  GET  /api/info   단말 ID 의 가린 값, 로그인 방식·세션 상태, 목적지, 템플릿, 시연용 자료(ID·제목·표지 등급), 토큰 파일 상태, 입력 상한
+  POST /api/login  {account, password} → 세션 쿠키. 실패는 계정 유무를 가리지 않는 같은 문장(401), 연속 실패가 많으면 429
+  POST /api/logout 세션을 닫는다
+  POST /api/ask    {text, docs[], declare O|S|C|none, model, transport, template?, slots?} → 판정·코드·설명·단계·
+                   응답(PASS 만)·반입 라벨(FR-VER-09)·시간. 로그인 세션이 있어야 한다
   GET  /healthz
 """
 from __future__ import annotations
@@ -48,7 +56,9 @@ from backend.common.codes import explain
 from backend.common.service import make_app
 from backend.common.webui import StaticUI, default_root
 from lab import config
+from lab.terminal import login
 from lab.terminal.client import ACTION_KO, Terminal
+from lab.terminal.login import jwt_exp
 
 log = logging.getLogger("n2sf.termui")
 
@@ -66,6 +76,7 @@ TRANSPORTS = ("ohttp", "ohttp-only", "plain")
 OHTTP = ("ohttp", "ohttp-only")
 STOP_RESULTS = ("block", "hold", "error")
 TOKEN_MESSAGE = "토큰 없음·만료, PC 에서 다시 넣으세요"
+LOGIN_MESSAGE = "로그인하지 않았거나 로그인이 만료됐다. 계정으로 다시 로그인한다"
 
 # 시연용 자료의 표시 제목과 표지 등급(lab/datasets/registry_source.json 과 같은 값). 자료에 붙은 표지를 보이고 그대로 신고할 뿐이며,
 # 등급 판정은 게이트웨이(등록부)와 dlp-svc 가 한다. 표에 없는 자료는 제목 없이 ID 와 '표지 없음'으로 보인다.
@@ -80,6 +91,14 @@ DESTINATIONS = (
     {"model": config.EXT_MODEL, "label": "외부 AI(ext-ai)"},
     {"model": config.INT_MODEL, "label": "기관 내부 AI(int-ai)"},
 )
+# 고를 수 있는 템플릿(카탈로그 backend/catalog/data/templates.json 의 ID, 칸 값은 slot_types.json 의 열거값과 같다).
+# docs: none = 자료를 붙이지 않음, required = 하나 이상. 자동(auto)은 자료가 있으면 TPL-QA-DOC-01, 없으면 TPL-FREE-01.
+TEMPLATES: dict[str, dict] = {
+    "TPL-FREE-01": {"title": "자유 질문", "docs": "none", "slots": {}},
+    "TPL-QA-DOC-01": {"title": "자료 근거 질의응답", "docs": "required", "slots": {}},
+    "TPL-SUMMARY-01": {"title": "자료 요약", "docs": "required",
+                       "slots": {"length": ("3문장", "5문장", "한 문단"), "lang": ("한국어로", "영어로")}},
+}
 TRANSPORT_LABELS = (
     {"id": "ohttp", "label": "OHTTP(기본)"},
     {"id": "ohttp-only", "label": "경로 ② 실험(OHTTP 단독, 실험 정책·실험자 토큰)"},
@@ -114,19 +133,6 @@ def ui_built() -> bool:
 
 def token_path() -> Path:
     return Path(os.environ.get("N2SF_TOKEN_FILE") or DEFAULT_TOKEN_FILE)
-
-
-def jwt_exp(token: str) -> int | None:
-    """표시·사전 확인용으로만 만료 시각을 읽는다. 서명은 게이트웨이가 확인한다."""
-    parts = token.split(".")
-    if len(parts) != 3 or not parts[1]:
-        return None
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (ValueError, TypeError):
-        return None
-    exp = payload.get("exp") if isinstance(payload, dict) else None
-    return exp if type(exp) is int else None
 
 
 @dataclass(frozen=True)
@@ -211,6 +217,8 @@ class Question:
     declare: str | None
     model: str
     transport: str
+    template: str | None = None
+    slots: tuple[tuple[str, str], ...] = ()
 
 
 def parse_question(raw: bytes, known_docs: set[str]) -> Question:
@@ -244,7 +252,25 @@ def parse_question(raw: bytes, known_docs: set[str]) -> Question:
     transport = data.get("transport", "ohttp")
     if transport not in TRANSPORTS:
         raise BadInput("bad_transport", "모르는 전송 경로다")
-    return Question(text, tuple(docs), DECLARES[declare], model, transport)
+    template = data.get("template")
+    if template in (None, "auto"):
+        template = None
+    elif template not in TEMPLATES:
+        raise BadInput("bad_template", "모르는 템플릿이다")
+    slots: dict = data.get("slots") or {}
+    if not isinstance(slots, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in slots.items()):
+        raise BadInput("bad_slots", "칸 값 형식이 아니다")
+    if template is not None:
+        spec = TEMPLATES[template]
+        if spec["docs"] == "none" and docs:
+            raise BadInput("template_docs", "이 템플릿은 자료를 붙이지 않는다")
+        if spec["docs"] == "required" and not docs:
+            raise BadInput("template_docs", "이 템플릿은 자료를 하나 이상 고른다")
+        if set(slots) != set(spec["slots"]) or any(slots[k] not in spec["slots"][k] for k in slots):
+            raise BadInput("bad_slots", "템플릿 칸 값은 정해진 것 중에서 고른다")
+    elif slots:
+        raise BadInput("bad_slots", "칸 값은 템플릿을 고를 때만 쓴다")
+    return Question(text, tuple(docs), DECLARES[declare], model, transport, template, tuple(sorted(slots.items())))
 
 
 def mask(value: str | None, head: int = 4) -> str | None:
@@ -291,7 +317,17 @@ def answer_view(reply, elapsed_ms: float) -> dict:
         "ohttp": reply.transport in OHTTP,
         "experimental": reply.experimental,
         "evidence_check": reply.evidence_check,
+        "label": label_view(reply.label) if passed else None,
+        "template": reply.template,
     }
+
+
+def label_view(label: object) -> dict | None:
+    """게이트웨이가 붙인 반입 라벨(n2sf.label, FR-VER-09)에서 화면에 필요한 칸만. 형식이 아니면 None."""
+    if not isinstance(label, dict) or label.get("grade") not in ("O", "S", "C"):
+        return None
+    return {"grade": label["grade"], "basis": str(label.get("basis") or ""), "floor_after": label.get("floor_after"),
+            "turn_ref": short_ref(label.get("turn_ref"))}
 
 
 class GatewayError(RuntimeError):
@@ -303,7 +339,8 @@ def send_question(q: Question, token: str, experimenter: bool) -> dict:
     started = time.perf_counter()
     try:
         t = Terminal(experimenter=experimenter, token=token)
-        body = t.question(q.text, q.docs, q.declare, q.model, doc_grades={d: g for d, (_, g) in DOC_LABELS.items()})
+        body = t.question(q.text, q.docs, q.declare, q.model, doc_grades={d: g for d, (_, g) in DOC_LABELS.items()},
+                          template=q.template, slots=dict(q.slots))
         reply = t.send(body, transport=q.transport)
     except (httpx.HTTPError, safe_http.UnsafeResponse) as exc:
         log.warning("termui: 게이트웨이 호출 실패(%s)", type(exc).__name__)
@@ -318,19 +355,67 @@ def _err(status: int, code: str, message: str) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status_code=status)
 
 
+def login_provider():
+    url = os.environ.get("N2SF_LOGIN_URL", "").strip()
+    if url:
+        return login.KeycloakLogin(url)
+    return login.AccountBook(lambda: config.STATE_DIR / login.ACCOUNTS_FILE, read_token)
+
+
+sessions = login.Sessions(login_provider())
+limiter = login.LoginLimiter()
+
+
+def _json_only(request: Request) -> JSONResponse | None:
+    types = request.headers.getlist("content-type")
+    if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
+        return _err(415, "unsupported_media_type", "Content-Type은 application/json이어야 한다")
+    return None
+
+
+def _session(request: Request) -> login.Session | None:
+    return sessions.get(request.cookies.get(login.COOKIE))
+
+
+def _set_cookie(response: JSONResponse, sid: str, max_age: int) -> None:
+    response.set_cookie(login.COOKIE, sid, max_age=max(1, max_age), path=login.COOKIE_PATH, httponly=True, samesite="strict")
+
+
+def _clear_cookie(response: JSONResponse) -> None:
+    response.delete_cookie(login.COOKIE, path=login.COOKIE_PATH, httponly=True, samesite="strict")
+
+
+def parse_login(raw: bytes) -> tuple[str, str]:
+    try:
+        data = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise BadInput("bad_json", "JSON 본문이 아니다") from exc
+    account = data.get("account") if isinstance(data, dict) else None
+    password = data.get("password") if isinstance(data, dict) else None
+    if not isinstance(account, str) or not account or len(account) > login.MAX_ACCOUNT_CHARS:
+        raise BadInput("bad_account", "계정을 입력한다")
+    if not isinstance(password, str) or not password or len(password) > login.MAX_PASSWORD_CHARS:
+        raise BadInput("bad_password", "비밀번호를 입력한다")
+    return account, password
+
+
 @app.get("/healthz")
 async def healthz():
     return {"ok": True, "ui": ui_built(), "token": read_token().state}
 
 
 @app.get("/api/info")
-async def info():
+async def info(request: Request):
     user = read_token("user")
-    experimenter = read_token("experimenter")
+    session = await run_in_threadpool(_session, request)
     return {
         "terminal": mask(config.TERMINAL_ID),
         "token": user.view(),
-        "experimenter": experimenter.state == "ok",
+        "login": {"mode": sessions.provider.mode, "accounts": list(login.TERMINAL_ACCOUNTS)},
+        "session": session.view() if session else {"state": "none", "account": None, "expires_at": None, "experimenter": False},
+        "experimenter": bool(session and session.view()["experimenter"]),
+        "templates": [{"id": tid, "title": t["title"], "docs": t["docs"], "slots": [{"name": k, "values": list(v)} for k, v in t["slots"].items()]}
+                      for tid, t in TEMPLATES.items()],
         "destinations": list(DESTINATIONS),
         "documents": [{"doc_id": d, "title": DOC_LABELS.get(d, (d, ""))[0], "grade": DOC_LABELS[d][1] if d in DOC_LABELS else None}
                       for d in terminal_documents()],
@@ -341,27 +426,60 @@ async def info():
     }
 
 
+@app.post("/api/login")
+async def do_login(request: Request):
+    if (bad := _json_only(request)) is not None:
+        return bad
+    raw = await request.body()
+    try:
+        account, password = parse_login(raw)
+    except BadInput as exc:
+        return _err(400, exc.code, exc.message)
+    if limiter.blocked():
+        return _err(429, "login_locked", "로그인 실패가 많아 1분 동안 로그인을 받지 않는다. 1분 뒤 다시 한다")
+    try:
+        grant = await run_in_threadpool(sessions.provider.login, account, password)
+    except login.LoginError as exc:
+        if exc.code == "login_failed":
+            limiter.failed()
+            log.warning("termui: 로그인 실패")
+        return _err(exc.status, exc.code, exc.message)
+    sid = sessions.open(grant)
+    session = await run_in_threadpool(sessions.get, sid)
+    if session is None:
+        return _err(401, "token_expired", TOKEN_MESSAGE)
+    response = JSONResponse({"session": session.view()})
+    _set_cookie(response, sid, int(grant.exp - time.time()))
+    return response
+
+
+@app.post("/api/logout")
+async def do_logout(request: Request):
+    if (bad := _json_only(request)) is not None:
+        return bad
+    sessions.close(request.cookies.get(login.COOKIE))
+    response = JSONResponse({"session": {"state": "none", "account": None, "expires_at": None, "experimenter": False}})
+    _clear_cookie(response)
+    return response
+
+
 @app.post("/api/ask")
 async def ask(request: Request):
-    types = request.headers.getlist("content-type")
-    if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
-        return _err(415, "unsupported_media_type", "Content-Type은 application/json이어야 한다")
+    if (bad := _json_only(request)) is not None:
+        return bad
     raw = await request.body()
     try:
         q = parse_question(raw, set(terminal_documents()))
     except BadInput as exc:
         return _err(400, exc.code, exc.message)
-    tok = read_token("experimenter") if q.transport != "ohttp" else TokenState("missing")
-    experimenter = tok.state == "ok"
-    if not experimenter:
-        tok = read_token("user")
-    if tok.state != "ok" or tok.token is None:
-        return _err(401, f"token_{tok.state}", TOKEN_MESSAGE)
+    session = await run_in_threadpool(_session, request)
+    if session is None:
+        return _err(401, "login_required", LOGIN_MESSAGE)
     if _slots.locked():
         return _err(429, "busy", "앞 질문을 처리하는 중이다. 잠시 뒤 다시 보낸다")
     async with _slots:
         try:
-            return await run_in_threadpool(send_question, q, tok.token, experimenter)
+            return await run_in_threadpool(send_question, q, session.grant.access, session.view()["experimenter"])
         except GatewayError as exc:
             return _err(502, str(exc), "게이트웨이에 닿지 않거나 응답을 읽지 못했다. 질문은 어디에도 보내지 않았다")
 

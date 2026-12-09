@@ -1,13 +1,15 @@
 // 화면별: 흐름도 명세(NFR-USE-03 첫째 가시화)와 '누가 무엇을 보는가', OHTTP 상태, 승인 버튼(control 승인 API), 정책 승인 목록, 12/7 뒤 메뉴.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
-import { otherCodes } from "../admin/src/pages/VerdictDetail";
+import { rowDetail } from "../admin/src/pages/AuditPage";
+import { exportPath } from "../admin/src/pages/EvidencePage";
+import { otherCodes, v3Rows } from "../admin/src/pages/VerdictDetail";
 import { App } from "../pathctl/src/App";
 import { buildFlow } from "../pathctl/src/pages/FlowPage";
 import { mergeHistory } from "../pathctl/src/pages/RiskPage";
 import { stageEvidence } from "../shared/components/VerdictEvidence";
-import type { ActionsView, ApprovalsView, FlowView, OhttpView, RulesView, VerdictRecord } from "../shared/types/api";
+import type { ActionsView, AdminAuditRow, ApprovalsView, AuditView, EvidenceExport, FlowView, OhttpView, RulesView, VerdictRecord } from "../shared/types/api";
 import { FIXTURES, login, mockFetch } from "./helpers";
 
 describe("흐름도", () => {
@@ -133,12 +135,125 @@ describe("관리 대시보드", () => {
     expect(rest.length + new Set(stage?.codes).size).toBeGreaterThanOrEqual(new Set(r.codes).size);
   });
 
-  it("단말·사용자·역할·증적 내보내기는 메뉴와 12/7 뒤 안내만 있다", async () => {
+  it("단말·사용자·역할은 메뉴와 12/7 뒤 안내만 있다", async () => {
     login();
     mockFetch();
     window.location.hash = "#/terminals";
     render(<AdminApp />);
-    expect(screen.getAllByText("12/7 뒤").length).toBeGreaterThanOrEqual(3);
+    expect(screen.getAllByText("12/7 뒤").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole("heading", { name: "단말" })).toBeTruthy();
+  });
+
+  it("판 3 기록이면 반입 라벨·반입 검사·키 ID 를 보이고, 옛 판 기록에는 그 칸을 두지 않는다", () => {
+    const old = FIXTURES.verdict as unknown as VerdictRecord;
+    expect(v3Rows(old)).toEqual([]);
+    const v3 = {
+      ...old,
+      record_version: "3",
+      ref_kid: "HMAC-02",
+      response_label: { grade: "S", basis: "inherit_request", turn_ref: "a".repeat(64), floor_before: "O", floor_after: "S" },
+      inbound_scan: { status: "no_result", source: null, result_ref: null },
+    } as VerdictRecord;
+    const rows = v3Rows(v3);
+    expect(rows.map(([k]) => k)).toEqual(["기록 판", "참조값 키 ID", "반입 라벨", "반입 검사(CDS·백신)"]);
+    expect(rows[3]?.[1]).toBe("결과 없음");
+  });
+});
+
+const EXPORT: EvidenceExport = {
+  export_version: "1",
+  generated_at: 1796336670.5,
+  policy_version: "p-2026-12-04-lab-1",
+  dictionary_version: "1",
+  record_version: "3",
+  period: { since: null, until: null },
+  records: 3,
+  location: { store: "core", verdicts: "audit.jsonl", grade_history: "grade_history.jsonl", segments: [] },
+  controls: [
+    {
+      control_id: "IF-14",
+      confirmed: true,
+      scope: "B-GRD",
+      count: 2,
+      by_action: { BLOCK: 2 },
+      by_code: { "B-GRD": 2 },
+      recent: [{ request_ref: "1".repeat(64), ts: 1796336600, action: "BLOCK", codes: ["B-GRD"], location: "audit.jsonl@0" }],
+      location: "audit.jsonl",
+    },
+    { control_id: "부록 1 확인 필요", confirmed: false, scope: "부록 1 확인 필요", count: 1, by_action: { BLOCK: 1 }, by_code: { "B-ERR": 1 }, recent: [], location: "audit.jsonl" },
+  ],
+  digest: "d".repeat(64),
+};
+
+describe("증적 내보내기·조작 기록", () => {
+  it("기간을 붙여 내보내기 경로를 만든다", () => {
+    expect(exportPath("csv", "all")).toBe("/v1/evidence/export?format=csv&recent=5");
+    expect(exportPath("json", "1h", 1_000_000_000)).toBe("/v1/evidence/export?format=json&recent=5&since=996400");
+  });
+
+  it("미리 보기는 누를 때만 부르고 통제 ID 별 건수·확인 상태·위치를 보인다. 내려받기는 첨부 파일만 받고 임시 주소를 거둔다", async () => {
+    login();
+    const calls = mockFetch((path) => {
+      if (path.startsWith("/v1/evidence/export?format=json")) return { body: EXPORT };
+      if (path.startsWith("/v1/evidence/export?format=csv")) return { body: "control_id\n", contentType: "text/csv; charset=utf-8" };
+      return undefined;
+    });
+    const created = vi.fn(() => "blob:x");
+    const revoked = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked }));
+    window.location.hash = "#/export";
+    render(<AdminApp />);
+    await screen.findByRole("heading", { name: "증적 내보내기" });
+    expect(calls.some((c) => c.path.startsWith("/v1/evidence"))).toBe(false); // 자동으로 부르지 않는다(조회 기록)
+    fireEvent.click(screen.getByRole("button", { name: "미리 보기" }));
+    expect((await screen.findByTestId("export-digest")).textContent).toContain("dddd");
+    expect(screen.getByText("원문 확인")).toBeTruthy();
+    expect(screen.getAllByText("부록 1 확인 필요").length).toBeGreaterThan(0);
+    expect(screen.getByText(/audit\.jsonl@0/)).toBeTruthy();
+    // 첨부 헤더가 없으면 받지 않는다
+    fireEvent.click(screen.getByRole("button", { name: "CSV 내려받기" }));
+    expect(await screen.findByText("내려받기 응답 형식이 아니다")).toBeTruthy();
+    expect(created).not.toHaveBeenCalled();
+  });
+
+  it("내려받기 응답이 첨부 파일이면 저장하고 임시 주소를 바로 거둔다", async () => {
+    login();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("control_id\n", {
+        status: 200,
+        headers: { "content-type": "text/csv; charset=utf-8", "content-disposition": 'attachment; filename="n2sf-evidence-20261210T000000Z.csv"', "x-n2sf-export-sha256": "e".repeat(64) },
+      })),
+    );
+    const created = vi.fn(() => "blob:x");
+    const revoked = vi.fn();
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked }));
+    window.location.hash = "#/export";
+    render(<AdminApp />);
+    fireEvent.click(await screen.findByRole("button", { name: "CSV 내려받기" }));
+    expect((await screen.findByTestId("export-saved")).textContent).toContain("n2sf-evidence-20261210T000000Z.csv");
+    expect(created).toHaveBeenCalledTimes(1);
+    expect(revoked).toHaveBeenCalledWith("blob:x");
+  });
+
+  it("조작 기록은 사슬 검증 결과와 행위자 참조값·내용을 보인다", async () => {
+    login();
+    const rows: AdminAuditRow[] = [
+      { trail_version: "1", seq: 2, ts: 1796336670, kind: "evidence_export", kid: "CTL-AUDIT-01", prev: "a".repeat(64), mac: "b".repeat(64), actor_ref: "ab12ab12ab12ab12", policy_version: "p-1", format: "csv", records: 3 },
+      { trail_version: "1", seq: 1, ts: 1796336600, kind: "suspend", kid: "CTL-AUDIT-01", prev: "0".repeat(64), mac: "a".repeat(64), actor_ref: "cd34cd34cd34cd34", policy_version: "p-1", dest_id: "ext-ai" },
+    ];
+    const view: AuditView = {
+      trail: { trail_version: "1", rows: 2, legacy_rows: 0, head: "b".repeat(64), kid: "CTL-AUDIT-01", broken: null, verify: { ok: true, reason: null, rows: 2, legacy_rows: 0, head: "b".repeat(64) } },
+      count: 2,
+      rows,
+    };
+    mockFetch((path) => (path.startsWith("/v1/audit") ? { body: view } : undefined));
+    window.location.hash = "#/audit";
+    render(<AdminApp />);
+    expect((await screen.findByTestId("trail-verify")).textContent).toBe("이상 없음");
+    expect(screen.getByText("증적 내보내기", { selector: "td" })).toBeTruthy();
+    expect(screen.getByText("ab12ab12ab12ab12")).toBeTruthy();
+    expect(rowDetail(rows[1]!)).toBe("dest_id ext-ai");
+    expect(rowDetail(rows[0]!)).toBe("format csv · records 3");
   });
 });

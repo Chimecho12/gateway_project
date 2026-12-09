@@ -25,6 +25,8 @@ FILES = {
     "dlp_scope": "dlp_scope.schema.json",  # DR-SCH-09
     "verdict_codes": "verdict_codes.schema.json",  # DR-SCH-10
     "verdict_record": "verdict_record.schema.json",  # FR-LOG-06
+    "evidence_export": "evidence_export.schema.json",  # FR-LOG-07
+    "admin_audit_row": "admin_audit_row.schema.json",  # FR-LOG-08, GOV-PRV-02
 }
 
 

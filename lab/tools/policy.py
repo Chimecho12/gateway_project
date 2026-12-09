@@ -23,6 +23,11 @@ config/policy/policy.json 원본에서 판을 만들고 정책 서명 키(state/
 (admin/policy_issue.json), 운영 중 판, 기동 때 판의 번호 가운데 가장 큰 값 + 1 이다. core·egress·pathmon·control 은
 받은 번호보다 낮은 판과 파일 삭제(기동 때 판으로 되돌리기)를 롤백으로 보고 받지 않는다. 그래서 'default' 도 파일을
 지우지 않고 기동 때와 같은 내용(같은 policy_version)을 새 번호로 서명한다.
+
+조작 기록(FR-LOG-08): 서명할 때마다 관리자 폴더의 추가 전용 기록(admin/audit/admin_audit.jsonl, 키 admin/keys/audit_hmac.json,
+backend.common.audit_trail)에 policy_sign 한 행(판, 발행 번호, 묶음 해시, 겹친 판)과 핀을 바꿨으면 pin_update 행을 남긴 뒤에만
+운영 중 정책 폴더에 쓴다(기록하지 못하면 배포하지 않는다). 행위자는 --actor 이름의 HMAC 참조값으로만 남긴다.
+기록 키가 없는 옛 상태 폴더면 경고만 내고 기록 없이 진행한다.
 """
 from __future__ import annotations
 
@@ -32,9 +37,12 @@ import json
 import os
 from pathlib import Path
 
-from backend.common.canonical import sha256_hex
+from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
+from backend.common.audit_trail import open_trail
+from backend.common.canonical import hash_obj, hmac_hex, sha256_hex
 from backend.common.policy import finalize_source, sign_bundle
 from backend.common.policy_live import BUNDLE_FILE
+from backend.common.signing import SIG_FIELD
 from backend.node.serving.engine import PINS
 from lab import config
 from lab.store import load_signing_key, read_json
@@ -102,7 +110,28 @@ def next_issue(state: Path, live: Path) -> int:
                    _issue_of(state / "core" / "policy" / "policy_bundle.json"))
 
 
-def apply(state: Path, live: Path, variants: list[str], source: Path = SOURCE, pins: list[tuple[str, int, str]] | None = None) -> dict:
+AUDIT_FILE = "admin_audit.jsonl"
+DEFAULT_ACTOR = "pc-admin"
+
+
+def record_sign(state: Path, bundle: dict, variants: list[str], pins: list[tuple[str, int, str]], actor: str = DEFAULT_ACTOR) -> dict | None:
+    """정책 서명·핀 갱신을 관리자 폴더의 추가 전용 기록에 남긴다. 키가 없는 옛 상태면 None(경고)."""
+    key_file = state / "admin" / "keys" / AUDIT_KEY_FILE
+    if not key_file.exists():
+        print(f"경고: 조작 기록 키가 없다({key_file}). 옛 상태 폴더라 기록 없이 진행한다", flush=True)
+        return None
+    trail = open_trail(state / "admin" / "audit" / AUDIT_FILE, key_file)
+    actor_ref = hmac_hex(trail.writer.key, b"actor:" + actor.encode("utf-8"))[:16]
+    row = trail.append("policy_sign", actor_ref=actor_ref, policy_version=bundle["policy_version"], issue=bundle["issue"],
+                       bundle_hash=hash_obj(bundle), variants=list(variants), signer_key_id=(bundle.get(SIG_FIELD) or {}).get("key_id"))
+    for dest_id, key_id, sha in pins:
+        trail.append("pin_update", actor_ref=actor_ref, policy_version=bundle["policy_version"], dest_id=dest_id, key_id=key_id,
+                     config_sha256=sha, issue=bundle["issue"])
+    return row
+
+
+def apply(state: Path, live: Path, variants: list[str], source: Path = SOURCE, pins: list[tuple[str, int, str]] | None = None,
+          actor: str = DEFAULT_ACTOR) -> dict:
     target = live / BUNDLE_FILE
     live.mkdir(parents=True, exist_ok=True)
     if variants == ["default"]:
@@ -112,6 +141,7 @@ def apply(state: Path, live: Path, variants: list[str], source: Path = SOURCE, p
     src["issue"] = next_issue(state, live)
     bundle = sign_bundle(load_signing_key(state / "admin" / "keys" / "policy_signing.json"),
                          set_pins(finalize_source(src, {config.EXT_DEST: sha256_hex(kc)}), pins or []))
+    record_sign(state, bundle, variants, pins or [], actor)  # 기록하지 못하면 여기서 예외로 끝나 배포하지 않는다
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(json.dumps(bundle, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n")
     os.replace(tmp, target)
@@ -127,6 +157,7 @@ def main() -> None:
     ap.add_argument("--state", default="state")
     ap.add_argument("--live", default=config.POLICY_LIVE_DIR or "state/policy_live")
     ap.add_argument("--pin", action="append", default=[], help="목적지:key_id:sha256 (PC03 핀 갱신)")
+    ap.add_argument("--actor", default=DEFAULT_ACTOR, help="조작 기록의 행위자 이름(HMAC 참조값으로만 남긴다)")
     a = ap.parse_args()
     live = Path(a.live)
     if a.cmd == "show":
@@ -138,7 +169,7 @@ def main() -> None:
         print(f"{b['policy_version']} issue={b['issue']} transport.mode={b['transport']['mode']} ohttp_only={b['experiments']['ohttp_only']} "
               f"current_certificate={b['experiments']['current_certificate']}")
         return
-    bundle = apply(Path(a.state), live, a.variants, pins=[parse_pin(v) for v in a.pin])
+    bundle = apply(Path(a.state), live, a.variants, pins=[parse_pin(v) for v in a.pin], actor=a.actor)
     print(f"적용: {bundle['policy_version']} 발행 번호 {bundle['issue']} (transport.mode={bundle['transport']['mode']}, "
           f"ohttp_only={bundle['experiments']['ohttp_only']}, current_certificate={bundle['experiments']['current_certificate']})")
 

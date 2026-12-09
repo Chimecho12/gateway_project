@@ -39,6 +39,7 @@ WRITABLE = {
 EXTRA_SECRETS = {
     "keys/telemetry.json": ("core", "egress", "pathmon"),
     "keys/user-001.json": ("terminal",),
+    "login/accounts.json": ("terminal",),  # 단말 화면 로그인 비밀번호 대조값(scrypt, 원문 없음, FR-OPS-07)
 }
 
 

@@ -5,7 +5,9 @@
                     같은 계정이 작성과 승인을 함께 하면 거부한다(GOV-POL-01).
                     승인되면 재개 전용 열쇠(POL-RESUME-01)로 서명한 재개 항목을 상태 파일에 쓴다(GOV-POL-03, R2-M4).
                     core 는 서명 없는 재개, 정책 묶음 서명 열쇠로 서명한 재개, 사슬에 맞지 않는 재개를 무시한다.
-이력은 추가만 하는 JSONL 이며 행위자는 HMAC 참조값으로만 남긴다(sub 원값 없음).
+이력은 추가 전용 조작 기록(backend.common.audit_trail, HMAC 사슬, FR-LOG-08)에 남기며 행위자는 HMAC 참조값으로만 남긴다
+(sub 원값 없음). 기록 사슬이 깨져 있으면 조작을 하지 않는다(기록 없는 조작을 만들지 않는다).
+옛 판 이력 파일(history_path, 평문 JSONL)은 읽기만 해서 요청 상태를 되살린다. trail 이 없으면(시험) 옛 방식대로 그 파일에 쓴다.
 """
 from __future__ import annotations
 
@@ -18,12 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
+from backend.common.audit_trail import AuditTrail
 from backend.common.policy import PolicyBundle, StatusMark, effective_status, read_status
 from backend.common.policy_live import append_status_locked
 from backend.common.signing import KeyRing, SigningKey
 
 ADMIN_ROLE = "n2sf-admin"
 AUTHOR_ROLES = ("n2sf-user", "n2sf-admin")
+APPROVAL_KINDS = ("suspend", "request_resume", "approve", "approve_rejected", "reject")
 
 
 class ApprovalError(Exception):
@@ -44,13 +48,15 @@ def actor_ref(key: bytes, sub: str) -> str:
 
 class ApprovalBook:
     def __init__(self, *, policy: Callable[[], PolicyBundle], ring: KeyRing, status_path: Path, signer: Callable[[], SigningKey],
-                 history_path: Path | None = None, clock: Callable[[], float] = time.time, mark: StatusMark | None = None) -> None:
+                 history_path: Path | None = None, clock: Callable[[], float] = time.time, mark: StatusMark | None = None,
+                 trail: AuditTrail | None = None) -> None:
         self.mark = mark if mark is not None else StatusMark()
         self.policy = policy
         self.ring = ring
         self.status_path = status_path
         self.signer = signer
         self.history_path = history_path
+        self.trail = trail
         self.clock = clock
         self.proposals: dict[int, dict] = {}
         self.history: list[dict] = []
@@ -58,17 +64,33 @@ class ApprovalBook:
         self._load()
 
     def _load(self) -> None:
-        if self.history_path is None or not self.history_path.exists():
-            return
-        for line in self.history_path.read_text(encoding="utf-8").splitlines():
-            if not line.strip():
-                continue
-            rec = json.loads(line)
+        rows: list[dict] = []
+        if self.history_path is not None and self.history_path.exists():
+            rows += [json.loads(line) for line in self.history_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        if self.trail is not None:
+            rows += self.trail.rows(kinds=APPROVAL_KINDS)
+        for rec in rows:
             self.history.append(rec)
             if rec.get("proposal"):
                 self.proposals[rec["proposal_id"]] = dict(rec["proposal"])
 
+    def _ready(self) -> None:
+        """기록 사슬이 깨졌으면 조작 전에 막는다(실패 시 닫힘)."""
+        if self.trail is not None and self.trail.broken is not None:
+            raise ApprovalError("audit_trail", "조작 기록 사슬이 깨져 관리 조작을 받지 않는다", 503)
+
     def _log(self, kind: str, **fields) -> dict:
+        if self.trail is not None:
+            actor = fields.pop("actor_ref", None)
+            if actor is None and isinstance(fields.get("proposal"), dict):
+                proposal = fields["proposal"]
+                actor = proposal.get("approver_ref") or proposal.get("author_ref")
+            version = fields.pop("policy_version", None)
+            if version is None and isinstance(fields.get("proposal"), dict):
+                version = fields["proposal"].get("policy_version")
+            rec = self.trail.append(kind, actor_ref=actor, policy_version=version, **fields)
+            self.history.append(rec)
+            return rec
         rec = {"seq": len(self.history) + 1, "ts": round(self.clock(), 3), "kind": kind, **fields}
         self.history.append(rec)
         if self.history_path is not None:
@@ -87,6 +109,7 @@ class ApprovalBook:
 
     def suspend(self, actor: Actor, dest_id: str, reason_code: str = "MANUAL") -> dict:
         self._require(actor, (ADMIN_ROLE,))
+        self._ready()
         with self._lock:
             bundle = self.policy()
             if dest_id not in bundle.destinations:
@@ -98,6 +121,7 @@ class ApprovalBook:
 
     def request_resume(self, actor: Actor, dest_id: str, reason: str = "") -> dict:
         self._require(actor, AUTHOR_ROLES)
+        self._ready()
         with self._lock:
             bundle = self.policy()
             if dest_id not in bundle.destinations:
@@ -114,6 +138,7 @@ class ApprovalBook:
 
     def approve(self, pid: int, actor: Actor) -> dict:
         self._require(actor, (ADMIN_ROLE,))
+        self._ready()
         with self._lock:
             proposal = self.proposals.get(pid)
             if proposal is None:
@@ -135,6 +160,7 @@ class ApprovalBook:
 
     def reject(self, pid: int, actor: Actor) -> dict:
         self._require(actor, (ADMIN_ROLE,))
+        self._ready()
         with self._lock:
             proposal = self.proposals.get(pid)
             if proposal is None:

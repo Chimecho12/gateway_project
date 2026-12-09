@@ -49,6 +49,8 @@ WEIGHT_NAMES = ("gpt2", SWAP_MODEL, "gemma3")  # node 묶음에 넣을 수 있�
 MODEL_CHOICES = ("gpt2", "gemma3", "mock")  # 설정 파일의 model 값
 PC_KEEP = ("admin", "issuer")  # 관리 PC 전용(어느 VM 에도 보내지 않음)
 PC_PUBLIC = ("egress/ohttp_key_config.json", "core/policy/policy_bundle.json")  # 정책 서명에 필요한 공개 자료
+TERMINAL_LOGIN_FILE = "login/terminal.env"  # 업무 단말 화면 계정 비밀번호(사람이 화면에 넣는다, n2sf.ps1 clip user|experimenter)
+TERMINAL_LOGIN_ENV = ("N2SF_KC_PW_LAB_USER", "N2SF_KC_PW_LAB_EXPERIMENTER")
 # 코드 묶음(VM 의 ~/n2sf-lab). VM 은 이미지를 받으므로 빌드하지 않는다. compose 파일·덮어쓰기·VM 안 스크립트·붙이는 폴더가 필요하다
 CODE_FILES = ("docker-compose.yml", "Dockerfile", "Dockerfile.node", ".dockerignore", "requirements.txt", "requirements-node.txt",
               "requirements-dlp.txt", "pyproject.toml", "README.md")
@@ -212,6 +214,20 @@ def make_pc_state(master: Path, pc: Path) -> None:
         (pc / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(master / rel, pc / rel)
     (pc / "policy_live").mkdir(parents=True, exist_ok=True)
+    write_terminal_login(master, pc)
+
+
+def write_terminal_login(master: Path, pc: Path) -> None:
+    """업무 단말 화면 로그인 비밀번호(lab-user·lab-experimenter 만)를 관리 PC 에 둔다. 관리자 계정 비밀번호는 옮기지 않는다.
+    term VM 에는 원문 없이 scrypt 대조값(state/terminal/login/accounts.json)만 간다."""
+    env = master / "iam" / "keycloak.env"
+    if not env.is_file():
+        return
+    lines = [line for line in env.read_text(encoding="utf-8").splitlines() if line.split("=", 1)[0] in TERMINAL_LOGIN_ENV]
+    out = pc / TERMINAL_LOGIN_FILE
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    os.chmod(out, 0o600)
 
 
 def base_variants(model: str) -> list[str]:

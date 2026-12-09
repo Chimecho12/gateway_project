@@ -1,8 +1,8 @@
 // control·pathmon 읽기 API 응답 타입. 스키마 파일이 있는 자료는 생성 타입(./generated)을 그대로 쓰고,
 // 여기에는 스키마가 없는 관제·승인·관측 응답만 둔다(w2-dev-b 보고서 (다) 형식). 같은 필드를 다시 정의하지 않는다.
-import type { EmitterStats, PolicyBundle, TelemetryEvent, VerdictRecord } from "./generated";
+import type { AdminAuditRow, EmitterStats, EvidenceExport, PolicyBundle, TelemetryEvent, VerdictRecord } from "./generated";
 
-export type { EmitterStats, VerdictRecord, TelemetryEvent, PolicyBundle };
+export type { AdminAuditRow, EmitterStats, EvidenceExport, VerdictRecord, TelemetryEvent, PolicyBundle };
 
 export type Health = "ok" | "warn" | "bad";
 export type Transport = NonNullable<TelemetryEvent["transport"]>;
@@ -399,4 +399,19 @@ export interface ExperimentsView {
     };
     path_comparison?: { generated_at: number; policy_version: string | null; rows: PathRow[] };
   };
+}
+
+/** GET /v1/audit(control): 관리 조작·조회 기록(FR-LOG-08, GOV-PRV-02). 행은 최근 것부터. */
+export interface AuditView {
+  trail: {
+    trail_version: string;
+    rows: number;
+    legacy_rows: number;
+    head: string;
+    kid: string;
+    broken: string | null;
+    verify: { ok: boolean; reason: string | null; rows: number | null; legacy_rows: number | null; head: string | null };
+  };
+  count: number;
+  rows: AdminAuditRow[];
 }

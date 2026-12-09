@@ -39,6 +39,8 @@ class Reply:
     latency_ms: float | None = None  # 게이트웨이 안 처리 시간
     model_id: str | None = None  # 반입 검증을 통과한 응답의 노드 처리 증거에 적힌 모델 ID
     experimental: bool = False
+    label: dict | None = None  # 반입 라벨(FR-VER-09, 요청 등급 상속·하향 금지). PASS 응답만
+    template: str | None = None  # 이번 요청의 템플릿 ID
 
 
 class MissingToken(RuntimeError):
@@ -69,14 +71,19 @@ class Terminal:
         self.token = token if token is not None else access_token("experimenter" if experimenter else "user")  # 없으면 여기서 끝낸다
         self.documents = load_documents(state)
         self.client = ManifestClient(load_catalog(state), self.documents, load_signing_key(state / "keys" / f"{user_id}.json"))
+        self.last_template: str | None = None
 
     def question(self, text: str, docs: list[str] | tuple[str, ...] = (), declare: str | None = "O", model: str = config.EXT_MODEL,
-                 doc_grades: dict[str, str] | None = None) -> dict:
-        """직접 질문 한 건(자유 입력 + 선택한 자료). 자료가 있으면 TPL-QA-DOC-01, 없으면 TPL-FREE-01.
+                 doc_grades: dict[str, str] | None = None, template: str | None = None, slots: dict[str, str] | None = None) -> dict:
+        """직접 질문 한 건(자유 입력 + 선택한 자료). template 을 주지 않으면 자료가 있으면 TPL-QA-DOC-01, 없으면 TPL-FREE-01.
 
-        doc_grades 를 주면 자료마다 그 표지 등급을 신고하고, 없으면 O 로 신고한다(lab.terminal.ask 의 동작).
-        판정(등급 계산)은 게이트웨이와 dlp-svc 가 한다. 단말은 신고만 한다."""
-        builder = self.client.request("TPL-QA-DOC-01" if docs else "TPL-FREE-01", "sess-" + uuid.uuid4().hex[:12], model=model)
+        slots 는 템플릿 칸 값(예: TPL-SUMMARY-01 의 length·lang). doc_grades 를 주면 자료마다 그 표지 등급을 신고하고,
+        없으면 O 로 신고한다(lab.terminal.ask 의 동작). 판정(등급 계산)은 게이트웨이와 dlp-svc 가 한다. 단말은 신고만 한다."""
+        chosen = template or ("TPL-QA-DOC-01" if docs else "TPL-FREE-01")
+        builder = self.client.request(chosen, "sess-" + uuid.uuid4().hex[:12], model=model)
+        self.last_template = chosen
+        for name, value in (slots or {}).items():
+            builder.slot(name, value)
         claims = [declare or "O"]
         for doc_id in docs:
             if doc_id not in self.documents:
@@ -97,4 +104,5 @@ class Terminal:
         stages = [s for s in n.get("stages") or [] if isinstance(s, dict)]
         return Reply(r.status_code, n.get("action", "BLOCK"), n.get("codes", []), n.get("aggregate_grade"), n.get("notices", []), n.get("explain", []),
                      content, n.get("transport"), n.get("evidence_check"), n.get("turn_ref"), stages, n.get("request_ref"), n.get("latency_ms"),
-                     n.get("model_id"), bool(n.get("experimental")))
+                     n.get("model_id"), bool(n.get("experimental")), n.get("label") if isinstance(n.get("label"), dict) else None,
+                     self.last_template)

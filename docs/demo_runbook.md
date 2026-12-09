@@ -25,7 +25,7 @@ bash scripts/observe.sh local                   # (선택) O01·O01+·FR-TST-05 
 | 경로 관제(관리망, 승인·시험 관측 포함) | http://127.0.0.1:8087/ui/pathctl/ | 관리자(n2sf-admin) |
 | 경로 관제(경계 VM 내부, 읽기만) | http://127.0.0.1:8086/ui/pathctl/ | 없음("토큰 없이 보기") |
 | 실시간 관제 | http://127.0.0.1:8086/ui/pathctl/#/live (읽기만), http://127.0.0.1:8087/ui/pathctl/#/live (관리자, 재개 승인 링크 포함) | 8086 없음, 8087 관리자 |
-| 업무 단말 화면(termui) | http://127.0.0.1:8090/ | 단말 사용자 토큰 파일(아래 1-1절) |
+| 업무 단말 화면(termui) | http://127.0.0.1:8090/ | 단말 토큰 파일과 화면 로그인(lab-user·lab-experimenter, 아래 1-1절) |
 
 관리자 토큰(시험 발급자, 한 시간). 승인은 재개 요청을 쓴 계정과 다른 관리자가 해야 하므로 두 개를 받아 둔다. 토큰은 호스트(관리 쪽)에서만 발급한다. 단말에는 발급자 열쇠가 없고, 단말 시나리오는 스크립트가 실행 때 넘겨 준 `N2SF_TOKEN` 만 쓴다(R2-H1).
 
@@ -86,17 +86,23 @@ docker 모드에서는 control 만 호스트 127.0.0.1:8087 로 열린다(contro
 bash scripts/local_up.sh                         # 8090 termui 도 함께 뜬다(.run/termui.pid)
 # 단말 사용자 토큰을 호스트에서 발급해 토큰 파일에 넣는다. 값은 화면·로그에 찍지 않고 파이프로만 넘긴다.
 python -m lab.tools.token token --role user --ttl 3600 | python -m lab.terminal.termui put-token --out .run/ui/token.json
+# 화면 로그인 비밀번호(provision 이 무작위로 만든 lab-user 비밀번호)를 클립보드로만 옮긴다(Windows Git Bash 의 clip)
+grep '^N2SF_KC_PW_LAB_USER=' state/iam/keycloak.env | cut -d= -f2- | tr -d '\n' | clip
 ```
 
-- termui 는 요청마다 토큰 파일을 다시 읽는다. 토큰이 끝나면 화면에 "토큰 없음·만료, PC 에서 다시 넣으세요"가 보이고, 위 마지막 줄을 다시 하면 재기동 없이 이어진다.
-- 실험자 토큰(평문 경로 선택)이 필요하면 `--role experimenter` 로 받아 `put-token --kind experimenter` 로 같은 파일에 더한다. 넣지 않으면 화면에 전송 방식 선택이 없다.
+- 화면 위쪽 "로그인" 칸에서 계정 `lab-user` 를 고르고 비밀번호 칸에 붙여 넣은 뒤 [로그인]을 누른다(FR-OPS-07). 비밀번호는 Keycloak 계정과 같은 값이고, 단말 상태에는 원문 없이 scrypt 대조값(`state/terminal/login/accounts.json`)만 있다. 로그인하지 않으면 [보내기]가 눌리지 않는다.
+- 로컬·Docker·VM 은 시험 발급자 모드다. 단말에는 발급자 열쇠가 없으므로(R2-H1) 로그인이 맞으면 관리 PC(호스트)가 넣은 토큰 파일의 그 계정 칸(user·experimenter) 토큰을 서버 쪽 세션에 둔다. 브라우저에는 세션 쿠키(HttpOnly, SameSite=Strict, Path=/api)만 간다.
+- Keycloak 모드: termui 를 `N2SF_LOGIN_URL=<렐름>/protocol/openid-connect/token` 으로 띄우면 화면 로그인이 그 자리에서 Keycloak 비밀번호 부여로 토큰을 받고 만료 30초 전에 갱신 토큰으로 바꾼다(관리자 계정은 거부). `bash scripts/iam_check.sh` 가 이 경로를 단말 망 안에서 확인한다.
+- termui 는 로그인·갱신 때 토큰 파일을 다시 읽는다. 토큰이 끝나면 화면에 "토큰 없음·만료, PC 에서 다시 넣으세요"가 보이고, 위 토큰 줄을 다시 한 뒤 다시 로그인하면 재기동 없이 이어진다.
+- 실험자(평문 경로 선택)는 `--role experimenter` 로 받아 `put-token --kind experimenter` 로 같은 파일에 더한 뒤 화면에서 `lab-experimenter`(비밀번호 `N2SF_KC_PW_LAB_EXPERIMENTER`)로 로그인한다. 실험자로 로그인하지 않으면 화면에 전송 방식 선택이 없다.
+- 템플릿: 화면의 "템플릿"에서 자동(자료가 있으면 자료 근거 질의응답, 없으면 자유 질문) 또는 자유 질문·자료 근거 질의응답·자료 요약(분량·언어 칸은 정해진 값만)을 고른다. 결과 카드는 PASS 응답에 반입 라벨(요청 등급 상속, 하향 금지, FR-VER-09)을 보인다.
 - 단말에는 발급자 열쇠가 없다(R2-H1). 토큰 파일은 `{"user": "<JWT>", "experimenter": "<JWT>"}` 형식이고 `put-token` 이 권한 0640 으로 원자적으로 쓴다.
 
 화면 배치
 
 | 창 | 주소 | 보일 것 |
 |---|---|---|
-| 업무 단말 | http://127.0.0.1:8090/ | 질문 입력, 시연용 자료 첨부(표지 등급), 등급 선언, 목적지, 진행 표시, 결과 카드(판정·코드 설명·모델 응답·걸린 시간), 지난 질의(그 탭에서만) |
+| 업무 단말 | http://127.0.0.1:8090/ | 로그인, 질문 입력, 템플릿, 시연용 자료 첨부(표지 등급), 등급 선언, 목적지, 진행 표시, 결과 카드(판정·코드 설명·모델 응답·반입 라벨·걸린 시간), 지난 질의(그 탭에서만) |
 | 실시간 관제 | http://127.0.0.1:8086/ui/pathctl/#/live ("토큰 없이 보기") 또는 8087(관리자 토큰) | 새 요청이 맨 위에 강조, 가장 최근 요청의 지난 단계·멈춘 단계 색, 코드와 설명, OHTTP 여부, 목적지 상태(정지 사유), 최근 1분 요청·차단·보류 수 |
 
 실시간 관제는 1초마다 순번 이후 바뀐 요청만 읽는다(`/v1/pathmon/live?since=&epoch=`). 다른 탭은 흐름도·요청 2초, 판정·규칙 3초 주기이고 바뀐 것이 없으면 304 로 본문 없이 답한다. 관제 수신이 실패하면 "연결 끊김" 배너가 뜬다. 이것은 화면이 관제 정보를 못 받는 것이며 판정 경로와는 무관하다. 관리자 토큰으로 8087 을 열면 재개 승인 대기 링크(위험·통제 탭)가 보인다.
@@ -140,7 +146,8 @@ mkdir -p "$N2SF_UI_SOCK_DIR"
 python -m lab.tools.token token --role user --issuer-state .run/docker_check/state/issuer --ttl 3600 \
   | python -m lab.terminal.termui put-token --out "$N2SF_UI_SOCK_DIR/token.json"
 docker compose -f docker-compose.yml --profile termui up -d --wait terminal_ui terminal_ui_gate
-# 업무 단말 http://127.0.0.1:8090/ , 실시간 관제 http://127.0.0.1:8087/ui/pathctl/#/live (관리자 토큰)
+# 업무 단말 http://127.0.0.1:8090/ (로그인 비밀번호: .run/docker_check/state/iam/keycloak.env 의 N2SF_KC_PW_LAB_USER)
+# 실시간 관제 http://127.0.0.1:8087/ui/pathctl/#/live (관리자 토큰)
 bash scripts/docker_check.sh --down               # termui 두 컨테이너와 ui_net·ui_edge 도 함께 내린다
 ```
 

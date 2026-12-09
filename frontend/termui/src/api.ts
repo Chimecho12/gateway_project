@@ -1,12 +1,39 @@
-// 업무 단말 화면의 HTTP 경로. 같은 단말의 termui 서버(/api/info, /api/ask)만 부른다.
+// 업무 단말 화면의 HTTP 경로. 같은 단말의 termui 서버(/api/info, /api/login, /api/logout, /api/ask)만 부른다.
 // 질문은 termui 서버가 기존 Terminal 클라이언트로 게이트웨이에 보낸다(이 화면이 게이트웨이나 노드를 직접 부르지 않는다).
+// 로그인은 계정·비밀번호를 termui 서버에 보내고, 서버가 토큰을 서버 쪽 세션에만 둔다. 화면은 토큰을 받지 않고
+// 세션 쿠키(HttpOnly, SameSite=Strict, Path=/api)만 같은 출처로 주고받는다(credentials: same-origin).
 // 응답은 JSON 으로만 읽고, 모델 응답은 화면에서 텍스트로만 보인다(HTML 로 해석하지 않는다).
 
 export type Declare = "O" | "S" | "C" | "none";
 
+export interface SessionView {
+  state: "ok" | "none";
+  account: string | null;
+  expires_at: number | null;
+  experimenter: boolean;
+}
+
+export interface TemplateInfo {
+  id: string;
+  title: string;
+  docs: "none" | "required";
+  slots: { name: string; values: string[] }[];
+}
+
+/** 반입 라벨(FR-VER-09): 응답 등급은 요청 등급을 그대로 잇는다(하향 금지). PASS 응답에만 있다. */
+export interface ResponseLabel {
+  grade: "O" | "S" | "C";
+  basis: string;
+  floor_after: string | null;
+  turn_ref: string | null;
+}
+
 export interface TermInfo {
   terminal: string | null;
   token: { state: "ok" | "missing" | "expired" | "invalid"; expires_at: number | null };
+  login: { mode: "keycloak" | "test-issuer"; accounts: string[] };
+  session: SessionView;
+  templates: TemplateInfo[];
   experimenter: boolean;
   destinations: { model: string; label: string }[];
   documents: { doc_id: string; title: string; grade: "O" | "S" | "C" | null }[];
@@ -40,6 +67,8 @@ export interface Answer {
   ohttp: boolean;
   experimental: boolean;
   evidence_check: string | null;
+  label: ResponseLabel | null;
+  template: string | null;
 }
 
 export interface Question {
@@ -48,6 +77,8 @@ export interface Question {
   declare: Declare;
   model: string;
   transport: string;
+  template?: string;
+  slots?: Record<string, string>;
 }
 
 export class TermError extends Error {
@@ -63,12 +94,18 @@ export class TermError extends Error {
   get tokenProblem(): boolean {
     return this.code.startsWith("token_");
   }
+
+  get loginProblem(): boolean {
+    return this.code === "login_required";
+  }
 }
 
-async function call<T>(path: "/api/info" | "/api/ask", init?: RequestInit): Promise<T> {
+type ApiPath = "/api/info" | "/api/ask" | "/api/login" | "/api/logout";
+
+async function call<T>(path: ApiPath, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { ...init, credentials: "omit", cache: "no-store", redirect: "error" });
+    res = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "error" });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
     throw new TermError(0, "network", "업무 단말 화면 서버에 닿지 않는다");
@@ -96,10 +133,23 @@ export function getInfo(signal?: AbortSignal): Promise<TermInfo> {
   return call<TermInfo>("/api/info", { headers: { accept: "application/json" }, signal });
 }
 
-export function ask(q: Question): Promise<Answer> {
-  return call<Answer>("/api/ask", {
+function post<T>(path: ApiPath, body: unknown): Promise<T> {
+  return call<T>(path, {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
-    body: JSON.stringify(q),
+    body: JSON.stringify(body),
   });
+}
+
+export function ask(q: Question): Promise<Answer> {
+  return post<Answer>("/api/ask", q);
+}
+
+/** 비밀번호는 이 요청 본문으로만 보내고 화면 상태에 남기지 않는다(호출한 쪽이 입력값을 바로 지운다). */
+export function login(account: string, password: string): Promise<{ session: SessionView }> {
+  return post<{ session: SessionView }>("/api/login", { account, password });
+}
+
+export function logout(): Promise<{ session: SessionView }> {
+  return post<{ session: SessionView }>("/api/logout", {});
 }

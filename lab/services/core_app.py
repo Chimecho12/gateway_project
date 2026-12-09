@@ -11,10 +11,13 @@
                                    서명된 실험 정책 current_certificate 와 실험자 역할이 모두 있을 때만, 아니면 B-IDN)
   GET  /v1/verdicts                판정 기록 목록. limit, action, code, dest_id, path_mode, since
   GET  /v1/verdicts/{request_ref}  판정 기록 단건
+  GET  /v1/evidence                증적 집계(FR-LOG-07): 통제 ID 별 건수·처리별·코드별 건수·최근 사례(request_ref·시각·위치)·기록 위치.
+                                   since, until, recent. 색인만 쓰고 원문·봉인 행 내용은 담지 않는다
   GET  /v1/codes                   판정 코드 사전(DR-SCH-10)
   GET  /healthz
 
-판정 기록 읽기는 control 이 서명한 읽기 위임 주장(x-n2sf-delegation, backend.common.delegation)만 받는다(R2-L3).
+판정 기록·증적 읽기는 control 이 서명한 읽기 위임 주장(x-n2sf-delegation, backend.common.delegation)만 받는다(R2-L3).
+응답 본문 n2sf.label 은 반입 라벨(FR-VER-09, 요청 등급 상속·하향 금지, PASS 만)이다. 기존 칸은 그대로 둔다.
 관리자의 bearer 토큰은 core 로 오지 않으며 와도 쓰지 않는다.
 본문 상한(R2-M5): 공용 BodyLimit(512KiB)이 Content-Length·스트림 길이를 보고 413 으로 끊는다. /v1/chat/completions 는
 토큰을 본문보다 먼저 검증하고, 토큰이 맞지 않으면 본문을 읽지 않은 채 B-AUT 로 기록한다.
@@ -144,6 +147,13 @@ async def verdict(request_ref: str):
     return record
 
 
+@app.get("/v1/evidence", dependencies=[Depends(require_delegation)])
+async def evidence(since: float | None = None, until: float | None = None, recent: int = 5):
+    assert runtime is not None
+    summary = await asyncio.to_thread(runtime.store.evidence, since=since, until=until, recent=recent)
+    return {"record_version": RECORD_VERSION, **summary}
+
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
     assert runtime is not None
@@ -177,6 +187,7 @@ async def chat(request: Request):
         "policy_version": record["policy_version"],
         "scope_version": record["scope_version"],
         "turn_ref": decision.certificate.cert_hash if (outcome.action == "PASS" and decision.certificate) else None,
+        "label": record["response_label"] if outcome.action == "PASS" else None,
         "latency_ms": round((time.perf_counter() - started) * 1000, 3),
     }
     body = {"n2sf": n2sf}

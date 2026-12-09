@@ -8,6 +8,12 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
 시각, nonce)을 서명해 x-n2sf-delegation 헤더로만 보낸다(R2-L3, backend.common.delegation).
 시험 관측(실험자 전용, 실제 운영에서는 볼 수 없음)은 따로 둔다. 본문 상한은 공용 512KiB(R2-M5), 자동 문서는 끈다(R2-L5).
 
+조작·조회 기록(FR-LOG-08, GOV-PRV-02): 정지·재개 요청·승인·거절, 정책 판 적재(관측), 권한 없는 관리 요청, 판정 기록 조회·단건 열람,
+요청 추적 열람, 증적 내보내기, 조작 기록 열람을 control 데이터 폴더의 추가 전용 HMAC 사슬(admin_audit.jsonl,
+키 keys/audit_hmac.json CTL-AUDIT-01, backend.common.audit_trail)에 남긴다. 같은 관리자가 같은 조건으로 1분 안에 다시 조회하면
+(화면의 주기 새로 고침) 한 번만 남긴다. 기록하지 못하면 조회·내보내기를 하지 않는다(503, 실패 시 닫힘).
+관리 API 정식 경로는 /admin/*(분석서 IF-API-03), /v1/* 는 같은 처리의 별칭이다(화면은 /v1/* 를 쓴다).
+
 엔드포인트
   GET  /v1/policy                              정책 묶음 보기(현재 판, 목적지 실효 상태)
   POST /v1/destinations/{dest_id}/suspend      정지(관리자)
@@ -21,14 +27,22 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
   POST /v1/observations                        호스트 수집기가 시험 관측 기록을 올림
   GET  /v1/observations                        시험 관측(배너 포함)
   GET  /v1/experiments                         관측 시나리오·축소 실험 결과(docs/observation/*.json, 배너 포함, 읽기 전용)
+  GET  /admin/evidence/export (별칭 /v1/evidence/export)  증적 내보내기(FR-LOG-07). format=json|csv, since, until, recent.
+                                               통제 ID 별 건수·확인 상태·최근 사례·기록 위치, 묶음 해시(digest). 내려받기(attachment)
+  GET  /admin/audit (별칭 /v1/audit)            조작·조회 기록(최근 limit 건, kind 로 거르기)과 사슬 검증 결과
   GET  /ui/admin/, /ui/pathctl/                관리 대시보드·경로 관제 화면(frontend/dist 정적 파일, N2SF_UI_DIR)
   GET  /healthz
 """
 from __future__ import annotations
 
+import asyncio
 import base64
+import csv
+import io
 import json
 import os
+import threading
+import time
 from pathlib import Path
 
 import httpx
@@ -37,10 +51,15 @@ from fastapi.responses import JSONResponse, Response
 
 from backend.common import delegation
 from backend.common import http as safe_http
+from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
+from backend.common.audit_trail import AuditTrail, TrailError, open_trail
+from backend.common.canonical import canonical_json, sha256_hex
+from backend.common.codes import CONFIRMED_CONTROLS, CONTROL_TBD, DICTIONARY_VERSION
 from backend.common.conditional import conditional_json
 from backend.common.observation import BANNER
 from backend.common.oidc import ADMIN_ROLE, AuthError, TokenVerifier
 from backend.common.policy import load_bundle
+from backend.common.schema import check as schema_check
 from backend.common.policy_live import BUNDLE_FILE, BundleWatcher, floor_path, status_mark
 from backend.common.service import MAX_BODY_BYTES, make_app
 from backend.common.webui import StaticUI
@@ -56,6 +75,11 @@ _parts: dict = {}
 ui = StaticUI(Path(os.environ["N2SF_UI_DIR"]) if os.environ.get("N2SF_UI_DIR") else None, ("admin", "pathctl"))
 EXPERIMENTS = ("o01", "o01plus", "fr_tst_05", "path_comparison")
 MAX_EXPERIMENT_BYTES = 256 * 1024
+AUDIT_FILE = "admin_audit.jsonl"
+QUERY_DEDUP_SECONDS = 60.0
+EXPORT_VERSION = "1"
+_recent_queries: dict[tuple, float] = {}
+_query_lock = threading.Lock()
 
 
 def experiments_dir() -> Path:
@@ -75,12 +99,14 @@ def parts() -> dict:
         if status_path is None:
             raise RuntimeError("N2SF_POLICY_STATUS_DIR 또는 N2SF_CORE_STATE 가 필요하다")
         resume_key = load_signing_key(state / "keys" / config.RESUME_KEY_FILE)  # 없으면 관리 API 구성 실패(닫는 방향)
+        trail = open_trail(data / AUDIT_FILE, state / "keys" / AUDIT_KEY_FILE)  # 키가 없거나 사슬이 깨졌으면 구성 실패(닫는 방향)
         _parts.update(
             watch=watch,
             verifier=TokenVerifier(oidc_config(state, control=True)),
             actor_key=base64.b64decode(read_json(state / "keys" / "actor_hmac.json")["key"]),
+            trail=trail,
             book=ApprovalBook(policy=watch.current, ring=load_resume_ring(state), status_path=status_path, signer=lambda: resume_key,
-                              history_path=data / "approvals.jsonl", mark=status_mark(data)),
+                              history_path=data / "approvals.jsonl", mark=status_mark(data), trail=trail),
             observations=ObservationStore(data / "observations.jsonl"),
             delegation_key=load_signing_key(state / "keys" / delegation.KEY_FILE),
         )
@@ -93,11 +119,57 @@ def _actor(request: Request) -> Actor:
     return Actor(actor_ref(p["actor_key"], principal.sub), principal.roles)
 
 
+def _trail() -> AuditTrail:
+    trail = parts().get("trail")
+    if trail is None:  # 조작 기록 없이 구성된 앱(시험 일부)은 기록이 필요한 조회를 하지 않는다
+        raise TrailError("조작 기록이 구성되지 않았다")
+    return trail
+
+
+def note_policy() -> None:
+    """운영 중 정책 판이 바뀌었으면(관리 PC 도구가 서명·배포) policy_loaded 한 행을 남긴다(정책 배포의 control 쪽 기록)."""
+    try:
+        b = parts()["watch"].current()
+        trail = _trail()
+        last = trail.rows(kinds=("policy_loaded",), limit=1)
+        if last and last[0].get("bundle_hash") == b.bundle_hash:
+            return
+        trail.append("policy_loaded", policy_version=b.policy_version, issue=b.issue, bundle_hash=b.bundle_hash,
+                     signer_key_id=b.signer_key_id)
+    except (TrailError, OSError, KeyError, ValueError):
+        pass  # 조작이 아닌 관측 기록. 사슬이 깨졌으면 조작·조회가 따로 막힌다
+
+
+def log_query(actor: Actor, event: str, *, dedup: bool = True, **fields) -> JSONResponse | None:
+    """조회·내보내기 기록(GOV-PRV-02). 기록하지 못하면 503 을 돌려준다(호출자는 조회를 하지 않는다)."""
+    key = (actor.ref, event, json.dumps(fields, sort_keys=True, ensure_ascii=False))
+    now = time.monotonic()
+    with _query_lock:
+        if dedup and now - _recent_queries.get(key, -1e9) < QUERY_DEDUP_SECONDS:
+            return None
+        if len(_recent_queries) > 512:
+            _recent_queries.clear()
+        _recent_queries[key] = now
+    try:
+        note_policy()
+        _trail().append(event, actor_ref=actor.ref, policy_version=parts()["watch"].current().policy_version, **fields)
+    except (TrailError, OSError, ValueError, KeyError):
+        with _query_lock:
+            _recent_queries.pop(key, None)
+        return JSONResponse({"error": {"code": "audit_trail", "message": "조회 기록을 남기지 못해 조회하지 않는다"}}, status_code=503)
+    return None
+
+
 def _admin_actor(request: Request) -> tuple[Actor | None, JSONResponse | None]:
-    """관리 API 읽기·시험 관측은 관리자 역할 토큰만(관리망 한정은 망 배치가 맡는다, E07). 실패하면 응답을 돌려준다."""
+    """관리 API 읽기·시험 관측은 관리자 역할 토큰만(관리망 한정은 망 배치가 맡는다, E07). 실패하면 응답을 돌려준다.
+    인증은 됐지만 관리자 역할이 없는 요청은 access_denied 로 기록한다(IF-UI-02 오류 처리)."""
     try:
         actor = _actor(request)
         if ADMIN_ROLE not in actor.roles:
+            try:
+                _trail().append("access_denied", actor_ref=actor.ref, path=request.url.path[:120], reason="role")
+            except (TrailError, OSError, ValueError, KeyError):
+                pass
             raise ApprovalError("role", "관리자 역할이 필요하다", 403)
     except (AuthError, ApprovalError) as exc:
         return None, _err(exc)
@@ -145,6 +217,7 @@ async def policy(request: Request):
 @app.post("/v1/destinations/{dest_id}/suspend")
 async def suspend(dest_id: str, request: Request):
     try:
+        note_policy()
         return parts()["book"].suspend(_actor(request), dest_id, "MANUAL")
     except (AuthError, ApprovalError) as exc:
         return _err(exc)
@@ -206,6 +279,11 @@ async def _core(actor: Actor, path: str, params: dict | None = None, request: Re
     return await _get(config.CORE_URL, target.decode("ascii"), headers={delegation.HEADER: header}, request=request)
 
 
+def _hex64(value: str) -> bool:
+    return len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+@app.get("/admin/records")
 @app.get("/v1/verdicts")
 async def verdicts(request: Request):
     actor, denied = _admin_actor(request)
@@ -213,18 +291,147 @@ async def verdicts(request: Request):
         return denied
     assert actor is not None
     allowed = {"limit", "action", "code", "dest_id", "path_mode", "since"}
-    return await _core(actor, "/v1/verdicts", {k: v for k, v in request.query_params.items() if k in allowed}, request)
+    params = {k: v[:80] for k, v in request.query_params.items() if k in allowed}
+    if (failed := log_query(actor, "verdict_query", filters=params)) is not None:
+        return failed
+    return await _core(actor, "/v1/verdicts", params, request)
 
 
+@app.get("/admin/records/{request_ref}")
 @app.get("/v1/verdicts/{request_ref}")
 async def verdict(request_ref: str, request: Request):
     actor, denied = _admin_actor(request)
     if denied is not None:
         return denied
     assert actor is not None
-    if len(request_ref) != 64 or any(c not in "0123456789abcdef" for c in request_ref):
+    if not _hex64(request_ref):
         return JSONResponse({"error": "bad_ref"}, status_code=400)
+    if (failed := log_query(actor, "verdict_read", request_ref=request_ref)) is not None:
+        return failed
     return await _core(actor, f"/v1/verdicts/{request_ref}")
+
+
+async def _core_data(actor: Actor, path: str, params: dict) -> tuple[int, dict | None]:
+    target = httpx.URL(path, params=params).raw_path
+    header = delegation.issue(parts()["delegation_key"], actor.ref, target)
+    try:
+        async with httpx.AsyncClient(timeout=10.0) as client:
+            r = await safe_http.arequest(client, "GET", f"{config.CORE_URL.rstrip('/')}{target.decode('ascii')}", headers={delegation.HEADER: header})
+        data = r.json()
+    except (httpx.HTTPError, ValueError, safe_http.UnsafeResponse):
+        return 502, None
+    return r.status_code, data if isinstance(data, dict) else None
+
+
+def _float_param(value: str | None) -> float | None:
+    if value is None or value == "":
+        return None
+    number = float(value)
+    if not (0 <= number < 1e11):
+        raise ValueError("범위 밖 시각")
+    return number
+
+
+def build_export(summary: dict, policy_version: str, generated_at: float) -> dict:
+    """core 증적 집계에 통제 ID 확인 상태(NFR-POL-07)를 붙여 내보내기 묶음을 만든다. digest = 묶음(digest 뺀)의 JCS SHA-256."""
+    controls = []
+    for c in summary.get("controls", []):
+        control_id = str(c.get("control_id"))
+        confirmed = control_id in CONFIRMED_CONTROLS
+        scope = CONFIRMED_CONTROLS.get(control_id) or ("통제 없음(전달 허용)" if control_id == "-" else CONTROL_TBD)
+        controls.append({"control_id": control_id, "confirmed": confirmed, "scope": scope, "count": int(c.get("count", 0)),
+                         "by_action": dict(c.get("by_action", {})), "by_code": dict(c.get("by_code", {})),
+                         "recent": [{k: r.get(k) for k in ("request_ref", "ts", "action", "codes", "location")} for r in c.get("recent", [])],
+                         "location": c.get("location") or summary.get("location", {}).get("verdicts")})
+    out = {"export_version": EXPORT_VERSION, "generated_at": round(generated_at, 3), "policy_version": policy_version,
+           "dictionary_version": DICTIONARY_VERSION, "record_version": summary.get("record_version"),
+           "period": {"since": summary.get("since"), "until": summary.get("until")}, "records": int(summary.get("records", 0)),
+           "location": summary.get("location", {}), "controls": controls}
+    out["digest"] = sha256_hex(canonical_json(out))
+    schema_check("evidence_export", out)
+    return out
+
+
+CSV_COLUMNS = ("control_id", "confirmed", "scope", "count", "pass", "block", "hold", "codes", "recent_request_refs", "location")
+
+
+def _cell(value: object) -> str:
+    """CSV 수식 주입 막기(w2 CRT-32): =, +, -, @, 탭, CR 로 시작하는 칸은 앞에 ' 를 붙인다."""
+    text = "" if value is None else str(value)
+    return "'" + text if text[:1] in ("=", "+", "-", "@", "\t", "\r") else text
+
+
+def export_csv(export: dict) -> str:
+    buf = io.StringIO()
+    w = csv.writer(buf, quoting=csv.QUOTE_ALL, lineterminator="\n")
+    w.writerow(CSV_COLUMNS)
+    for c in export["controls"]:
+        actions = c["by_action"]
+        w.writerow([_cell(v) for v in (
+            c["control_id"], "yes" if c["confirmed"] else "no", c["scope"], c["count"], actions.get("PASS", 0), actions.get("BLOCK", 0),
+            actions.get("HOLD", 0), ";".join(f"{k}:{v}" for k, v in sorted(c["by_code"].items())),
+            ";".join(f"{r['request_ref']}@{r['location'] or '-'}" for r in c["recent"]), c["location"])])
+    w.writerow([_cell(v) for v in ("# digest", export["digest"], f"export_version {export['export_version']}", export["records"],
+                                   "", "", "", "", "", export["policy_version"])])
+    return buf.getvalue()
+
+
+@app.get("/admin/evidence/export")
+@app.get("/v1/evidence/export")
+async def evidence_export(request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    q = request.query_params
+    fmt = q.get("format", "json")
+    try:
+        since, until = _float_param(q.get("since")), _float_param(q.get("until"))
+        recent = int(q.get("recent", "5"))
+        if fmt not in ("json", "csv") or not 0 <= recent <= 20:
+            raise ValueError
+    except ValueError:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    params = {k: v for k, v in {"since": since, "until": until, "recent": recent}.items() if v is not None}
+    status, summary = await _core_data(actor, "/v1/evidence", params)
+    if status != 200 or summary is None:
+        return JSONResponse({"error": "upstream_unavailable"}, status_code=502)
+    policy_version = parts()["watch"].current().policy_version
+    export = build_export(summary, policy_version, time.time())
+    payload = export_csv(export) if fmt == "csv" else json.dumps(export, ensure_ascii=False, indent=1)
+    digest = sha256_hex(payload.encode("utf-8"))
+    if (failed := log_query(actor, "evidence_export", dedup=False, format=fmt, since=since, until=until, records=export["records"],
+                            export_digest=export["digest"], file_sha256=digest)) is not None:
+        return failed
+    name = f"n2sf-evidence-{time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())}.{fmt}"
+    media = "text/csv; charset=utf-8" if fmt == "csv" else "application/json"
+    return Response(payload.encode("utf-8"), media_type=media, headers={
+        "content-disposition": f'attachment; filename="{name}"', "x-n2sf-export-sha256": digest, "cache-control": "no-store"})
+
+
+@app.get("/admin/audit")
+@app.get("/v1/audit")
+async def audit_view(request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    q = request.query_params
+    try:
+        limit = int(q.get("limit", "100"))
+        if not 1 <= limit <= 500:
+            raise ValueError
+    except ValueError:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    kind = q.get("kind")
+    if kind is not None and (len(kind) > 64 or not kind.replace("_", "").isalnum()):
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    if (failed := log_query(actor, "audit_view", limit=limit, filter_kind=kind)) is not None:
+        return failed
+    trail = _trail()
+    check = await asyncio.to_thread(trail.verify)
+    rows = trail.rows(kinds=(kind,) if kind else None, limit=limit)
+    return conditional_json(request, {"trail": {**trail.stats(), "verify": check}, "count": len(rows), "rows": list(reversed(rows))}, 200)
 
 
 PATHMON_VIEWS = ("flow", "requests", "ohttp", "rules", "actions", "alerts", "delivery", "live")
@@ -258,10 +465,14 @@ async def pathmon_view(view: str, request: Request):
 
 @app.get("/v1/pathmon/requests/{request_ref}")
 async def pathmon_trace(request_ref: str, request: Request):
-    if (denied := _admin(request)) is not None:
+    actor, denied = _admin_actor(request)
+    if denied is not None:
         return denied
-    if len(request_ref) != 64 or any(c not in "0123456789abcdef" for c in request_ref) or not config.PATHMON_URL:
+    assert actor is not None
+    if not _hex64(request_ref) or not config.PATHMON_URL:
         return JSONResponse({"error": "bad_ref"}, status_code=400)
+    if (failed := log_query(actor, "trace_read", request_ref=request_ref)) is not None:
+        return failed
     return await _get(config.PATHMON_URL, f"/v1/requests/{request_ref}")
 
 

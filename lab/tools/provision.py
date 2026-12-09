@@ -1,7 +1,8 @@
 """프로비저닝: 열쇠를 만들고, 자료를 등급 등록부에 올리고, 기준집·문구 지문 색인·정책 묶음을 만들어 영역별 폴더에 나눠 담는다.
 
 영역마다 자기 일에 필요한 열쇠만 받는다(NFR-SEC-03 키 분리). 시험 열쇠는 실행 때마다 새로 만들고 저장소에 넣지 않는다.
-  core     : 기관 확인서 키(서명), 공용 경계 키(기관 공용 자료, 외부용 확인서 서명), 기관 HMAC 키, 등록부·자료, 카탈로그,
+  core     : 기관 확인서 키(서명), 공용 경계 키(기관 공용 자료, 외부용 확인서 서명), 기관 HMAC 키(키 ID HMAC-01, GOV-PRV-01),
+             등록부·자료, 카탈로그,
              정책 묶음(서명본)과 검증용 공개키(정책·노드 증거·분류자·카탈로그·사용자), 시험 발급자 JWKS,
              저장소 열쇠(keys/store_key.json, 판정 기록·확인서 보관 AES-256-GCM, R1-M13),
              control 위임 공개키 링(rings/control_delegation.json, R2-L3)
@@ -9,14 +10,17 @@
   egress   : 외부 노드의 OHTTP 공개 키 설정, 정책 묶음(서명본)과 정책 검증 공개키, 공용 경계 공개키 링
   node     : 외부 노드의 OHTTP 비밀키, 노드 증거 키, 공용 경계 공개키 링(기관 확인서 공개키는 받지 않는다)
   node_int : 내부 노드의 노드 증거 키, 기관 확인서 공개키
-  terminal : 카탈로그(공개), 사용자 선언 서명 키, 자료 사본. 발급자 열쇠는 두지 않는다(R2-H1, 토큰은 실행 때 넘긴다)
+  terminal : 카탈로그(공개), 사용자 선언 서명 키, 자료 사본. 발급자 열쇠는 두지 않는다(R2-H1, 토큰은 실행 때 넘긴다).
+             업무 단말 화면 로그인 대조값(login/accounts.json, 시험 발급자 모드에서 lab-user·lab-experimenter 비밀번호의 scrypt 값,
+             비밀번호 원문은 없음, FR-OPS-07)
   issuer   : 시험 발급자 비밀 JWK(실제 Keycloak 을 대신하는 실습용). 호스트·관리 쪽에만 남기고 어느 컨테이너·단말 VM 에도 붙이지 않는다
   admin    : 정책 묶음 서명 키(POL-ADMIN-01)와 마지막 발행 번호(policy_issue.json). 호스트 관리자 도구(lab.tools.policy)만 쓰고
-             어느 컨테이너에도 붙이지 않는다(R2-M4)
+             어느 컨테이너에도 붙이지 않는다(R2-M4). 관리 PC 조작 기록 키(keys/audit_hmac.json, ADM-AUDIT-01, FR-LOG-08)
   pathmon  : 정책 묶음(서명본)과 정책 검증 공개키, 재개 검증 공개키 링, OHTTP 공개 키 설정(상태 화면용)
   control  : 정책 묶음(서명본)과 정책 검증 공개키, 재개 전용 서명 키(keys/resume_signing.json, POL-RESUME-01, R2-M4),
              시험 발급자 JWKS, 행위자 참조용 HMAC 키,
-             위임 서명 키(keys/delegation_signing.json, CTL-DELEG-01, core 로 보내는 읽기 위임 주장, R2-L3)
+             위임 서명 키(keys/delegation_signing.json, CTL-DELEG-01, core 로 보내는 읽기 위임 주장, R2-L3),
+             조작·조회 기록 키(keys/audit_hmac.json, CTL-AUDIT-01, 추가 전용 기록의 HMAC 사슬, FR-LOG-08·GOV-PRV-02)
   iam      : Keycloak 렐름 가져오기 때 주입할 lab 계정 비밀번호(keycloak.env, 무작위). keycloak 컨테이너의 환경 파일로만 쓴다(R1-L3)
   runtime/<서비스> : 재전송 장부 쓰기 폴더(core·egress·pathmon·node·node_int, R2-L1). 열쇠 없음
 비밀 열쇠의 배포 위치는 KEY_PLACEMENT 표가 정본이고 시험(KS01)이 이 표와 실제 폴더를 맞춰 본다.
@@ -39,9 +43,12 @@ from pathlib import Path
 
 from backend.catalog.store import CatalogStore
 from backend.common import delegation
+from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
+from backend.common.audit_trail import TrailKey
 from backend.common.canonical import derive_key, sha256_hex
 from backend.common.grade import Grade
 from backend.common.policy import RESUME_KEY_ID, finalize_source, sign_bundle
+from backend.common.refs import DEFAULT_KID as HMAC_KID
 from backend.common.sealed import StoreKey
 from backend.common.signing import SigningKey, sign_object
 from backend.common.text import normalize_content
@@ -51,6 +58,7 @@ from backend.gateway.core.labels.registry import RegistryStore
 from backend.ohttp.capsule import generate_keypair, key_config
 from lab import config
 from lab.store import load_signing_key, read_json, write_json
+from lab.terminal.login import ACCOUNTS_FILE, TERMINAL_ACCOUNTS, make_verifier
 from lab.tools import issuer
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -66,6 +74,7 @@ KEY_PLACEMENT = {
     "keys/core_to_egress.json": ("core", "egress"),
     f"keys/{delegation.KEY_FILE}": ("control",),
     "keys/actor_hmac.json": ("control",),
+    f"keys/{AUDIT_KEY_FILE}": ("control", "admin"),
     "keys/dlp_hmac.json": ("dlp",),
     "ohttp_private.json": ("node",),
     "evidence_signing.json": ("node", "node_int"),
@@ -160,7 +169,7 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
         (core / "documents" / f"{doc_id}.txt").write_text(d["content"], encoding="utf-8")
     write_json(core / "keys" / "inst_cert_signing.json", inst_cert.to_record())
     write_json(core / "keys" / config.SHARED_BOUNDARY_KEY_FILE, boundary.to_record())
-    write_json(core / "keys" / "hmac_key.json", {"key": b64(hmac_master)})
+    write_json(core / "keys" / "hmac_key.json", {"kid": HMAC_KID, "key": b64(hmac_master)})
     write_json(core / "keys" / config.STORE_KEY_FILE, store_key.to_record())
     write_json(core / "rings" / delegation.RING_FILE, [deleg.verify_key().to_record()])
     write_json(core / "rings" / "catalog_admin.json", [catalog_admin.verify_key().to_record()])
@@ -220,14 +229,20 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     write_json(control / "oidc" / "config.json", {"issuer": issuer.ISSUER, "audience": issuer.AUDIENCE, "algorithms": [issuer.ALGORITHM], "allowed_roles": ["n2sf-user", "n2sf-admin"]})
     write_json(control / "keys" / "actor_hmac.json", {"key": b64(os.urandom(32))})
     write_json(control / "keys" / delegation.KEY_FILE, deleg.to_record())
+    write_json(control / "keys" / AUDIT_KEY_FILE, TrailKey.generate("CTL-AUDIT-01").to_record())
     (out / "relay").mkdir(parents=True)
     write_json(out / "issuer" / issuer.KEY_FILE, issuer_private)
     write_json(out / "admin" / "keys" / "policy_signing.json", policy_admin.to_record())
     write_json(out / "admin" / config.POLICY_ISSUE_FILE, {"issue": bundle["issue"]})
+    write_json(out / "admin" / "keys" / AUDIT_KEY_FILE, TrailKey.generate("ADM-AUDIT-01").to_record())
     iam = out / "iam"
     iam.mkdir(parents=True, exist_ok=True)
-    lines = [f"{env}={secrets.token_urlsafe(24)}" for env in KEYCLOAK_PASSWORD_ENV.values()]
+    passwords = {account: secrets.token_urlsafe(24) for account in KEYCLOAK_PASSWORD_ENV}
+    lines = [f"{env}={passwords[account]}" for account, env in KEYCLOAK_PASSWORD_ENV.items()]
     (iam / "keycloak.env").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    # 업무 단말 화면 로그인(시험 발급자 모드): Keycloak 과 같은 계정·비밀번호의 대조값만 단말에 둔다(원문 없음)
+    write_json(out / "terminal" / ACCOUNTS_FILE, {"accounts": {account: {"kind": kind, "verifier": make_verifier(passwords[account])}
+                                                              for account, kind in TERMINAL_ACCOUNTS.items()}})
     for live in ("policy_live", "policy_status", "obs", "control_data"):
         (out / live).mkdir(parents=True, exist_ok=True)
     for service in RUNTIME_SERVICES:  # 재전송 장부 쓰기 폴더(R2-L1)
