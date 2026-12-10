@@ -17,7 +17,7 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   up | down         켜기(gw → relay → node → term1 → term2) | 끄기(반대 순서)
   status            VM 별 컨테이너 상태·건강, 모델, 운영 중 정책
   logs <VM> [서비스] [-Tail N]
-  check             건강·관리망 접속·단말→core 도달·격리 빠른 확인
+  check             건강·관리망 접속·단말→core 도달·격리 빠른 확인(단말 간 차단 E04 포함)
   regress           22건 회귀(합계: 22 일치, 0 불일치)
   token [-Hours N] [-Clip]   단말 화면 토큰을 term1 에, 관리자 A·B 토큰을 파일로(-Clip: 클립보드에 하나씩)
   ui [-Stop] [-NoBrowser] [-Hidden]   단말 화면 전달(SSH 유닉스 소켓 전달)과 브라우저
@@ -27,6 +27,12 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   path2 <on|off>    경로 ② 실험(OHTTP 단독 정책 + node 확인서 없는 요청 처리)
   policy-draft [판 ...]    관리자 A 로 정책 초안만 만든다(기본 판 + 주어진 판). 승인은 관리 대시보드에서 관리자 B 가 한다
   policy-sign <초안 번호>   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인·서명해 gw 로 보낸다
+  terminal <isolate|release|end_session|refresh_list|notice|revoke_cert|allow> <term1|term2> [공지 문구]
+                    단말 제어(격리·해제 등): 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → 단말 에이전트가 받아 적용
+  terminal wait <term1|term2> <base|isolate> | terminal status   단말 방화벽 적용 확인
+  terminal probe <term1|term2> <base|isolate>   그 단말에서 core·에이전트 수신·다른 단말에 닿는지(프로필별 기대값)
+  terminal-draft <동작> <term1|term2> [공지]  관리자 A 로 단말 초안만(승인은 대시보드 단말 화면에서 관리자 B)
+  terminal-sign <초안 번호>   두 관리자가 작성·승인한 단말 초안(T0001 등)을 PC 에서 확인·서명해 gw 로 보낸다
   wait <suspended|active> [목적지]   목적지 상태가 바뀔 때까지 기다림(최대 60초)
   resume [목적지]   자동 정지된 목적지를 관리자 A 요청 → 관리자 B 승인으로 재개(화면이 기본, 이것은 예비)
   reset             공격 끄기, 경로 ② 끄기, 정지 상태면 안내
@@ -34,7 +40,7 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|risk|admin|policy> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드, 정책·초안 승인)
+  open <term|live|risk|admin|policy|terminals> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안)
 정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)은
 관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
@@ -355,6 +361,123 @@ function Send-ApprovedPolicy([string]$id) {
   $rc = Copy-ToVm "gw" @($file) "n2sf-policy-incoming.json"
   if ($rc -ne 0) { return $rc }
   return (Invoke-Vm "gw" "$VmSh policy-put ~/n2sf-policy-incoming.json")
+}
+# ---------------------------------------------------------------- 단말 제어(FR-OPS-05, FR-ICN-04): 초안 → 2인 승인 → PC 서명 → gw
+# 단말 정책도 정책 묶음과 같은 길이다(결정 4): control 에 초안(관리자 A) → 승인(관리자 B, 승인서 서명) → PC 가 승인서 확인 뒤
+# 정책 서명 열쇠(pc-state 에만)로 서명 → gw 의 운영 중 단말 정책 폴더. 단말 에이전트가 pull 해 서명·발행 번호를 확인한 뒤
+# 그 VM 의 단말 방화벽 적용기(n2sf-term-fw)가 격리·기준 프로필을 건다. control 에는 단말 ID 원값이 아닌 참조값만 간다
+$TermIds = @{ "term1" = "TERM-LAB-001"; "term2" = "TERM-LAB-002" }
+$TermActions = @("isolate", "release", "allow", "end_session", "refresh_list", "notice", "revoke_cert")
+function Submit-TerminalDraft([string]$action, [string]$vm, [string]$notice) {
+  Need-PcState
+  $ref = @(Get-ToolOutput @("lab.tools.vm_bundle", "terminal-ref", "--pc-state", (To-Posix $PcState), "--terminal", $TermIds[$vm]))
+  if ($script:LastRc -ne 0 -or $ref.Count -lt 1) { Bad "단말 참조값을 찾지 못했다($vm, build 를 다시 한다)"; return "" }
+  $body = @{ action = $action; reason = "n2sf.ps1 terminal $action $vm"; origin = "tool" }
+  if ($notice) { $body.notice = $notice }
+  $t = Get-Tokens "admin-author" 300
+  $r = Invoke-Api "POST" "/admin/terminals/$($ref[-1])/actions" $t.'admin-author' $body
+  $t = $null
+  if ($r.status -ne 201) { Bad "control 이 단말 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
+  return "$($r.data.draft.draft_id)"
+}
+function Send-ApprovedTerminal([string]$id) {
+  # 승인된 단말 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw
+  if ($id -notmatch '^T[0-9]{4,8}$') { Bad "단말 초안 번호 형식이 아니다: $id"; return 2 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "GET" "/admin/terminal-drafts/$id" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "control 에서 단말 초안 $id 을 받지 못했다: $($r.status) $($r.text)"; return 3 }
+  $dir = Join-Path $PcState "terminal_drafts"
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $draftFile = Join-Path $dir "$id.json"
+  [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "terminal-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+  if ($rc -ne 0) { return $rc }
+  $file = Join-Path $PcState "terminal_policy_live\terminal_policy.json"
+  $rc = Copy-ToVm "gw" @($file) "n2sf-terminal-policy-incoming.json"
+  if ($rc -ne 0) { return $rc }
+  return (Invoke-Vm "gw" "$VmSh terminal-policy-put ~/n2sf-terminal-policy-incoming.json")
+}
+function Cmd-Terminal {
+  # terminal <동작> <term1|term2> [공지 문구]   시험용 자동 2인 승인(관리자 A 작성 → 관리자 B 승인) → PC 서명 → gw
+  # terminal wait <term1|term2> <base|isolate>  그 단말이 서명 단말 정책을 받아 그 프로필을 걸고 보고할 때까지(최대 90초)
+  # terminal status                             두 단말의 적용기·에이전트 상태
+  # terminal probe <term1|term2> <base|isolate>  그 단말 컨테이너에서 core·에이전트 수신·다른 단말에 닿는지(프로필별 기대값과 비교)
+  $use = "사용: terminal <isolate|release|allow|end_session|refresh_list|notice|revoke_cert> <term1|term2> [공지 문구] | terminal wait <term1|term2> <base|isolate> | terminal probe <term1|term2> <base|isolate> | terminal status"
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "probe") {
+    if ($Rest.Count -lt 3 -or -not $TermIds.ContainsKey($Rest[1]) -or $Rest[2] -notin @("base", "isolate")) { Die $use 2 }
+    $vm = $Rest[1]
+    $other = "10.10.1.22"; $otherName = "term2"
+    if ($vm -eq "term2") { $other = "10.10.1.21"; $otherName = "term1" }
+    $core = ($Rest[2] -eq "base")
+    $what = "기준 프로필: core·에이전트 수신만 닿고 다른 단말은 막힘"
+    if (-not $core) { $what = "격리 프로필: 에이전트 수신(관리 보고)만 닿고 core 도 막힘" }
+    Step "$vm 단말 컨테이너에서 연결 시험($what)"
+    $script:Problems = 0
+    Check-Probe $vm "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $core);
+      "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); $other = @("$otherName 직접 연결(단말 간 차단, E04)", $false) })
+    if ($script:Problems -eq 0) { return 0 }
+    return 1
+  }
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "status") {
+    $bad = 0
+    foreach ($vm in @("term1", "term2")) {
+      Step "$vm($($TermIds[$vm])) 단말 방화벽 적용기·에이전트"
+      $rc = Invoke-Vm $vm "$VmSh fw"
+      if ($rc -ne 0) { Bad "$vm 의 적용기 상태가 없거나 오류다(logs $vm, VM 안 journalctl -u n2sf-term-fw)"; $bad++ }
+    }
+    if ($bad -gt 0) { return 1 }
+    return 0
+  }
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "wait") {
+    if ($Rest.Count -lt 3 -or -not $TermIds.ContainsKey($Rest[1]) -or $Rest[2] -notin @("base", "isolate")) { Die $use 2 }
+    Step "$($Rest[1]) 이 $($Rest[2]) 프로필을 걸 때까지 기다림"
+    $rc = Invoke-Vm $Rest[1] "$VmSh fw-wait $($Rest[2])"
+    if ($rc -ne 0) { Bad "$($Rest[1]) 이 90초 안에 $($Rest[2]) 프로필을 보고하지 않았다(terminal status 로 본다)"; return 1 }
+    Ok "$($Rest[1]): $($Rest[2]) 프로필 적용·보고"
+    return 0
+  }
+  if ($Rest.Count -lt 2 -or $Rest[0] -notin $TermActions -or -not $TermIds.ContainsKey($Rest[1])) { Die $use 2 }
+  Need-Docker
+  $action = $Rest[0]; $vm = $Rest[1]
+  $notice = ""
+  if ($Rest.Count -ge 3) { $notice = (@($Rest[2..($Rest.Count - 1)]) -join " ") }
+  if ($action -eq "notice" -and -not $notice) { Die "notice 에는 공지 문구가 필요하다" 2 }
+  Step "단말 제어 $action → $vm($($TermIds[$vm])): 초안(관리자 A) → 승인(관리자 B) → PC 서명 → gw"
+  $id = Submit-TerminalDraft $action $vm $notice
+  if (-not $id) { return 3 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "POST" "/admin/terminal-drafts/$id/approve" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "단말 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  단말 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  $rc = Send-ApprovedTerminal $id
+  if ($rc -ne 0) { return $rc }
+  Ok "단말 초안 $id 을 서명해 gw 로 보냈다. $vm 의 에이전트가 다음 보고 주기에 받아 적용한다(terminal wait $vm, terminal status)"
+  return 0
+}
+function Cmd-TerminalDraft {
+  # 관리자 A 로 단말 초안만(승인 대기). 관리자 B 가 관리 대시보드(단말)에서 승인한 뒤 terminal-sign 으로 서명·배포한다
+  if ($Rest.Count -lt 2 -or $Rest[0] -notin $TermActions -or -not $TermIds.ContainsKey($Rest[1])) {
+    Die "사용: terminal-draft <isolate|release|allow|end_session|refresh_list|notice|revoke_cert> <term1|term2> [공지 문구]" 2
+  }
+  Need-Docker
+  $notice = ""
+  if ($Rest.Count -ge 3) { $notice = (@($Rest[2..($Rest.Count - 1)]) -join " ") }
+  Step "단말 초안 만들기(관리자 A): $($Rest[0]) → $($Rest[1])"
+  $id = Submit-TerminalDraft $Rest[0] $Rest[1] $notice
+  if (-not $id) { return 3 }
+  Ok "단말 초안 $id 을 만들었다(승인 대기). 관리자 B 가 대시보드(단말)에서 승인한 뒤: terminal-sign $id"
+  return 0
+}
+function Cmd-TerminalSign {
+  if ($Rest.Count -lt 1) { Die "사용: terminal-sign <단말 초안 번호, 예: T0002>" 2 }
+  Need-Docker
+  Step "단말 초안 $($Rest[0]) 확인·서명(PC) → gw"
+  $rc = Send-ApprovedTerminal $Rest[0]
+  if ($rc -ne 0) { return $rc }
+  Ok "단말 초안 $($Rest[0]) 을 서명해 gw 로 보냈다(대시보드 단말 화면에서 '배포됨' 확인)"
+  return 0
 }
 function Set-Mode([string]$target, [string]$mode, [switch]$Quiet) {
   return (Invoke-Vm $target "$VmSh ctl $target mode $mode" -Quiet:$Quiet)
@@ -773,7 +896,11 @@ function Cmd-Check {
   Step "term1 → core 단말 수신·에이전트 수신, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
   Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
     "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
-    "10.20.1.20" = @("릴레이", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false) })
+    "10.20.1.20" = @("릴레이", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false);
+    "10.10.1.22" = @("term2 직접 연결(단말 간 차단, E04)", $false) })
+  Step "term2 → core 단말 수신·에이전트 수신, 단말 간 차단(term2 의 단말 컨테이너에서)"
+  Check-Probe "term2" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
+    "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.10.1.21" = @("term1 직접 연결(단말 간 차단, E04)", $false) })
   Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 → 외부 AI 노드)"
   Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이", $true) })
   Check-Probe "relay" "relay" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 → 외부 AI 노드", $true) })
@@ -1208,7 +1335,8 @@ function Cmd-Model {
 function Cmd-Open {
   # 시연 화면을 기본 브라우저의 새 탭으로 연다(주소는 설정의 control_url·ui_port 에서. 실제 VM 과 리허설 모의가 같은 명령)
   $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "risk" = "$ControlUrl/ui/pathctl/#/risk";
-                       "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy" }
+                       "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy";
+                       "terminals" = "$ControlUrl/ui/admin/#/terminals" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
   $u = $pages[$Rest[0].ToLower()]
   if ($NoBrowser) { Say "주소: $u"; return 0 }
@@ -1270,6 +1398,9 @@ try {
     "path2" { $code = Cmd-Path2 }
     "policy-draft" { $code = Cmd-PolicyDraft }
     "policy-sign" { $code = Cmd-PolicySign }
+    "terminal" { $code = Cmd-Terminal }
+    "terminal-draft" { $code = Cmd-TerminalDraft }
+    "terminal-sign" { $code = Cmd-TerminalSign }
     "resume" { $code = Cmd-Resume }
     "wait" { $code = Cmd-Wait }
     "reset" { $code = Cmd-Reset }

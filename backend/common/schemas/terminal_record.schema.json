@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:n2sf:terminal:record:1",
+  "$id": "urn:n2sf:terminal:record:2",
   "title": "단말 상태 등록부 항목(TerminalRegistry, FR-ICN-01·02)",
-  "description": "에이전트 수신이 보고를 받을 때마다 단말마다 한 파일(<terminal_ref>.json)로 원자적으로 바꿔 쓰는 마지막 상태. core 는 요청마다 이 파일을 읽어 서명 정책(terminals: 강제 여부, heartbeat 시한, 기대 규칙 해시)으로 허용·미확인·시한 초과를 판단하고(2단계 posture, B-DEV), control 의 /admin/terminals 가 목록으로 보인다. 단말 ID 원값은 없고 기관 HMAC 참조값(terminal_ref, 키 ID ref_kid)만 있다. cert_sha256 은 보고에 쓴 단말 인증서의 지문으로, 요청 인증서와 같은지 맞대 보는 데만 쓰고 화면·기록에는 내지 않는다.",
+  "description": "에이전트 수신이 보고를 받을 때마다 단말마다 한 파일(<terminal_ref>.json)로 원자적으로 바꿔 쓰는 마지막 상태. core 는 요청마다 이 파일을 읽어 서명 정책(terminals: 강제 여부, heartbeat 시한, 기대 규칙 해시)으로 허용·미확인·시한 초과를 판단하고(2단계 posture, B-DEV), control 의 /admin/terminals 가 목록으로 보인다. 단말 ID 원값은 없고 기관 HMAC 참조값(terminal_ref, 키 ID ref_kid)만 있다. cert_sha256 은 보고에 쓴 단말 인증서의 지문으로, 요청 인증서와 같은지 맞대 보는 데만 쓰고 화면·기록에는 내지 않는다. 판 2(D5): 에이전트가 적용한 서명 단말 정책의 발행 번호(policy_issue), 적용한 프로필(applied_profile: base 또는 isolate), 집행 방식(enforcer: nft = 적용기가 nftables 로 건 것을 확인, sim = 적용기 없이 모의, none = 확인 못 함)을 더했다. 판 1 항목도 그대로 읽는다(새 칸 없음).",
   "type": "object",
   "additionalProperties": false,
   "required": ["record_version", "terminal_ref", "ref_kid", "received_at", "seq", "report_sha256", "rules_sha256", "rule_count", "profile_id",
                "self_check", "agent_version", "collector", "os", "cert_sha256"],
   "properties": {
-    "record_version": {"const": "1"},
+    "record_version": {"enum": ["1", "2"]},
     "terminal_ref": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "ref_kid": {"type": "string", "minLength": 1, "maxLength": 32},
     "received_at": {"type": "number", "minimum": 0, "description": "수신 쪽(gw) 시계의 받은 시각(heartbeat)"},
@@ -21,6 +21,9 @@
     "agent_version": {"type": "string", "maxLength": 32},
     "collector": {"type": "string", "maxLength": 32},
     "os": {"type": "string", "maxLength": 128},
-    "cert_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+    "cert_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "policy_issue": {"type": ["integer", "null"], "minimum": 1, "description": "판 2: 에이전트가 확인·적용한 서명 단말 정책 발행 번호(없으면 null)"},
+    "applied_profile": {"enum": ["base", "isolate", null], "description": "판 2: 에이전트가 건 방화벽 프로필"},
+    "enforcer": {"enum": ["nft", "sim", "none", null], "description": "판 2: nft(적용기가 nftables 로 건 것을 확인), sim(적용기 없는 모의), none(적용기 상태를 확인하지 못함)"}
   }
 }

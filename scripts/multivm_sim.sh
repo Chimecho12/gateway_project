@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 다중 VM 모의(실제 VM 이 아님). VM 하나를 compose 프로젝트 하나로 흉내 낸다: n2sf-sim-gw, -term, -relay, -node.
+# 다중 VM 모의(실제 VM 이 아님). VM 하나를 compose 프로젝트 하나로 흉내 낸다: n2sf-sim-gw, -term, -term2, -relay, -node.
+#   (term2 는 term 과 같은 덮어쓰기에 deploy/vm/sim/term2.env: 주소 10.10.1.22, 단말 상태 terminal2·agent2 = TERM-LAB-002)
 #   각 프로젝트는 docker-compose.yml + deploy/vm/<vm>/compose.override.yml(그대로) + deploy/vm/sim/<vm>.yml(macvlan → 브리지)
 #   + --env-file deploy/vm/<vm>/.env.example + deploy/vm/sim/<vm>.env(상태 폴더) 로 띄운다.
 #   VM 사이 망은 원래 구성의 대역·고정 IP 를 흉내 낸 internal 브리지다: n2sf-sim-pub 10.10.1.0/24, -ext 10.20.1.0/24,
@@ -7,6 +8,7 @@
 #   상태는 관리 PC 역할의 master 에서 lab.tools.vm_state 로 VM 별로 나눠, 각 프로젝트에는 그 VM 이 받는 폴더만 붙인다.
 # 확인: VM 별 열쇠 배치(다른 VM 열쇠 없음, 단말 인증서 열쇠는 term 에만·서버 인증서 열쇠는 gw 에만·시험 CA 열쇠는 관리 PC 에만),
 #       마운트 출처, 망 격리 probe, 단말 사슬(term 의 모의 에이전트 → gw 업무망 에이전트 수신 보고, 그 수신에 관리 경로 없음), 모의 위 회귀 22건,
+#       단말 제어(D5: 단말 간 차단 E04 양방향, term-2 격리·해제 E01, term-1 규칙 삭제 → B-DEV → 다시 걸기 E02),
 #       guard.nft 문법(nft -c -f)과 gw 호스트 모의(NET_ADMIN 컨테이너, deploy/vm/sim/guard.yml)에 실제 적용한 뒤 허용·금지 흐름 probe.
 # 사용: bash scripts/multivm_sim.sh   (비대화식. 끝나면 만든 프로젝트·망·상태를 모두 지운다. n2sf-nettools:local 이미지는 캐시로 남긴다)
 # 중단된 검증 정리: bash scripts/multivm_sim.sh --down
@@ -19,7 +21,7 @@ fi
 export PYTHON
 PY="$PYTHON"
 WORK=.run/multivm_sim
-VMS="gw term relay node"
+VMS="gw term term2 relay node"
 NETS="n2sf-sim-pub:10.10.1.0/24 n2sf-sim-ext:10.20.1.0/24 n2sf-sim-cloud:10.30.1.0/24 n2sf-sim-mgmt:192.168.60.0/24 n2sf-sim-nat:10.0.2.0/24 n2sf-sim-new:10.40.1.0/24"
 GUARD="docker compose -p n2sf-sim-guard -f deploy/vm/sim/guard.yml"
 FAIL=0
@@ -29,7 +31,8 @@ elapsed() { echo "$(( $(date +%s) - T0 ))s"; }
 source scripts/check_cleanup.sh
 CONTAINER_FILTER='name=^/n2sf-sim-'
 NETWORK_FILTER='name=^n2sf-sim-'
-vmdc() { echo "docker compose -p n2sf-sim-$1 -f docker-compose.yml -f deploy/vm/$1/compose.override.yml -f deploy/vm/sim/$1.yml --env-file deploy/vm/$1/.env.example --env-file deploy/vm/sim/$1.env"; }
+# term2 는 term 의 덮어쓰기·모의 망을 같이 쓰고 환경만 deploy/vm/sim/term2.env(주소·단말 상태 폴더)
+vmdc() { local d="$1"; [ "$1" = term2 ] && d=term; echo "docker compose -p n2sf-sim-$1 -f docker-compose.yml -f deploy/vm/$d/compose.override.yml -f deploy/vm/sim/$d.yml --env-file deploy/vm/$d/.env.example --env-file deploy/vm/sim/$1.env"; }
 declare -A CID GID  # [vm/서비스] → 컨테이너 ID, [모의 서비스] → 컨테이너 ID. compose ps 는 한 번에 수 초라 기동 뒤 한 번만 읽는다
 load_ids() { local vm="$1" line; while IFS='=' read -r svc id; do [ -n "$svc" ] && CID[$vm/$svc]=$id; done < <($(vmdc "$vm") ps --format '{{.Service}}={{.ID}}' 2>/dev/null); }
 cid() { echo "${CID[$1/$2]:-}"; }
@@ -119,6 +122,7 @@ import os
 names = {'policy_signing.json', 'issuer_key.json', 'ca.key'} | {
   'gw': {'ohttp_private.json', 'user-001.json', 'device.key', 'noagent.key'},
   'term': {'store_key.json', 'resume_signing.json', 'ohttp_private.json', 'evidence_signing.json', 'server.key', 'terminal_ref.json'},
+  'term2': {'store_key.json', 'resume_signing.json', 'ohttp_private.json', 'evidence_signing.json', 'server.key', 'terminal_ref.json', 'noagent.key'},
   'relay': {'store_key.json', 'ohttp_private.json', 'user-001.json', 'resume_signing.json', 'evidence_signing.json',
             'server.key', 'device.key', 'noagent.key', 'terminal_ref.json'},
   'node': {'store_key.json', 'user-001.json', 'resume_signing.json', 'inst_cert_signing.json',
@@ -179,6 +183,38 @@ rc=$?
 echo "$out" | tail -1 | sed 's/^/  /'
 grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
 step "모의 위 suite.sh docker 22건 ($(elapsed))" "$rc"
+
+# 5b) 단말 제어(D5, FR-OPS-05·FR-ICN-04·07): term-1·term-2 의 단말 방화벽 적용기(모의: NET_ADMIN 컨테이너 terminal_fw)가 건 nft 규칙
+#     E04 단말 간 직접 연결 막힘(양방향) → E01 term-2 격리(관리망 control 초안·2인 승인 → 관리 PC 서명 → gw) → term-2 막힘·term-1 PASS
+#     → 해제 → E02 term-1 규칙 삭제 → 변조 감지 B-DEV → 다시 걸기 → PASS
+TERM2_ID=$(cid term2 terminal); AGENT2_ID=$(cid term2 terminal_agent)
+TCTL() { "$PY" -m lab.tools.terminal_ctl "$@" --state "$WORK/master" --live "$WORK/vms/gw/terminal_policy_live" --control-url http://127.0.0.1:18087; }
+tsend_vm() {  # tsend_vm <단말 컨테이너> <시나리오> [단말 ID]: 관리 PC(호스트)에서 그 단말에 결속한 토큰으로 한 건(기대 판정이면 0)
+  ( eval "$("$PY" -m lab.tools.token env --issuer-state "$WORK/master/issuer" --ttl 120 --terminal-id "${3:-TERM-LAB-001}")"
+    docker exec -e N2SF_TOKEN -e N2SF_TOKEN_EXPERIMENTER -e N2SF_ATTACK_RESULTS=- "$1" python3 -m lab.terminal.attack send "$2" >/dev/null 2>&1 )
+}
+docker exec "$AGENT_ID" python -m lab.agent wait --profile base --timeout 60 >/dev/null \
+  && docker exec "$AGENT2_ID" python -m lab.agent wait --profile base --timeout 60 >/dev/null
+step "term-1·term-2 적용기가 기준 프로필(단말 간 차단)을 걸고 각 에이전트가 그 상태를 보고(TERM-LAB-001·002)" $?
+pm "$TERM_ID" "E04: term-1 → term-2 직접 연결 막힘(core·에이전트 수신은 닿음)" 10.10.1.22=막힘 10.10.1.22:22=막힘 10.10.1.10:8088=닿음 10.10.1.12:8089=닿음
+pm "$TERM2_ID" "E04: term-2 → term-1 직접 연결 막힘(core·에이전트 수신은 닿음)" 10.10.1.21=막힘 10.10.1.21:22=막힘 10.10.1.10:8088=닿음 10.10.1.12:8089=닿음
+tsend_vm "$TERM2_ID" OK TERM-LAB-002; step "term-2(TERM-LAB-002 단말 인증서) 정상 요청 → PASS" $?
+TCTL act isolate --terminal TERM-LAB-002 --reason "multivm_sim E01" | sed 's/^/  /'
+step "term-2 격리: 관리망 control 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명 → gw 운영 중 단말 정책(발행 2)" "${PIPESTATUS[0]}"
+docker exec "$AGENT2_ID" python -m lab.agent wait --profile isolate --issue 2 --timeout 60 >/dev/null
+step "term-2 에이전트가 서명 단말 정책(발행 2)을 pull·확인하고 격리 프로필 적용" $?
+pm "$TERM2_ID" "E01: 격리된 term-2 → core 막힘, 에이전트 수신만 닿음" 10.10.1.10:8088=막힘 10.10.1.12:8089=닿음
+docker exec "$AGENT_ID" python -m lab.agent wait --profile base --issue 2 --timeout 60 >/dev/null; step "term-1 은 같은 정책(발행 2)에서 기준 프로필 그대로" $?
+tsend_vm "$TERM_ID" OK; step "E01: term-2 격리 중 term-1 정상 요청 → PASS" $?
+TCTL act release --terminal TERM-LAB-002 --reason "multivm_sim E01 해제" | sed 's/^/  /'
+docker exec "$AGENT2_ID" python -m lab.agent wait --profile base --issue 3 --timeout 60 >/dev/null; step "term-2 격리 해제(발행 3) → 기준 프로필 복귀" $?
+pm "$TERM2_ID" "해제 뒤 term-2 → core 닿음, term-1 은 계속 막힘" 10.10.1.10:8088=닿음 10.10.1.21=막힘
+docker exec "$(cid term terminal_fw)" nft delete table inet n2sf_term; step "E02: term-1 단말 방화벽 규칙 지우기(nft delete table)" $?
+docker exec "$AGENT_ID" python -m lab.agent wait --profile base --unsynced --timeout 30 >/dev/null; step "term-1 적용기 변조 감지 → 에이전트 불일치 보고" $?
+tsend_vm "$TERM_ID" DV03; step "E02: 규칙이 바뀐 term-1 → B-DEV" $?
+docker exec "$AGENT_ID" python -m lab.agent ctl resync --wait >/dev/null && docker exec "$AGENT_ID" python -m lab.agent wait --profile base --timeout 60 >/dev/null
+step "다시 걸기(ctl resync) → term-1 기준 프로필 재적용" $?
+tsend_vm "$TERM_ID" OK; step "E02 복구: term-1 정상 요청 → PASS" $?
 
 # 6) guard.nft: 문법 검사와 gw 호스트 모의(gwhost)에 실제 적용. 규칙 파일은 저장소의 것을 표준 입력으로 넘긴다
 wait "$GUARD_UP"; step "gw 호스트 모의(n2sf-sim-guard: gwhost·상대들) 기동" "$(cat "$WORK/up_guard.rc" 2>/dev/null || echo 1)"

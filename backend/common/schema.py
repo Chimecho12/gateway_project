@@ -31,6 +31,9 @@ FILES = {
     "policy_draft": "policy_draft.schema.json",  # FR-OPS-03, GOV-POL-02
     "terminal_report": "terminal_report.schema.json",  # IF-API-02, FR-ICN-02
     "terminal_record": "terminal_record.schema.json",  # FR-ICN-01·02 단말 상태 등록부
+    "terminal_policy": "terminal_policy.schema.json",  # FR-OPS-05 서명 단말 정책
+    "terminal_approval": "terminal_approval.schema.json",  # FR-OPS-05, GOV-POL-01 단말 제어 승인서
+    "terminal_draft": "terminal_draft.schema.json",  # FR-OPS-05 단말 제어 초안 요약
 }
 
 

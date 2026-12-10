@@ -23,7 +23,7 @@ from .canonical import hash_obj
 from .filelock import atomic_write
 from .schema import check as schema_check
 
-RECORD_VERSION = "1"
+RECORD_VERSION = "2"  # 판 2(D5): policy_issue·applied_profile·enforcer. 판 1 항목도 읽는다
 POSTURE_VERSION = "1"
 STATES = ("allowed", "unknown", "stale", "isolated")
 PROFILE_FILE = Path(__file__).resolve().parents[2] / "config" / "terminal" / "profile.json"
@@ -134,14 +134,19 @@ class RegistryFolder:
         return out
 
 
-def evaluate(record: dict | None, settings: TerminalSettings, now: float, cert_sha256: str | None = None) -> dict:
-    """요청 시점 단말 상태(posture). 이 값의 해시가 내부 확인서 device_posture_hash 다(FR-ICN-03)."""
+def evaluate(record: dict | None, settings: TerminalSettings, now: float, cert_sha256: str | None = None,
+             policy_entry: dict | None = None) -> dict:
+    """요청 시점 단말 상태(posture). 이 값의 해시가 내부 확인서 device_posture_hash 다(FR-ICN-03).
+    policy_entry: 서명 단말 정책(FR-OPS-05)의 그 단말 항목. 격리·인증서 폐기면 보고와 상관없이 isolated(강제 설정과 상관없이 B-DEV)."""
     base = {"posture_version": POSTURE_VERSION, "reported_at": None, "report_sha256": None, "rules_sha256": None,
             "profile_id": None, "self_check": None}
+    if record is not None:
+        base.update(reported_at=round(float(record["received_at"]), 3), report_sha256=record["report_sha256"],
+                    rules_sha256=record["rules_sha256"], profile_id=record["profile_id"], self_check=record["self_check"])
+    if policy_entry is not None and (policy_entry.get("cert_revoked") or policy_entry.get("state") == "isolated"):
+        return {**base, "state": "isolated", "reason": "policy_revoked" if policy_entry.get("cert_revoked") else "policy_isolated"}
     if record is None:
         return {**base, "state": "unknown", "reason": "no_report"}
-    base.update(reported_at=round(float(record["received_at"]), 3), report_sha256=record["report_sha256"],
-                rules_sha256=record["rules_sha256"], profile_id=record["profile_id"], self_check=record["self_check"])
     if cert_sha256 is not None and record["cert_sha256"] != cert_sha256:
         return {**base, "state": "unknown", "reason": "cert_mismatch"}
     if now - float(record["received_at"]) > settings.heartbeat_ttl_seconds:

@@ -5,6 +5,8 @@
 #   → [단말 화면 L1·L2: termui 가 커밋돼 있을 때만] → attack R01 → send R01(D-DRF) → wait suspended → send APV(B-APV)
 #   → resume(관리자 A 요청 → 관리자 B 승인) → send OK(PASS) → observe relay(암호문만) → attack off
 #   → 정책 초안(관리자 A, policy-draft) → 자기 승인 403 → 관리자 B 승인(대시보드 승인 API) → policy-sign(PC 확인·서명 → gw) → 배포됨
+#   → 단말 제어(D5): 두 단말 적용기 기준 프로필(term1 ↔ term2 막힘, check 에 포함) → terminal isolate term2(2인 승인 → PC 서명 → gw)
+#     → term2 격리 프로필(core 막힘)·term1 PASS → terminal release term2 → term2 기준 프로필(core 닿음)
 #   → reset(기본 판, 자동 2인 승인) → down → 정리
 #   (중간에 model mock → send OK → model gpt2 로 열쇠를 바꾸지 않는 모델 바꾸기를 한 번 오간다. GPT-2 로 돌 때만.
 #    Gemma 3 가중치(lab/models/hf/gemma-3-270m-it, 해시 일치)가 PC 에 있으면 node 메모리를 3072m 로 두고 model gemma3 로 바꿔
@@ -203,7 +205,7 @@ pc "up(gw → relay → node → term1 → term2)" up
 pc "status" status
 GPT2=0
 if last_has "모델: gpt2"; then GPT2=1; echo "    node 모델: GPT-2"; else echo "    node 모델: GPT-2 가 아님(가중치 없음 → 모의 모델로 물러남. status 에 표시)"; fi
-pc "check(건강·관리망·term1→core·격리)" check
+pc "check(건강·관리망·term1·term2→core·격리, 단말 간 차단 E04)" check
 pc "regress(모의 위 22건)" regress
 last_has "합계: 22 일치, 0 불일치"; step "regress 합계: 22 일치, 0 불일치" $?
 if [ "$GPT2" = 1 ]; then
@@ -304,6 +306,19 @@ for _ in $(seq 1 20); do
 done
 step "control 정책 초안 ${did:-?} 상태: 배포됨(gw 적재)" "$deployed"
 pc "send OK → PASS(새 판)" send OK
+
+# 7) 단말 제어(D5, FR-OPS-05·FR-ICN-04·07): 단말 정책도 초안(관리자 A) → 승인(관리자 B) → PC 서명 → gw. term2 의 에이전트가
+#    받아 서명·발행 번호를 확인하고 호스트 서비스 n2sf-term-fw 가 격리 프로필을 건다. 해제하면 기준 프로필(단말 간 차단만)로 돌아온다
+pc "terminal status(두 단말 적용기·에이전트: 기준 프로필)" terminal status
+last_has "적용기: 프로필 base" && ! last_has "변조 True"; step "두 단말에 기준 프로필이 걸려 있고 변조 없음" $?
+pc "terminal probe term2 base(E04: term2 → core·에이전트 수신 닿음, term1 직접 연결 막힘)" terminal probe term2 base
+pc "terminal isolate term2(관리자 A 초안 → 관리자 B 승인 → PC 서명 → gw)" terminal isolate term2
+pc "terminal wait term2 isolate(서명 단말 정책 pull·확인 → 격리 프로필)" terminal wait term2 isolate
+pc "terminal probe term2 isolate(E01: 격리된 term2 → core 막힘, 에이전트 수신만 닿음)" terminal probe term2 isolate
+pc "send OK → PASS(term2 격리 중 term1 은 그대로)" send OK
+pc "terminal release term2(격리 해제, 같은 2인 승인 → PC 서명)" terminal release term2
+pc "terminal wait term2 base(기준 프로필 복귀)" terminal wait term2 base
+pc "terminal probe term2 base(해제 뒤 core 닿음, term1 직접 연결은 계속 막힘)" terminal probe term2 base
 pc "reset(공격 끄기, 기본 판: 자동 2인 승인 → PC 서명)" reset
 rm -f "$WORK/api.out"
 if [ "$GPT2" = 1 ] && [ "$GEMMA" = 1 ]; then

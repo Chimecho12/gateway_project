@@ -41,6 +41,7 @@ APPROVAL_KEY_FILE = "policy_approval_signing.json"  # control/keys/
 APPROVAL_RING_FILE = "policy_approval.json"  # control·admin 의 rings/(승인서 검증 공개키)
 CONTROL_URL = os.environ.get("N2SF_CONTROL_URL", "")  # 관리망 control(8087). 수집기가 관측 기록을 올리는 곳
 TERMINAL_ID = os.environ.get("N2SF_TERMINAL_ID", "TERM-LAB-001")
+TERMINAL2_ID = os.environ.get("N2SF_TERMINAL2_ID", "TERM-LAB-002")  # term-2(다중 VM, 단말마다 다른 인증서)
 NOAGENT_TERMINAL_ID = "TERM-LAB-900"  # 에이전트가 없는 시험 단말(인증서·토큰은 정상, B-DEV 시나리오 DV01)
 
 # 단말 사슬(FR-GW-02 mTLS, FR-ICN-01·02 단말 상태). 단말 쪽은 단말 인증서로 core mTLS 수신(8088)에 요청을 보내고,
@@ -52,6 +53,10 @@ DEVICE_CERT = os.environ.get("N2SF_DEVICE_CERT", "device")  # 단말 인증서 �
 DEVICE_MTLS = os.environ.get("N2SF_DEVICE_MTLS", "1") == "1"  # core: 단말 요청에 인증서 필수. 0 은 단위 시험·이전 구성 비교용
 TERMINALS_DIR = os.environ.get("N2SF_TERMINALS_DIR", "/data/terminals")  # 단말 상태 등록부(에이전트 수신만 씀, core·control 은 읽기)
 AGENT_RUNTIME = os.environ.get("N2SF_AGENT_RUNTIME", "/data/runtime")  # 모의 에이전트의 적용 규칙·모드·상태 파일
+# 단말 방화벽 적용기(lab.agent.applier)의 상태 폴더(읽기 전용). 비우면 적용기 없이 모의(enforcer sim, local_up)
+AGENT_FW_DIR = os.environ.get("N2SF_AGENT_FW_DIR", "")
+# 서명 단말 정책(FR-OPS-05) 운영 중 폴더(core·control·에이전트 수신이 읽기, 관리 PC 도구가 씀). 비우면 상태 폴더 policy/ 의 기준 판만
+TERMINAL_POLICY_DIR = os.environ.get("N2SF_TERMINAL_POLICY_DIR", "")
 
 
 def tls_dir() -> Path:

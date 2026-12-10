@@ -1,0 +1,20 @@
+# /etc/systemd/system/n2sf-term-fw.service (term-1·term-2). install-bundle.sh 가 @N2SF_LAB@ 를 배포 폴더로 바꿔 설치한다.
+# 단말 방화벽 적용기(lab/agent/applier.py 의 root 소유 사본, 표준 라이브러리만): 단말 컨테이너(n2sf-lab-terminal-1)의 망
+# 이름공간에 nsenter 로 nftables 규칙(표 inet n2sf_term)을 건다. 기준 프로필은 core·Keycloak·에이전트 수신만 허용(단말 간 차단),
+# 격리 프로필은 에이전트 수신만 허용. 에이전트가 서명 단말 정책을 확인한 뒤 쓴 프로필 이름만 읽는다(규칙 문자열은 받지 않는다).
+[Unit]
+Description=N2SF terminal firewall applier
+After=docker.service
+Wants=docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/lib/n2sf/term-fw.py run --profiles /etc/n2sf/terminal --requests @N2SF_LAB@/state/runtime/agent --status @N2SF_LAB@/state/runtime/fw --container n2sf-lab-terminal-1
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectHome=read-only
+ReadWritePaths=@N2SF_LAB@/state/runtime/fw
+
+[Install]
+WantedBy=multi-user.target

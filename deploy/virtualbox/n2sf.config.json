@@ -8,7 +8,7 @@
   "vms": {
     "gw": {"port": 2231, "role": "gw", "vbox": "n2sf-gw"},
     "term1": {"port": 2232, "role": "term", "vbox": "n2sf-term1", "term_addr": "10.10.1.21"},
-    "term2": {"port": 2233, "role": "term", "vbox": "n2sf-term2", "term_addr": "10.10.1.22"},
+    "term2": {"port": 2233, "role": "term2", "vbox": "n2sf-term2", "term_addr": "10.10.1.22"},
     "relay": {"port": 2234, "role": "relay", "vbox": "n2sf-relay"},
     "node": {"port": 2235, "role": "node", "vbox": "n2sf-node"}
   },

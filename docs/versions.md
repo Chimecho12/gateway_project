@@ -22,6 +22,7 @@
 | Node.js / npm | 22.12 이상(검증 24.21.0) / 검증 11.19.0 | `frontend/package.json` `engines`(node 하한) | MIT / Artistic-2.0 | 화면 빌드·시험(서비스 실행에는 필요 없음) |
 | DeepProve | 미사용 | - | 미사용, 조건 확인 필요 | 노드 증명 후보. 이번 범위에서 쓰지 않음 |
 | osquery | 미사용(결과 형식만 모사) | `lab/agent/collector.py`(collector `osquery-sim`), `backend/common/schemas/terminal_report.schema.json` | 미사용, 조건 확인 필요 | 모의 단말 에이전트(FR-LAB-02)가 osquery 데몬 결과와 같은 모양(name·action snapshot·unixTime·문자열 행)으로 보고한다. osquery 실행 파일은 받지도 넣지도 않는다 |
+| nftables | 기반 이미지(Debian)의 배포판 패키지, 이미지 만들 때 `apt-get`(판 고정 없음, `deploy/vm/sim/Dockerfile.nettools` 와 같음). 실제 VM 은 호스트에 이미 있는 nft | `Dockerfile`(대상 terminal-fw), VM 호스트 | GPL-2.0 | 단말 방화벽 적용기(D5, `lab/agent/applier.py`): 단말 컨테이너 망에 기준·격리 프로필(`inet n2sf_term`)을 한 트랜잭션으로 건다. Docker·다중 VM 모의는 `terminal_fw` 컨테이너(NET_ADMIN 하나), 실제 VM·리허설 모의는 호스트 서비스 `n2sf-term-fw` |
 
 2026-12-04 기준 PyPI의 httpx 최신 안정판은 0.29.0이다(`pip index versions httpx` 로 확인, 패치판 없음). 그래서 판을 올리는 대신 모든 외부·내부 HTTP 호출이 공용 `backend/common/http.py`(safe_http: `Accept-Encoding: identity`, 압축 응답 거절, 응답 크기 상한 4MiB, 시간 제한)를 쓴다. 단말 클라이언트, 공격·운영 도구(ctl·bypass·netcheck), JWKS 받기, pathmon 의 전달 상태 조회도 같다. testkit/scenarios/test_hardening.py HT01 이 그 밖의 파일에서 httpx 를 직접 부르는 코드가 없음을 고정한다. 서비스 입구는 `backend/common/service.py` 의 본문 상한(512KiB, 넘으면 413)을 쓴다. 0.29.0 이후 보안 패치 안정판이 나오면 고정값을 다시 검토한다. [PyPI httpx 릴리스](https://pypi.org/project/httpx/#history)
 

@@ -90,9 +90,11 @@ from backend.common.webui import StaticUI
 from backend.control.approvals import Actor, ApprovalBook, ApprovalError, actor_ref
 from backend.control.observations import ObservationStore
 from backend.control.policy_drafts import DraftBook, PolicyArchive
+from backend.control.terminal_drafts import TerminalDraftBook, TerminalDraftError, suggestions
+from backend.common import terminal_policy as tpol
 from backend.dlp.scope import ScopeError, load_scope
 from lab import config
-from lab.services.runtime import load_resume_ring, oidc_config
+from lab.services.runtime import load_resume_ring, oidc_config, terminal_policy_watcher
 from lab.store import load_ring, load_signing_key, read_json
 
 MAX_UPLOAD = MAX_BODY_BYTES  # 수집기는 200건씩 나눠 올린다
@@ -129,6 +131,8 @@ def parts() -> dict:
             raise RuntimeError("N2SF_POLICY_STATUS_DIR 또는 N2SF_CORE_STATE 가 필요하다")
         resume_key = load_signing_key(state / "keys" / config.RESUME_KEY_FILE)  # 없으면 관리 API 구성 실패(닫는 방향)
         trail = open_trail(data / AUDIT_FILE, state / "keys" / AUDIT_KEY_FILE)  # 키가 없거나 사슬이 깨졌으면 구성 실패(닫는 방향)
+        tpolicy = terminal_policy_watcher(state, approval_ring, data)  # 서명 단말 정책(FR-OPS-05). 없으면 빈 정책(초안은 503)
+        tpolicy_now = tpolicy.current if tpolicy is not None else (lambda: tpol.EMPTY)
         _parts.update(
             watch=watch,
             verifier=TokenVerifier(oidc_config(state, control=True)),
@@ -140,6 +144,8 @@ def parts() -> dict:
             delegation_key=load_signing_key(state / "keys" / delegation.KEY_FILE),
             drafts=DraftBook(policy=watch.current, directory=data / "policy_drafts", signer=lambda: approval_key, trail=trail),
             archive=PolicyArchive(data / "policy_archive", SCOPE_FILE),
+            tpolicy=tpolicy_now,
+            tdrafts=TerminalDraftBook(policy=tpolicy_now, directory=data / "terminal_drafts", signer=lambda: approval_key, trail=trail),
         )
     return _parts
 
@@ -228,7 +234,7 @@ def _err(exc: Exception) -> JSONResponse:
         return JSONResponse({"error": {"code": "auth", "reason": exc.reason}}, status_code=401)
     if isinstance(exc, TrailError):
         return JSONResponse({"error": {"code": "audit_trail", "message": "조작 기록을 남기지 못해 처리하지 않는다"}}, status_code=503)
-    assert isinstance(exc, (ApprovalError, DraftError))
+    assert isinstance(exc, (ApprovalError, DraftError, TerminalDraftError))
     return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=exc.status)
 
 
@@ -745,20 +751,39 @@ async def audit_view(request: Request):
     return conditional_json(request, {"trail": {**trail.stats(), "verify": check}, "count": len(rows), "rows": list(reversed(rows))}, 200)
 
 
-TERMINALS_VIEW_VERSION = "1"
+TERMINALS_VIEW_VERSION = "2"  # 판 2(D5): 서명 단말 정책(격리·공지·적용 발행 번호), 격리 제안, 승인 대기 초안
 
 
-def terminal_rows(folder: Path | None, settings: TerminalSettings, now: float) -> list[dict]:
-    """등록부의 단말마다 지금 시각 기준 상태(core 와 같은 판단, 인증서 대조는 요청 때만). 인증서 지문은 내지 않는다."""
-    rows = []
+def _policy_cols(e: dict | None) -> dict:
+    e = e or {}
+    return {"policy_state": e.get("state", "allowed"), "policy_action": e.get("action"), "policy_draft_id": e.get("draft_id"),
+            "cert_revoked": bool(e.get("cert_revoked")), "notice": e.get("notice"), "sessions_not_before": e.get("sessions_not_before")}
+
+
+def terminal_rows(folder: Path | None, settings: TerminalSettings, now: float, policy: tpol.TerminalPolicy | None = None) -> list[dict]:
+    """등록부의 단말마다 지금 시각 기준 상태(core 와 같은 판단, 인증서 대조는 요청 때만). 인증서 지문은 내지 않는다.
+    서명 단말 정책에 항목만 있고 보고가 없는 단말(격리 뒤 보고가 끊긴 단말 등)도 한 줄로 보인다."""
+    policy = policy or tpol.EMPTY
+    rows, seen = [], set()
     for record in RegistryFolder(folder).all():
-        posture = evaluate(record, settings, now)
+        e = policy.entry(record["terminal_ref"])
+        posture = evaluate(record, settings, now, policy_entry=e)
+        seen.add(record["terminal_ref"])
         rows.append({"terminal_ref": record["terminal_ref"], "ref_kid": record["ref_kid"], "state": posture["state"],
                      "reason": posture["reason"], "compliance": compliance(posture), "received_at": record["received_at"],
                      "age_seconds": round(max(0.0, now - float(record["received_at"])), 1), "seq": record["seq"],
                      "self_check": record["self_check"], "profile_id": record["profile_id"], "rule_count": record["rule_count"],
                      "rules_match": settings.rules_sha256 is None or record["rules_sha256"] == settings.rules_sha256,
-                     "agent_version": record["agent_version"], "collector": record["collector"], "os": record["os"]})
+                     "agent_version": record["agent_version"], "collector": record["collector"], "os": record["os"],
+                     "applied_issue": record.get("policy_issue"), "applied_profile": record.get("applied_profile"),
+                     "enforcer": record.get("enforcer"), **_policy_cols(e)})
+    for ref, e in policy.entries.items():
+        if ref not in seen:
+            posture = evaluate(None, settings, now, policy_entry=e)
+            rows.append({"terminal_ref": ref, "ref_kid": None, "state": posture["state"], "reason": posture["reason"],
+                         "compliance": compliance(posture), "received_at": 0.0, "age_seconds": None, "seq": None, "self_check": None,
+                         "profile_id": None, "rule_count": None, "rules_match": False, "agent_version": None, "collector": None, "os": None,
+                         "applied_issue": None, "applied_profile": None, "enforcer": None, **_policy_cols(e)})
     order = {"allowed": 1, "stale": 0, "unknown": 0, "isolated": 0}
     return sorted(rows, key=lambda r: (order.get(r["state"], 0), -r["received_at"]))
 
@@ -773,15 +798,122 @@ async def terminals(request: Request):
     if (failed := log_query(actor, "terminal_view")) is not None:
         return failed
     settings = parts()["watch"].current().terminal_settings
+    tdrafts = parts()["tdrafts"]
+    policy = parts()["tpolicy"]()
     now = time.time()
     folder = Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None
     try:
-        rows = await asyncio.to_thread(terminal_rows, folder, settings, now)
+        tdrafts.note_loaded()
+        rows = await asyncio.to_thread(terminal_rows, folder, settings, now, policy)
     except OSError:
         return JSONResponse({"error": {"code": "registry", "message": "단말 상태 등록부를 읽지 못했다"}}, status_code=503)
+    except TrailError as exc:
+        return _err(exc)
+    for r in rows:
+        r["pending_draft"] = tdrafts.pending_for(r["terminal_ref"])
     counts = {state: sum(1 for r in rows if r["state"] == state) for state in ("allowed", "unknown", "stale", "isolated")}
+    window = int(policy.advisor.get("window_seconds", tpol.DEFAULT_ADVISOR["window_seconds"]))
+    codes = ",".join(policy.advisor.get("codes", tpol.DEFAULT_ADVISOR["codes"]))
+    status, data = await _core_data(actor, "/v1/terminal-incidents", {"since": str(round(now - window, 3)), "codes": codes})
+    advice = suggestions(policy, (data or {}).get("terminals", []), tdrafts.pending_for) if status == 200 and data else []
     return {"view_version": TERMINALS_VIEW_VERSION, "now": round(now, 3), "settings": settings.view(), "counts": counts, "terminals": rows,
+            "policy": policy.view() if policy.signed_doc is not None else None, "suggestions": advice,
+            "suggestions_error": None if status == 200 else "core_unavailable",
             "note": "보고가 한 번도 없는 단말(에이전트 없음)은 등록부에 없으므로 이 목록에 나오지 않는다. core 는 그런 단말의 요청을 미확인(B-DEV, 차단)으로 판정한다"}
+
+
+def _terminal_draft_id_ok(draft_id: str) -> bool:
+    return 5 <= len(draft_id) <= 9 and draft_id[0] == "T" and draft_id[1:].isdigit()
+
+
+@app.post("/admin/terminals/{terminal_ref}/actions")
+@app.post("/v1/terminals/{terminal_ref}/actions")
+async def terminal_action(terminal_ref: str, request: Request):
+    """고정 동작 초안(FR-OPS-05): {"action": allow|isolate|release|end_session|refresh_list|notice|revoke_cert, "notice", "reason",
+    "origin": dashboard|tool|advisor}. 다른 관리자의 승인과 관리 PC 서명을 거쳐야 적용된다."""
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if not _hex64(terminal_ref):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    try:
+        body = await _json_object(request)
+        action = body.get("action")
+        if action not in tpol.ACTIONS:
+            raise ValueError("동작")
+        notice = body.get("notice")
+        if notice is not None and not isinstance(notice, str):
+            raise ValueError("공지")
+        view = parts()["tdrafts"].create(actor, terminal_ref, action, notice=notice, reason=str(body.get("reason") or "")[:200],
+                                         origin=str(body.get("origin") or "dashboard"))
+        return JSONResponse({"draft": view}, status_code=201)
+    except (TerminalDraftError, TrailError) as exc:
+        return _err(exc)
+    except (ValueError, TypeError):
+        return JSONResponse({"error": {"code": "bad_request", "message": "단말 동작 요청 형식이 틀렸다"}}, status_code=400)
+
+
+@app.get("/admin/terminal-drafts")
+@app.get("/v1/terminal-drafts")
+async def terminal_drafts(request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    try:
+        parts()["tdrafts"].note_loaded()
+        drafts = parts()["tdrafts"].list()
+    except TrailError as exc:
+        return _err(exc)
+    return conditional_json(request, {"drafts": drafts}, 200)
+
+
+@app.get("/admin/terminal-drafts/{draft_id}")
+@app.get("/v1/terminal-drafts/{draft_id}")
+async def terminal_draft(draft_id: str, request: Request):
+    if (denied := _admin(request)) is not None:
+        return denied
+    if not _terminal_draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    try:
+        parts()["tdrafts"].note_loaded()
+        return parts()["tdrafts"].get(draft_id)
+    except (TerminalDraftError, TrailError) as exc:
+        return _err(exc)
+
+
+@app.post("/admin/terminal-drafts/{draft_id}/approve")
+@app.post("/v1/terminal-drafts/{draft_id}/approve")
+async def approve_terminal_draft(draft_id: str, request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if not _terminal_draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    try:
+        parts()["tdrafts"].note_loaded()
+        return {"draft": parts()["tdrafts"].approve(actor, draft_id)}
+    except (TerminalDraftError, TrailError) as exc:
+        return _err(exc)
+
+
+@app.post("/admin/terminal-drafts/{draft_id}/reject")
+@app.post("/v1/terminal-drafts/{draft_id}/reject")
+async def reject_terminal_draft(draft_id: str, request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if not _terminal_draft_id_ok(draft_id):
+        return JSONResponse({"error": "bad_ref"}, status_code=400)
+    try:
+        body = await _json_object(request)
+        return {"draft": parts()["tdrafts"].reject(actor, draft_id, str(body.get("reason") or ""))}
+    except (TerminalDraftError, TrailError) as exc:
+        return _err(exc)
+    except (ValueError, TypeError):
+        return JSONResponse({"error": "bad_request"}, status_code=400)
 
 
 PATHMON_VIEWS = ("flow", "requests", "ohttp", "rules", "actions", "alerts", "delivery", "live")

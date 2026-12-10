@@ -319,7 +319,7 @@ def test_op08_only_control_gate_publishes_and_only_on_loopback_and_mgmt_is_inter
     assert set(ui["networks"]) == {"zone_a", "ui_net"} and "ports" not in ui
     assert set(gate["networks"]) == {"ui_net", "ui_edge"} and "volumes" not in gate and "environment" not in gate
     assert ui["profiles"] == ["termui"] and gate["profiles"] == ["termui"]
-    assert ui["image"] == "n2sf-terminal:local" and ui["build"]["target"] == "terminal"
+    assert ui["image"] == "n2sf-terminal:local" and "build" not in ui and ui["pull_policy"] == "never"  # terminal 이 빌드한 같은 이미지(D5)
     assert ui["environment"]["N2SF_TOKEN_FILE"] == "/run/n2sf-ui/token.json"
     assert any(str(v).endswith(":/run/n2sf-ui") and "N2SF_UI_SOCK_DIR" in str(v) for v in ui["volumes"])
     assert all(":ro" in str(v) for v in ui["volumes"] if "/state" in str(v))

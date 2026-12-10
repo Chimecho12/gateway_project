@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Docker Compose 실검증(단일 PC). 새 상태 폴더로 처음부터 띄워 회귀 22건·공격 22건·경로표·관리 화면을 확인하고 정리한다.
 #   provision → docker compose build → up -d --wait → 건강·하드닝·단말 사슬 확인 → suite.sh docker(22) → attacks.sh docker(22)
-#   → path_table.sh docker(불일치 0) → control 화면(127.0.0.1:8087)·판정 기록 API(관리자 토큰) → 검증 자원 정리
+#   → path_table.sh docker(불일치 0) → control 화면(127.0.0.1:8087)·판정 기록 API(관리자 토큰)
+#   → 단말 제어(격리 E01·변조 E02·단말 간 차단 E04, 2인 승인·관리 PC 서명 단말 정책) → 검증 자원 정리
 # 사용: bash scripts/docker_check.sh            (Git Bash 또는 Linux, 비대화식)
 #       N2SF_KEEP_UP=1 bash scripts/docker_check.sh   검증 뒤 내리지 않고 남겨 둔다(화면 찍기용. 끝나면 bash scripts/docker_check.sh --down)
 # 상태는 저장소의 state/ 를 건드리지 않고 .run/docker_check/ 에 새로 만든다(N2SF_STATE_ROOT). 토큰·비밀번호·열쇠 값은 출력하지 않는다.
@@ -60,7 +61,7 @@ mkdir "$WORK/audit"
 # 1) 새 상태
 "$PY" -m lab.tools.provision --out "$WORK/state" >/dev/null; step "provision(새 상태 $WORK/state)" $?
 mkdir -p "$WORK/state/control_data" "$WORK/state/obs"
-for s in core egress pathmon node node_int agent; do mkdir -p "$WORK/state/runtime/$s"; done
+for s in core egress pathmon node node_int agent fw control_agent; do mkdir -p "$WORK/state/runtime/$s"; done
 mkdir -p "$WORK/state/terminals"
 
 # 2) 화면 빌드 결과(없으면 만든다. dist 는 커밋하지 않는다)
@@ -83,16 +84,23 @@ unhealthy=$(echo "$PS" | awk '$1!="terminal" && $3!="healthy"' | wc -l)
 step "건강 확인(terminal 밖 모든 서비스 healthy)" "$unhealthy"
 IDS=$(echo "$PS" | awk '{print $NF}')
 svc_id() { echo "$PS" | awk -v s="$1" '$1==s {print $NF}'; }
-CONTROL_ID=$(svc_id control); TERMINAL_ID=$(svc_id terminal)
+CONTROL_ID=$(svc_id control); TERMINAL_ID=$(svc_id terminal); FW_ID=$(svc_id terminal_fw)
 
 # 4) 하드닝·배치 확인(R2-M7, R2-M4)
 hard=0
 for c in $IDS; do
+  [ "$c" = "$FW_ID" ] && continue  # 단말 방화벽 적용기는 아래에서 따로 본다(NET_ADMIN 하나)
   name=$(docker inspect -f '{{.Name}}' "$c")
   line=$(docker inspect -f '{{.Config.User}}|{{.HostConfig.ReadonlyRootfs}}|{{.HostConfig.CapDrop}}|{{.HostConfig.SecurityOpt}}' "$c")
   case "$line" in "10001:10001|true|[ALL]|[no-new-privileges:true]") ;; *) echo "  하드닝 위반 $name $line"; hard=1 ;; esac
 done
 step "모든 앱 컨테이너 uid 10001·read_only·cap_drop ALL·no-new-privileges" $hard
+fwl=$(docker inspect -f '{{.HostConfig.ReadonlyRootfs}}|{{.HostConfig.CapDrop}}|{{.HostConfig.CapAdd}}|{{.HostConfig.SecurityOpt}}|{{.HostConfig.NetworkMode}}' "$FW_ID")
+fwm=$(docker inspect -f '{{range .Mounts}}{{.Destination}} {{end}}' "$FW_ID" | xargs -n1 | sort | xargs)
+echo "  terminal_fw: $fwl / 마운트 $fwm"
+case "$fwl" in "true|[ALL]|[NET_ADMIN]|[no-new-privileges:true]|container:"*|"true|[ALL]|[CAP_NET_ADMIN]|[no-new-privileges:true]|container:"*) fwok=0 ;; *) fwok=1 ;; esac
+[ "$fwok" = 0 ] && [ "$fwm" = "/data/agent /data/fw" ]
+step "단말 방화벽 적용기: 능력 NET_ADMIN 하나·읽기 전용·단말 망 공유(호스트 망 아님)·단말 열쇠 폴더 없음" $?
 docker exec "$(svc_id gateway_core)" python3 -c "
 import errno, tempfile
 try:
@@ -208,6 +216,57 @@ raw = open(sys.argv[1], encoding='utf-8').read()
 print(d['counts']['allowed'], d['settings']['enforce'], 'TERM-LAB' in raw)" "$WORK/api.json" 2>/dev/null)
 echo "  단말 목록 API: 관리자 $c_term (허용·강제·원값 노출: $tv)"
 [ "$c_term" = 200 ] && [ "$tv" = "1 True False" ]; step "단말 목록 API: 허용 1대, B-DEV 강제 켬, 단말 ID 원값 없음" $?
+
+# 9) 단말 제어(D5, FR-OPS-05·FR-ICN-04·07, E01·E02·E04): 2인 승인 → 관리 PC 서명 단말 정책 → 에이전트 pull·확인 → 적용기(nft)
+#    E03(에이전트 중단 → 시한 뒤 B-DEV)은 attacks.sh 의 DV02 가 확인한다
+TCTL() { "$PY" -m lab.tools.terminal_ctl "$@" --state "$WORK/state" --live "$WORK/state/terminal_policy_live" --control-url http://127.0.0.1:8087; }
+ag() { docker exec "$AGENT_ID" python3 -m lab.agent "$@"; }
+tsend() { docker exec -e N2SF_TOKEN -e N2SF_TOKEN_EXPERIMENTER -e N2SF_TOKEN_NOAGENT -e N2SF_ATTACK_RESULTS=- "$TERMINAL_ID" python3 -m lab.terminal.attack send "$1" >/dev/null 2>&1; }
+# tprobe <이름> <대상=기대>...: 단말 컨테이너(적용기가 규칙을 건 망)에서 도달 시도. 거부 응답도 닿음, 시간 초과는 막힘
+tprobe() {
+  local name="$1" t targets=() wants=() out line i=0 bad=0; shift
+  for t in "$@"; do targets+=("${t%=*}"); wants+=("${t##*=}"); done
+  out=$(docker exec -i "$TERMINAL_ID" python3 - "${targets[@]}" < deploy/vm/common/probe.py 2>&1)
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    if [ "$(echo "$line" | awk '{print $2}')" = "${wants[$i]:-}" ]; then echo "    $line"; else echo "    $line   (기대 ${wants[$i]:-?})"; bad=1; fi
+    i=$((i+1))
+  done <<< "$out"
+  [ "$i" -eq "${#targets[@]}" ] && [ "$bad" -eq 0 ]; step "$name" $?
+}
+term_row() {
+  code "$N2SF_TOKEN_ADMIN" "/v1/terminals" >/dev/null
+  "$PY" -c "
+import json, sys
+rows = [r for r in json.load(open(sys.argv[1], encoding='utf-8'))['terminals'] if r.get('applied_profile')]
+print(' '.join(str(rows[0].get(k)) for k in ('state', 'policy_state', 'applied_profile', 'applied_issue', 'enforcer')) if rows else '-')" "$WORK/api.json"
+}
+ag wait --profile base --timeout 60 >/dev/null; step "적용기(terminal_fw)가 기준 프로필을 걸었고 에이전트가 그 상태를 보고" $?
+tprobe "E04(모의): 단말 → core 단말 수신·에이전트 수신만, 업무망의 다른 호스트 막힘(단말 간 차단 규칙)" \
+  gateway_core:8088=닿음 control_agent:8089=닿음 control_agent:9=막힘
+tsend OK; step "격리 전 단말 정상 요청 → PASS" $?
+TCTL act isolate --terminal TERM-LAB-001 --reason "docker_check E01" | sed 's/^/  /'
+step "격리: 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명·배포(단말 정책 발행 번호 2)" "${PIPESTATUS[0]}"
+ag wait --profile isolate --issue 2 --timeout 60 >/dev/null; step "에이전트가 서명 단말 정책(발행 2)을 pull·확인하고 격리 프로필 적용" $?
+tprobe "E01: 격리된 단말 → core 막힘, 에이전트 수신만 닿음" gateway_core:8088=막힘 control_agent:8089=닿음
+row=$(term_row); echo "  단말 목록(상태·정책·적용 프로필·발행·적용기): $row"
+[ "$row" = "isolated isolated isolate 2 nft" ]; step "관리 API 단말 목록: 격리(정책 격리, 적용 프로필 isolate, 발행 2, nft)" $?
+TCTL act release --terminal TERM-LAB-001 --reason "docker_check E01 해제" | sed 's/^/  /'
+ag wait --profile base --issue 3 --timeout 60 >/dev/null; step "격리 해제(발행 3) → 에이전트가 기준 프로필 복귀" $?
+tsend OK; step "E01 복구: 해제 뒤 정상 요청 → PASS" $?
+docker exec "$FW_ID" nft delete table inet n2sf_term; step "E02: 단말 방화벽 규칙 지우기(nft delete table, 적용기 컨테이너에서)" $?
+ag wait --profile base --unsynced --timeout 30 >/dev/null; step "적용기가 변조(drift)를 감지하고 에이전트가 불일치 보고" $?
+tsend DV03; step "E02: 규칙이 바뀐 단말 → B-DEV(규칙 불일치)" $?
+ag ctl resync --wait >/dev/null && ag wait --profile base --timeout 60 >/dev/null; step "다시 걸기(ctl resync) → 기준 프로필 재적용" $?
+tsend OK; step "E02 복구: 다시 건 뒤 정상 요청 → PASS" $?
+post() { printf 'authorization: Bearer %s\n' "$1" | curl -s -o "$WORK/api.json" -w '%{http_code}' --max-time 10 -H @- -H 'content-type: application/json' -X POST --data '{}' "http://127.0.0.1:8087$2"; }
+did=$(TCTL act notice --terminal TERM-LAB-001 --notice "점검 예정 공지" --no-approve | sed -n 's/^단말 초안 \(T[0-9]*\):.*/\1/p')
+c_self=$(post "$N2SF_TOKEN_ADMIN_AUTHOR" "/admin/terminal-drafts/$did/approve"); c_ok=$(post "$N2SF_TOKEN_ADMIN" "/admin/terminal-drafts/$did/approve")
+echo "  단말 초안 ${did:-?}: 작성자 자기 승인 $c_self, 다른 관리자 승인 $c_ok"
+[ -n "$did" ] && [ "$c_self" = 403 ] && [ "$c_ok" = 200 ]; step "단말 초안 2인 승인(작성자 자기 승인 403, 다른 관리자 200)" $?
+TCTL sign "$did" | sed 's/^/  /'; s1=${PIPESTATUS[0]}
+ag wait --profile base --issue 4 --timeout 60 >/dev/null; s2=$?
+[ "$s1" = 0 ] && [ "$s2" = 0 ] && ag status | grep -q '"notice": "점검 예정 공지"'; step "승인된 초안만 관리 PC 서명(발행 4) → 에이전트에 공지 도착" $?
 unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR N2SF_TOKEN_NOAGENT
 
 echo "걸린 시간 $(elapsed)"

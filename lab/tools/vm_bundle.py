@@ -11,6 +11,9 @@ PC 에 파이썬을 따로 깔지 않도록 서비스 이미지 컨테이너에�
                                                 → P/policy_drafts/outgoing.json. n2sf.ps1 이 control 에 초안(관리자 A)·승인(관리자 B)을 보낸다
                                                 --base: 운영 중 node 모델에 맞춰 기본 판을 바꾼다(n2sf.ps1 model)
   policy-sign --pc-state P --draft-file F       control 의 승인된 초안 상세(F)를 승인서 확인 뒤 서명 → P/policy_live/policy_bundle.json
+  terminal-ref --pc-state P --terminal TERM-LAB-002   단말 ID → 참조값(관리 API 경로용 HMAC 값, 원값은 control 에 가지 않는다)
+  terminal-sign --pc-state P --draft-file F     control 의 승인된 단말 제어 초안(F)을 승인서 확인 뒤 서명 → P/terminal_policy_live/terminal_policy.json
+                                                (n2sf.ps1 terminal 이 gw 의 운영 중 단말 정책 폴더로 보낸다. FR-OPS-05)
   token   --pc-state P --kinds user,experimenter --ttl N   토큰 JSON({"user": ...})을 표준 출력으로(PowerShell 이 받아 화면에 찍지 않고 넘긴다)
   token-env --pc-state P --ttl N                 회귀·한 요청용 사용자·실험자 토큰 'NAME=값' 두 줄(표준 출력, 화면에 찍지 않는다)
   admin-tokens --pc-state P --ttl N              관리자 A(작성자)·B(승인자) 토큰을 P/tokens/admin-{a,b}.txt 로(값은 출력하지 않음)
@@ -70,7 +73,11 @@ FRONTEND_DIST = Path("frontend/dist")  # gw 의 pathmon·control 이 /ui 로 붙
 def role_images(model: str) -> dict[str, list[str]]:
     """역할마다 그 VM 이 쓰는 이미지만(VM 안에서는 빌드하지 않는다). 공개 모델(gpt2·gemma3)은 같은 노드 이미지를 쓴다."""
     node = "n2sf-node:local" if model in HF_BACKENDS else "n2sf-lab:local"
-    return {"gw": ["n2sf-lab:local"], "term": ["n2sf-terminal:local"], "relay": ["n2sf-relay-test:local"], "node": [node]}
+    return {"gw": ["n2sf-lab:local"], "term": ["n2sf-terminal:local"], "term2": ["n2sf-terminal:local"], "relay": ["n2sf-relay-test:local"],
+            "node": [node]}
+
+
+IMAGE_ROLE = {"term2": "term"}  # term-2 는 term-1 과 같은 이미지 묶음(docker save 결과)을 쓴다
 
 
 def sha256_file(path: Path) -> str:
@@ -146,9 +153,13 @@ def pack_code(out: Path, include_frontend: bool) -> int:
     return len(members)
 
 
+PUBLIC_DIRS = ("policy_live", "terminal_policy_live")  # 운영 중 정책 폴더(PC 가 서명한 공개 문서, SSH 사용자가 바꿔 넣는다)
+
+
 def pack_state(vm_root: Path, out: Path) -> list[str]:
-    """그 VM 의 상태 폴더를 state/ 아래로. 비밀은 0700/0600, 운영 중 정책 폴더(공개 서명 묶음)는 0755/0644.
-    state/ 자체는 0711: 소유자(10001)가 아닌 SSH 사용자가 목록은 못 보고 자기 소유 state/policy_live 로만 지나간다."""
+    """그 VM 의 상태 폴더를 state/ 아래로. 비밀은 0700/0600, 운영 중 정책 폴더(공개 서명 묶음·서명 단말 정책)는 0755/0644.
+    state/ 자체는 0711: 소유자(10001)가 아닌 SSH 사용자가 목록은 못 보고 자기 소유 state/policy_live·terminal_policy_live 로만
+    지나간다. 운영 중 정책 폴더는 SSH 사용자 소유라 컨테이너(10001)가 읽으려면 다른 사용자 읽기가 열려 있어야 한다."""
     root = _normalize(0o711, 0o600, ())
     secret = _normalize(0o700, 0o600, ())
     public = _normalize(0o755, 0o644, ())
@@ -157,7 +168,7 @@ def pack_state(vm_root: Path, out: Path) -> list[str]:
         tar.add(vm_root, arcname="state", recursive=False, filter=root)
         for path in sorted(vm_root.rglob("*")):
             rel = path.relative_to(vm_root).as_posix()
-            is_public = rel == "policy_live" or rel.startswith("policy_live/")
+            is_public = rel.split("/", 1)[0] in PUBLIC_DIRS
             tar.add(path, arcname=f"state/{rel}", recursive=False, filter=public if is_public else secret)
             names.append(rel)
     return names
@@ -220,6 +231,7 @@ def make_pc_state(master: Path, pc: Path) -> None:
         (pc / rel).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(master / rel, pc / rel)
     (pc / "policy_live").mkdir(parents=True, exist_ok=True)
+    (pc / "terminal_policy_live").mkdir(parents=True, exist_ok=True)  # 관리 PC 가 서명한 단말 정책(gw 로 보내기 전 사본)
     write_terminal_login(master, pc)
 
 
@@ -282,13 +294,22 @@ def policy_sign(pc: Path, draft_file: Path) -> dict:
     return policy_tool.sign_approved(pc, pc / "policy_live", detail, actor="pc-admin")
 
 
+def terminal_sign(pc: Path, draft_file: Path) -> dict:
+    """control 의 승인된 단말 초안 상세를 승인서 확인 뒤 서명해 pc/terminal_policy_live 에 쓴다(lab.tools.terminal_ctl.sign_approved).
+    인증서 폐기면 pc/admin/pki 의 폐기 목록을 다시 서명한다(VM 에는 서명 단말 정책이 곧바로 폐기를 알린다)."""
+    from lab.tools import terminal_ctl
+
+    detail = json.loads(draft_file.read_text(encoding="utf-8-sig"))
+    return terminal_ctl.sign_approved(pc, pc / "terminal_policy_live", detail, actor="pc-admin", crl_roots=[])
+
+
 def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
     bundles, pc, work = dist / "vm-bundles", dist / "pc-state", dist / "work"
     if bundles.exists() and any(bundles.iterdir()) and not force:
         print(f"묶음이 이미 있다: {bundles} (다시 만들려면 -Force)")
         return 0
     images_dir = work / "images"
-    missing = [r for r in ROLES if not (images_dir / f"{r}.tar").is_file()]
+    missing = sorted({IMAGE_ROLE.get(r, r) for r in ROLES if not (images_dir / f"{IMAGE_ROLE.get(r, r)}.tar").is_file()})
     if missing:
         print(f"docker save 결과가 없다: {', '.join(missing)} ({images_dir})")
         return 2
@@ -323,7 +344,7 @@ def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
         out.mkdir(parents=True)
         n_code = pack_code(out / "code.tar.gz", include_frontend=(role == "gw"))
         names = pack_state(work / "vms" / role, out / "state.tar.gz")
-        gzip_file(images_dir / f"{role}.tar", out / "images.tar.gz")
+        gzip_file(images_dir / f"{IMAGE_ROLE.get(role, role)}.tar", out / "images.tar.gz")
         model_info = None
         if role == "node" and hf:
             # 해시가 맞는 공개 모델 가중치를 모두 넣는다: 열쇠를 바꾸지 않는 model gpt2|gemma3|mock 바꾸기가 묶음을 다시 만들지 않게.
@@ -445,6 +466,12 @@ def main() -> None:
     s = sub.add_parser("policy-sign")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--draft-file", required=True, type=Path)
+    s = sub.add_parser("terminal-ref", help="단말 ID → 참조값(HMAC, 관리 API 경로에 쓴다)")
+    s.add_argument("--pc-state", required=True, type=Path)
+    s.add_argument("--terminal", required=True)
+    s = sub.add_parser("terminal-sign", help="승인된 단말 제어 초안을 승인서 확인 뒤 서명(pc-state/terminal_policy_live)")
+    s.add_argument("--pc-state", required=True, type=Path)
+    s.add_argument("--draft-file", required=True, type=Path)
     s = sub.add_parser("token")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--kinds", default="user,experimenter", help="쉼표 구분: user, experimenter, admin-author(관리자 A), admin(관리자 B)")
@@ -481,6 +508,17 @@ def main() -> None:
         models = ",".join(m["model_id"] for d in b.get("destinations", []) if d.get("dest_id") == "ext-ai" for m in d.get("approved_models", []))
         print(f"서명: {b['policy_version']} 발행 번호 {b['issue']} 초안 {b['approval']['draft_id']} (transport.mode={b['transport']['mode']}, "
               f"ohttp_only={b['experiments']['ohttp_only']}, ext-ai 승인 모델 {models or '-'})")
+    elif a.cmd in ("terminal-ref", "terminal-sign"):
+        from lab.tools import terminal_ctl
+        from lab.tools.policy import PolicyToolError
+
+        try:
+            if a.cmd == "terminal-ref":
+                print(terminal_ctl.resolve_ref(a.pc_state, a.terminal, None))
+            else:
+                print("서명: " + terminal_ctl.summary(terminal_sign(a.pc_state, a.draft_file)))
+        except (PolicyToolError, OSError, ValueError, KeyError) as exc:
+            sys.exit(f"단말 제어 실패: {exc}")
     elif a.cmd == "token":
         kinds = [k.strip() for k in a.kinds.split(",") if k.strip()]
         bad = [k for k in kinds if k not in config.TOKEN_ENV]

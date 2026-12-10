@@ -79,6 +79,7 @@ class IndexEntry:
     labeled: bool = False  # 반입 라벨을 붙여 전달한 기록(판 3)
     defaults_used: tuple[str, ...] = ()  # 기관이 정하지 않은 범위표 칸(status default)을 쓴 판정의 "항목@대상"(FR-OPS-08)
     scope_version: str | None = None
+    terminal_ref: str | None = None  # 단말 참조값(HMAC). 격리 제안 계수(FR-ICN-04)에만 쓴다
 
     def matches(self, action: str | None, code: str | None, dest_id: str | None, path_mode: str | None, since: float | None) -> bool:
         return not ((action and self.action != action) or (code and code not in self.codes) or (dest_id and self.dest_id != dest_id)
@@ -88,7 +89,8 @@ class IndexEntry:
 def _entry(record: dict, location: RowLocation | None = None) -> IndexEntry:
     return IndexEntry(float(record["ts"]), record.get("request_ref"), record["action"], tuple(record.get("codes", [])),
                       record.get("dest_id"), record.get("path_mode"), location, isinstance(record.get("response_label"), dict),
-                      tuple(str(c)[:64] for c in (record.get("defaults_used") or ())[:64]), record.get("scope_version"))
+                      tuple(str(c)[:64] for c in (record.get("defaults_used") or ())[:64]), record.get("scope_version"),
+                      record.get("terminal_ref") if isinstance(record.get("terminal_ref"), str) else None)
 
 
 class VerdictStoreLockError(SealedError):
@@ -476,6 +478,20 @@ class VerdictStore:
             by_version[version] = by_version.get(version, 0) + 1
         return {"records": len(picked), "with_defaults": with_defaults, "by_cell": dict(sorted(by_cell.items())),
                 "by_scope_version": dict(sorted(by_version.items())), "since": since, "until": until}
+
+    def terminal_incidents(self, *, since: float | None = None, codes: tuple[str, ...] = ("B-RSK", "D-COV", "B-AUT")) -> dict:
+        """단말별 격리 제안 대상 판정 건수(IsolationAdvisor, FR-ICN-04). 색인만 쓴다. 단말은 참조값(HMAC)으로만 돌려준다."""
+        want = set(codes)
+        with self._lock:
+            entries = list(self._index) if self._dir is not None else [_entry(r) for r in self._memory]
+        counts: dict[str, list] = {}
+        for e in entries:
+            if e.terminal_ref and (since is None or e.ts >= since) and want.intersection(e.codes):
+                row = counts.setdefault(e.terminal_ref, [0, 0.0])
+                row[0] += 1
+                row[1] = max(row[1], e.ts)
+        rows = [{"terminal_ref": ref, "count": n, "last_at": round(at, 3)} for ref, (n, at) in sorted(counts.items())]
+        return {"since": since, "codes": sorted(want), "terminals": rows}
 
     def evidence(self, *, since: float | None = None, until: float | None = None, recent: int = 5) -> dict:
         """통제 ID 별 판정 건수·처리별 건수·코드별 건수·최근 사례·기록 위치(FR-LOG-07). 색인만 쓰고 봉인 행은 열지 않는다.

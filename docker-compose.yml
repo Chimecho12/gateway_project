@@ -65,7 +65,8 @@ services:
     image: n2sf-terminal:local
     build: {context: ., dockerfile: Dockerfile, target: terminal}
     command: ["sleep", "infinity"]
-    volumes: ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 발급자 열쇠 없음. 토큰은 실행 때 환경 변수로만(R2-H1). tls/ 에 단말 인증서
+    # 발급자 열쇠 없음. 토큰은 실행 때 환경 변수로만(R2-H1). tls/ 에 단말 인증서. term-2 는 N2SF_TERMINAL_STATE=terminal2(TERM-LAB-002)
+    volumes: ["${N2SF_STATE_ROOT:-./state}/${N2SF_TERMINAL_STATE:-terminal}:/state:ro"]
     networks: [zone_a]
 
   terminal_agent:  # 모의 단말 에이전트(UEM 모사, FR-LAB-02). 단말 컨테이너와 따로 돈다(단말은 읽기 전용·능력 없음 그대로, OP07)
@@ -81,24 +82,55 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     command: ["python", "-m", "lab.agent", "run"]
-    environment: {N2SF_AGENT_URL: "https://control_agent:8089", N2SF_AGENT_RUNTIME: /data/runtime}
-    volumes: ["${N2SF_STATE_ROOT:-./state}/agent:/state:ro", "${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/runtime"]
+    # 서명 단말 정책을 pull 해(GET /agent/policy) 확인한 뒤 걸 프로필 이름만 runtime/agent 에 쓴다. 규칙은 적용기(terminal_fw 또는
+    # 실제 VM 의 호스트 서비스)가 걸고 그 상태(runtime/fw, 읽기 전용)를 에이전트가 보고에 반영한다(FR-ICN-04·07, FR-OPS-05)
+    environment: {N2SF_AGENT_URL: "https://control_agent:8089", N2SF_AGENT_RUNTIME: /data/runtime, N2SF_AGENT_FW_DIR: /data/fw}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/${N2SF_AGENT_STATE:-agent}:/state:ro", "${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/runtime",
+              "${N2SF_STATE_ROOT:-./state}/runtime/fw:/data/fw:ro"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.agent", "check"]}  # 최근 보고 성공(기동 확인)
     network_mode: "service:terminal"  # 그 단말의 망을 같이 쓴다(새 주소 없음, 이름 풀이·extra_hosts 도 terminal 것)
 
-  control_agent:  # 업무망 에이전트 수신(IF-API-02 상태 보고). /agent/* 만, 단말 인증서 mTLS 8089. 건강 확인은 루프백 평문 8189
+  terminal_fw:  # 단말 방화벽 적용기(lab.agent.applier, FR-ICN-04·07, plan D-4 모의). NET_ADMIN 만 받고 단말 망을 같이 쓴다
+    # 실제 VM 에서는 이 컨테이너 대신 호스트 서비스(deploy/vm/term/n2sf-term-fw.service)가 단말 컨테이너 망에 nsenter 로 건다.
+    # 요청(runtime/agent 의 fw_request.json: 프로필 이름만)은 읽기 전용, 규칙은 이미지 안 템플릿(config/terminal)으로만 만든다.
+    # 단말 상태 폴더(단말 인증서 열쇠)는 붙이지 않는다. nft 가 능력을 쓰려면 uid 0 이 필요하다(능력은 NET_ADMIN 하나, 새 권한 금지)
+    image: n2sf-terminal-fw:local
+    build: {context: ., dockerfile: Dockerfile, target: terminal-fw}
+    labels: *check-labels
+    working_dir: /app
+    user: "0:0"
+    read_only: true
+    tmpfs: ["/tmp:size=8m,mode=1777"]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-m", "lab.agent.applier", "run", "--profiles", "/app/config/terminal", "--requests", "/data/agent", "--status", "/data/fw"]
+    volumes: ["${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/agent:ro", "${N2SF_STATE_ROOT:-./state}/runtime/fw:/data/fw"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.agent.applier", "check", "--status", "/data/fw"]}
+    network_mode: "service:terminal"  # 그 단말의 망 이름공간에만 건다(호스트 망 아님, CRT-22)
+
+  control_agent:  # 업무망 에이전트 수신(IF-API-02 상태 보고·단말 정책 pull). /agent/* 만, 단말 인증서 mTLS 8089. 건강 확인은 루프백 평문 8189
     <<: *app
     command: ["python", "-m", "lab.services.serve", "lab.services.agent_app:app", "--host", "127.0.0.1", "--port", "8189",
               "--tls-host", "0.0.0.0", "--tls-port", "8089", "--tls-dir", "/state/tls"]
-    environment: {N2SF_TERMINALS_DIR: /data/terminals}
-    volumes: ["${N2SF_STATE_ROOT:-./state}/control_agent:/state:ro", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals"]
+    environment: {N2SF_TERMINALS_DIR: /data/terminals, N2SF_TERMINAL_POLICY_DIR: /terminal-policy, N2SF_RUNTIME_DIR: /data/runtime}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/control_agent:/state:ro", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals",
+              "${N2SF_STATE_ROOT:-./state}/terminal_policy_live:/terminal-policy:ro", "${N2SF_STATE_ROOT:-./state}/runtime/control_agent:/data/runtime"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8189"]}
     networks: [zone_a]  # 업무망에만. 관리망(mgmt)·경계 내부망에는 붙지 않는다
 
-  terminal_ui:  # 업무 단말 화면(시연). 읽기 전용 루트·능력 제거·uid 10001(*app). 화면 자산은 단말 이미지의 /ui
-    <<: *app
+  terminal_ui:  # 업무 단말 화면(시연). 읽기 전용 루트·능력 제거·uid 10001. 화면 자산은 단말 이미지의 /ui
+    # terminal 이 빌드한 같은 이미지를 쓴다(빌드 칸 없음, 그래서 *app 을 합치지 않고 하드닝 칸을 그대로 적는다. terminal_agent 와 같은
+    # 이유: 따로 빌드하면 compose 가 이미지에 서비스 이름 표식을 달아 이미지 ID 가 바뀌고 떠 있는 terminal 이 다시 만들어진다)
     image: n2sf-terminal:local
-    build: {context: ., dockerfile: Dockerfile, target: terminal}
+    pull_policy: never
+    labels: *check-labels
+    working_dir: /app
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     profiles: [termui]
     command: ["python", "-m", "lab.terminal.termui", "--host", "0.0.0.0", "--port", "8090"]  # VM: --uds /run/n2sf-ui/termui.sock
     environment:
@@ -108,7 +140,7 @@ services:
       N2SF_UI_ALLOWED_HOSTS: "${N2SF_UI_ALLOWED_HOSTS:-}"
       N2SF_LOGIN_URL: "${N2SF_LOGIN_URL:-}"  # 비우면 시험 발급자 모드(토큰 파일 + 대조값 login/accounts.json). Keycloak 모드는 렐름 token 끝점
     volumes:
-      - "${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"  # terminal 과 같은 단말 상태(발급자 열쇠 없음, 화면 로그인 대조값)
+      - "${N2SF_STATE_ROOT:-./state}/${N2SF_TERMINAL_STATE:-terminal}:/state:ro"  # terminal 과 같은 단말 상태(발급자 열쇠 없음, 화면 로그인 대조값)
       - "${N2SF_UI_SOCK_DIR:-./run/ui}:/run/n2sf-ui"  # 토큰 파일(호스트가 넣음)과 VM 의 유닉스 소켓
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.terminal.termui", "check", "--port", "8090"]}
     networks: [zone_a, ui_net]
@@ -139,9 +171,11 @@ services:
       N2SF_STORE_RECHECK_SECONDS: "${N2SF_STORE_RECHECK_SECONDS:-5}"
       N2SF_STORE_LOCK_WAIT_SECONDS: "${N2SF_STORE_LOCK_WAIT_SECONDS:-5}"
       N2SF_TERMINALS_DIR: /data/terminals
+      N2SF_TERMINAL_POLICY_DIR: /terminal-policy  # 서명 단말 정책(격리·폐기·세션 종료, FR-OPS-05)
     volumes:
       - "${N2SF_STATE_ROOT:-./state}/core:/state:ro"
       - "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro"  # 단말 상태 등록부(읽기만)
+      - "${N2SF_STATE_ROOT:-./state}/terminal_policy_live:/terminal-policy:ro"
       - "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro"
       - "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status"
       - "${S_STORE:-./secure/sealed_audit}:/data/audit"
@@ -179,8 +213,10 @@ services:
       N2SF_CONTROL_DATA: /data/control
       N2SF_UI_DIR: /ui
       N2SF_TERMINALS_DIR: /data/terminals
+      N2SF_TERMINAL_POLICY_DIR: /terminal-policy  # 서명 단말 정책(읽기만, 초안·승인 근거)
     # 정책 묶음 서명 열쇠(state/admin)는 붙이지 않는다. 재개 서명은 state/control 의 재개 전용 열쇠로만(R2-M4). 단말 상태 등록부는 읽기만
-    volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro", "./frontend/dist:/ui:ro"]
+    volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro",
+              "${N2SF_STATE_ROOT:-./state}/terminal_policy_live:/terminal-policy:ro", "./frontend/dist:/ui:ro"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8087"]}
     networks: [zone_b, mgmt]  # 둘 다 internal. 포트를 공개하지 않는다
 

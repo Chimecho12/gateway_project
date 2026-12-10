@@ -49,6 +49,7 @@ import base64
 import os
 import secrets
 import shutil
+import time
 from pathlib import Path
 
 from backend.catalog.store import CatalogStore
@@ -56,12 +57,13 @@ from backend.common import delegation
 from backend.common import tls as pki
 from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
 from backend.common.audit_trail import TrailKey
-from backend.common.canonical import derive_key, sha256_hex
+from backend.common.canonical import derive_key, hmac_hex, sha256_hex
 from backend.common.grade import Grade
 from backend.common.policy import APPROVAL_KEY_ID, RESUME_KEY_ID, finalize_source, sign_bundle
 from backend.common.refs import DEFAULT_KID as HMAC_KID
 from backend.common.sealed import StoreKey
 from backend.common.signing import SigningKey, sign_object
+from backend.common import terminal_policy as tpol
 from backend.common.terminal_state import load_profile
 from backend.common.text import normalize_content
 from backend.dlp.engines.baseline.baseline import compile_baseline, load_source
@@ -76,7 +78,9 @@ from lab.tools import issuer
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_SOURCE = ROOT / "config" / "policy" / "policy.json"
 DLP_SUBKEYS = ("sentence-index", "dlp-findings", "evidence", "inspection")
-RUNTIME_SERVICES = ("core", "egress", "pathmon", "node", "node_int", "agent")
+# 쓰기 폴더: 재전송 장부(R2-L1), 모의 에이전트, 에이전트 수신(단말 정책 발행 번호 표식), 단말 방화벽 적용기(lab.agent.applier)
+RUNTIME_SERVICES = ("core", "egress", "pathmon", "node", "node_int", "agent", "control_agent", "fw")
+TERMINAL_POLICY_LIVE = "terminal_policy_live"  # 운영 중 서명 단말 정책 폴더(관리 PC 도구가 쓰고 core·control·에이전트 수신이 읽음)
 REF_KEY_FILE = "terminal_ref.json"  # control_agent/keys/: 단말 참조값 하위 키
 # 서버 인증서 SAN(이름·IP). IP 는 deploy/vm 의 업무망 고정 주소(core 10.10.1.10, 에이전트 수신 10.10.1.12)
 CORE_TLS_NAMES, CORE_TLS_IPS = ("gateway_core", "localhost"), ("127.0.0.1", "10.10.1.10")
@@ -100,7 +104,7 @@ KEY_PLACEMENT = {
     f"keys/{config.APPROVAL_KEY_FILE}": ("control",),
     "keycloak.env": ("iam",),
     f"tls/{pki.SERVER_KEY}": ("core", "control_agent"),
-    f"tls/{pki.DEVICE_KEY}": ("terminal", "agent"),
+    f"tls/{pki.DEVICE_KEY}": ("terminal", "agent", "terminal2", "agent2"),  # term-1(TERM-LAB-001)·term-2(TERM-LAB-002) 단말 인증서
     "tls/noagent.key": ("terminal",),
     "pki/ca.key": ("admin",),
     f"keys/{REF_KEY_FILE}": ("control_agent",),
@@ -128,12 +132,15 @@ def shared_boundary_key(path: Path | None = None) -> SigningKey:
     return key
 
 
-def terminal_pki(out: Path, policy_src: dict, hmac_master: bytes) -> None:
-    """단말 사슬 PKI·에이전트 상태(FR-GW-02, FR-LAB-02). 열쇠는 쓰는 영역에만(KEY_PLACEMENT)."""
+def terminal_pki(out: Path, policy_src: dict, hmac_master: bytes, policy_admin: SigningKey | None = None) -> None:
+    """단말 사슬 PKI·에이전트 상태(FR-GW-02, FR-LAB-02), 기준 서명 단말 정책(FR-OPS-05). 열쇠는 쓰는 영역에만(KEY_PLACEMENT).
+    term-1 은 terminal·agent(TERM-LAB-001), term-2 는 terminal2·agent2(TERM-LAB-002) 영역을 받는다(단말마다 다른 인증서·참조값,
+    한 단말만 격리할 수 있게, FR-ICN-04 E01)."""
     ca = pki.make_ca()
     servers = {"core": pki.issue_server(ca, "gateway_core", CORE_TLS_NAMES, CORE_TLS_IPS),
                "control_agent": pki.issue_server(ca, "control_agent", AGENT_TLS_NAMES, AGENT_TLS_IPS)}
     device = pki.issue_device(ca, config.TERMINAL_ID)
+    device2 = pki.issue_device(ca, config.TERMINAL2_ID)
     noagent = pki.issue_device(ca, config.NOAGENT_TERMINAL_ID)
     crl = pki.make_crl(ca)
     for area, server in servers.items():
@@ -142,23 +149,40 @@ def terminal_pki(out: Path, policy_src: dict, hmac_master: bytes) -> None:
         pki.write_pem(folder / pki.SERVER_CERT, server.cert_pem)
         pki.write_pem(folder / pki.SERVER_KEY, server.key_pem, secret=True)
         pki.write_pem(folder / pki.CRL_FILE, crl)
-    for area in ("terminal", "agent"):
+    if (out / "terminal").is_dir() and not (out / "terminal2").exists():  # term-2: 같은 단말 자료(계정 대조값 등)에 자기 인증서
+        shutil.copytree(out / "terminal", out / "terminal2")
+    for area, item in (("terminal", device), ("agent", device), ("terminal2", device2), ("agent2", device2)):
         folder = out / area / "tls"
         pki.write_pem(folder / pki.CA_FILE, ca.cert_pem)
-        pki.write_pem(folder / pki.DEVICE_CERT, device.cert_pem)
-        pki.write_pem(folder / pki.DEVICE_KEY, device.key_pem, secret=True)
+        pki.write_pem(folder / pki.DEVICE_CERT, item.cert_pem)
+        pki.write_pem(folder / pki.DEVICE_KEY, item.key_pem, secret=True)
     pki.write_pem(out / "terminal" / "tls" / "noagent.pem", noagent.cert_pem)
     pki.write_pem(out / "terminal" / "tls" / "noagent.key", noagent.key_pem, secret=True)
     profile = load_profile()
+    isolate = load_profile(tpol.ISOLATE_FILE)
     terminals = policy_src.get("terminals") or {}
-    write_json(out / "agent" / "profile.json", {"profile_id": profile["profile_id"], "table": profile["table"], "rules": profile["rules"],
-                                                "report_interval_seconds": int(terminals.get("report_interval_seconds", 10))})
-    write_json(out / "control_agent" / "keys" / REF_KEY_FILE, {"kid": HMAC_KID, "key": b64(derive_key(hmac_master, "terminal-ref"))})
+    ref_key = derive_key(hmac_master, "terminal-ref")
+    for area in ("agent", "agent2"):
+        write_json(out / area / "profile.json", {"profile_id": profile["profile_id"], "table": profile["table"], "rules": profile["rules"],
+                                                 "report_interval_seconds": int(terminals.get("report_interval_seconds", 10))})
+        write_json(out / area / "isolate.json", {"profile_id": isolate["profile_id"], "table": isolate["table"], "rules": isolate["rules"]})
+    write_json(out / "control_agent" / "keys" / REF_KEY_FILE, {"kid": HMAC_KID, "key": b64(ref_key)})
     pki.write_pem(out / "admin" / "pki" / pki.CA_FILE, ca.cert_pem)
     pki.write_pem(out / "admin" / "pki" / "ca.key", ca.key_pem, secret=True)
+    pki.write_pem(out / "admin" / "pki" / pki.CRL_FILE, crl)
     write_json(out / "admin" / "pki" / "issued.json", {"crl_revoked": [], "issued": [
-        {"name": name, "serial": str(item.serial)} for name, item in
-        (("core", servers["core"]), ("control_agent", servers["control_agent"]), ("device", device), ("noagent", noagent))]})
+        {"name": name, "serial": str(item.serial), **({"terminal_id": tid, "terminal_ref": hmac_hex(ref_key, tid.encode("utf-8"))} if tid else {})}
+        for name, item, tid in (("core", servers["core"], None), ("control_agent", servers["control_agent"], None),
+                                ("device", device, config.TERMINAL_ID), ("device2", device2, config.TERMINAL2_ID),
+                                ("noagent", noagent, config.NOAGENT_TERMINAL_ID))]})
+    if policy_admin is not None:  # 기준 서명 단말 정책(발행 번호 1, 승인서 없음). 운영 중 판은 모두 초안 → 2인 승인 → 관리 PC 서명
+        now = int(time.time())
+        doc = tpol.sign_policy(policy_admin, {**tpol.baseline_content(), "issue": 1, "issued_at": now, "expires_at": now + 365 * 86400})
+        for area in ("core", "control", "control_agent"):
+            write_json(out / area / "policy" / tpol.POLICY_FILE, doc)
+        for area in ("agent", "agent2", "control_agent"):
+            write_json(out / area / "rings" / "policy.json", [policy_admin.verify_key().to_record()])
+        write_json(out / "admin" / tpol.ISSUE_FILE, {"issue": 1})
 
 
 def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, experimental_ohttp_only: bool = False,
@@ -302,8 +326,8 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     # 업무 단말 화면 로그인(시험 발급자 모드): Keycloak 과 같은 계정·비밀번호의 대조값만 단말에 둔다(원문 없음)
     write_json(out / "terminal" / ACCOUNTS_FILE, {"accounts": {account: {"kind": kind, "verifier": make_verifier(passwords[account])}
                                                               for account, kind in TERMINAL_ACCOUNTS.items()}})
-    terminal_pki(out, policy_src, hmac_master)
-    for live in ("policy_live", "policy_status", "obs", "control_data", "terminals"):
+    terminal_pki(out, policy_src, hmac_master, policy_admin)
+    for live in ("policy_live", "policy_status", "obs", "control_data", "terminals", TERMINAL_POLICY_LIVE):
         (out / live).mkdir(parents=True, exist_ok=True)
     for service in RUNTIME_SERVICES:  # 재전송 장부 쓰기 폴더(R2-L1)
         (out / "runtime" / service).mkdir(parents=True, exist_ok=True)

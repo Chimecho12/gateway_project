@@ -21,6 +21,7 @@ from backend.common.replay import ReplayLedger, ledger_for
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing
 from backend.common.telemetry import TelemetryEmitter
+from backend.common import terminal_policy as tpol
 from backend.common.tls import DeviceVerifier
 from backend.gateway.core.auth import OidcConfig, TokenVerifier
 from backend.gateway.core.certificate import CertificateIssuer
@@ -112,6 +113,29 @@ def load_resume_ring(state: Path) -> KeyRing:
     return ring
 
 
+def terminal_policy_watcher(state: Path, approval_ring: KeyRing | None = None,
+                            floor_dir: Path | None = None) -> tpol.TerminalPolicyWatcher | None:
+    """서명 단말 정책 감시자(core·control·에이전트 수신, FR-OPS-05). 검증 공개키는 상태 폴더 rings/policy.json(관리 PC 정책 서명
+    열쇠의 공개 부분). 기준 판은 상태 폴더 policy/terminal_policy.json(provision), 운영 중 판은 N2SF_TERMINAL_POLICY_DIR.
+    받은 가장 큰 발행 번호는 N2SF_RUNTIME_DIR 에 남긴다(재기동 뒤 롤백 거부). 공개키가 없으면 None(단말 정책 없음)."""
+    ring_path = state / "rings" / "policy.json"
+    if not ring_path.exists():
+        return None
+    ring = load_ring(ring_path)
+    base = state / "policy" / tpol.POLICY_FILE
+    fallback = None
+    if base.exists():
+        try:
+            fallback = tpol.load_policy(read_json(base), ring, approval_ring)
+        except tpol.TerminalPolicyError:
+            fallback = None
+    live = Path(config.TERMINAL_POLICY_DIR) / tpol.POLICY_FILE if config.TERMINAL_POLICY_DIR else None
+    if floor_dir is None and config.RUNTIME_DIR:
+        floor_dir = Path(config.RUNTIME_DIR)
+    floor = floor_dir / tpol.FLOOR_FILE if floor_dir is not None else None
+    return tpol.TerminalPolicyWatcher(live, ring, fallback, floor, approval_ring)
+
+
 def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
     refs = load_refs(state / "keys" / REFS_KEY_FILE)  # 키 ID(HMAC-01 등)와 함께 읽는다(GOV-PRV-01)
     catalog = load_catalog(state)
@@ -148,7 +172,8 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             importer=ImportJudge(load_ring(state / "rings" / "nodes.json"), NonceLedger(ledger=ledger("import-nonce", xcert.TIME_QUANTUM))),
             telemetry=telemetry,
             store=store,
-            posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None),
+            posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None,
+                                    terminal_policy=terminal_policy_watcher(state)),
             device_required=config.DEVICE_MTLS,
         )
         devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None

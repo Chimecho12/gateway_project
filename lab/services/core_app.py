@@ -16,6 +16,7 @@
                                    since, until, recent. 색인만 쓰고 원문·봉인 행 내용은 담지 않는다
   GET  /v1/scope-usage             범위표 기본값 칸으로 판정된 건수(FR-OPS-08): 기록 수, 기본값을 쓴 기록 수, 칸별·범위표 판별 건수.
                                    since, until. 색인만 쓴다
+  GET  /v1/terminal-incidents      단말별 격리 제안 대상 판정 건수(FR-ICN-04): since, codes(쉼표). 단말은 참조값(HMAC)만. 색인만 쓴다
   GET  /v1/codes                   판정 코드 사전(DR-SCH-10)
   GET  /healthz
 
@@ -164,6 +165,16 @@ async def scope_usage(since: float | None = None, until: float | None = None):
     assert runtime is not None
     usage = await asyncio.to_thread(runtime.store.scope_usage, since=since, until=until)
     return {"record_version": RECORD_VERSION, **usage}
+
+
+@app.get("/v1/terminal-incidents", dependencies=[Depends(require_delegation)])
+async def terminal_incidents(since: float | None = None, codes: str = "B-RSK,D-COV,B-AUT"):
+    assert runtime is not None
+    picked = tuple(c for c in codes.split(",") if c in ("B-RSK", "D-COV", "B-AUT"))
+    if not picked:
+        raise HTTPException(status_code=400, detail="codes")
+    out = await asyncio.to_thread(runtime.store.terminal_incidents, since=since, codes=picked)
+    return {"record_version": RECORD_VERSION, **out}
 
 
 @app.post("/v1/chat/completions")

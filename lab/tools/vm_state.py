@@ -3,7 +3,7 @@
 provision 은 관리 PC 한 곳에서 전체 상태를 만든다. 이 도구는 그 상태를 VM 별 폴더로 나눠, 각 VM 이 자기 구성요소의
 폴더만 받게 한다. 정책 묶음 서명 열쇠(admin)와 시험 발급자 비밀 JWK(issuer)는 어느 VM 에도 보내지 않는다(관리 PC 전용).
 
-  python -m lab.tools.vm_state split --master state --out <폴더>    <폴더>/{gw,term,relay,node}/ 를 만든다(이미 있으면 거부)
+  python -m lab.tools.vm_state split --master state --out <폴더>    <폴더>/{gw,term,term2,relay,node}/ 를 만든다(이미 있으면 거부)
   python -m lab.tools.vm_state check --root <폴더>                   VM 마다 다른 VM·관리 PC 의 비밀 열쇠가 없는지 확인
   python -m lab.tools.vm_state table                                 VM 별 비밀 열쇠 표(Markdown)
 
@@ -23,24 +23,27 @@ from lab.tools.provision import KEY_PLACEMENT
 COMPONENT_VM = {
     "core": "gw", "egress": "gw", "dlp": "gw", "node_int": "gw", "pathmon": "gw", "control": "gw", "iam": "gw",
     "control_agent": "gw",  # 업무망 에이전트 수신(/agent/* 만, D4)
-    "terminal": "term", "agent": "term",  # 업무 단말과 그 단말의 모의 에이전트(같은 단말 인증서)
+    "terminal": "term", "agent": "term",  # 업무 단말 term-1 과 그 단말의 모의 에이전트(같은 단말 인증서 TERM-LAB-001)
+    "terminal2": "term2", "agent2": "term2",  # 업무 단말 term-2(TERM-LAB-002, 단말마다 다른 인증서·참조값, D5)
     "relay": "relay",
     "node": "node",
     "admin": "pc", "issuer": "pc",
 }
-VMS = ("gw", "term", "relay", "node")
+VMS = ("gw", "term", "term2", "relay", "node")
 # VM 별 빈 쓰기 폴더(컨테이너가 쓰는 곳)
 WRITABLE = {
-    "gw": ("policy_live", "policy_status", "control_data", "terminals", "runtime/core", "runtime/egress", "runtime/pathmon", "runtime/node_int"),
-    "term": ("runtime/agent",),
+    "gw": ("policy_live", "policy_status", "control_data", "terminals", "terminal_policy_live", "runtime/core", "runtime/egress",
+           "runtime/pathmon", "runtime/node_int", "runtime/control_agent"),
+    "term": ("runtime/agent", "runtime/fw"),  # fw: 단말 방화벽 적용기(호스트 서비스·모의 컨테이너)의 상태
+    "term2": ("runtime/agent", "runtime/fw"),
     "relay": ("obs",),
     "node": ("obs", "runtime/node"),
 }
 # KEY_PLACEMENT 에 없지만 비밀인 파일(구성요소 폴더 기준 상대 경로 → 구성요소)
 EXTRA_SECRETS = {
     "keys/telemetry.json": ("core", "egress", "pathmon"),
-    "keys/user-001.json": ("terminal",),
-    "login/accounts.json": ("terminal",),  # 단말 화면 로그인 비밀번호 대조값(scrypt, 원문 없음, FR-OPS-07)
+    "keys/user-001.json": ("terminal", "terminal2"),
+    "login/accounts.json": ("terminal", "terminal2"),  # 단말 화면 로그인 비밀번호 대조값(scrypt, 원문 없음, FR-OPS-07)
 }
 
 
@@ -101,7 +104,7 @@ def check(root: Path) -> int:
 def markdown_table() -> str:
     table = secrets_by_vm()
     rows = ["| 받는 곳 | 비밀 파일(상태 폴더 기준) |", "|---|---|"]
-    names = {"gw": "gw", "term": "term-1·term-2", "relay": "relay", "node": "node", "pc": "관리 PC(어느 VM 에도 보내지 않음)"}
+    names = {"gw": "gw", "term": "term-1", "term2": "term-2", "relay": "relay", "node": "node", "pc": "관리 PC(어느 VM 에도 보내지 않음)"}
     for vm in (*VMS, "pc"):
         rows.append(f"| {names[vm]} | {', '.join(f'`{r}`' for r in table[vm]) or '없음'} |")
     return "\n".join(rows)

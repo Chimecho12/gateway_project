@@ -8,7 +8,7 @@
   "vms": {
     "gw": {"port": 2231, "role": "gw"},
     "term1": {"port": 2232, "role": "term", "term_addr": "10.10.1.21"},
-    "term2": {"port": 2233, "role": "term", "term_addr": "10.10.1.22"},
+    "term2": {"port": 2233, "role": "term2", "term_addr": "10.10.1.22"},
     "relay": {"port": 2234, "role": "relay"},
     "node": {"port": 2235, "role": "node", "compose_extra": "deploy/vm/sim/rehearsal/node-threads.yml"}
   },

@@ -628,6 +628,67 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
+# [5-14] (L7, 선택) 단말 상태 보기: 두 단말의 방화벽 적용기·에이전트(기준 프로필)와 term2 의 연결(단말 간 차단 E04)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 base
+
+
+# =====================================================================
+# [5-15] (L7, 선택) term2 격리: 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → term2 에이전트가 받아 격리 프로필
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝나면 반드시 5-16 으로 해제한다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal isolate term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 isolate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 isolate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open terminals
+
+
+# =====================================================================
+# [5-16] (L7, 선택) term2 격리 해제(되돌리기): 같은 2인 승인 → PC 서명 → gw → term2 가 기준 프로필로
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal release term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 base
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 base
+
+
+# =====================================================================
+# [5-17] (L7, 선택) 단말 초안만 만들기(관리자 A). 승인은 관리 대시보드 단말 화면에서 관리자 B 가 한다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $ACTION = isolate(격리) 또는 release(해제). 끝에 나오는 초안 번호(T0003 같은 것)를 적어 둔다
+# =====================================================================
+$ACTION = "isolate"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal-draft $ACTION term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open terminals
+
+
+# =====================================================================
+# [5-18] (L7, 선택) 관리자 B 가 대시보드에서 승인한 단말 초안을 PC 에서 확인·서명해 gw 로 보내기(terminal-sign)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $DRAFT = 5-17 에서 나온 초안 번호(대시보드 단말 화면의 '승인됨(서명 대기)' 초안), $FWPROF = 격리면 isolate, 해제면 base
+# =====================================================================
+$DRAFT = "T0003"
+$FWPROF = "isolate"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal-sign $DRAFT
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 $FWPROF
+
+
+# =====================================================================
 # [6-1] 시연 상태 되돌리기(reset): 공격 끄기, 경로 ② 끄기, 목적지 정지 여부 안내
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)

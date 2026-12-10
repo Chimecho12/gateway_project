@@ -1,0 +1,13 @@
+{
+  "profile_id": "TP-ISO-1",
+  "table": "inet n2sf_term",
+  "description": "격리 프로필(FR-ICN-04, E01). 서명 단말 정책에서 그 단말의 상태가 isolated 일 때 적용기가 건다. 업무망 에이전트 수신(8089)만 남기고(되돌림 정책을 받아야 하므로) core·Keycloak·다른 단말로 가는 연결은 이미 맺은 것까지 모두 끊는다. 자리표시자 규칙은 기준 프로필(profile.json)과 같다.",
+  "rules": [
+    "chain output { type filter hook output priority 0 ; policy drop ; }",
+    "add rule inet n2sf_term output oif lo accept",
+    "add rule inet n2sf_term output ip daddr %control_agent% tcp dport 8089 accept",
+    "chain input { type filter hook input priority 0 ; policy drop ; }",
+    "add rule inet n2sf_term input iif lo accept",
+    "add rule inet n2sf_term input ip saddr %control_agent% tcp sport 8089 ct state established accept"
+  ]
+}

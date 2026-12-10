@@ -20,5 +20,6 @@ services:
   relay: {profiles: [not-on-this-vm]}
   control_gate: {profiles: [not-on-this-vm]}
   terminal_agent: {profiles: [not-on-this-vm]}
+  terminal_fw: {profiles: [not-on-this-vm]}  # 단말 방화벽 적용기(D5): term VM 에만
   control_agent: {profiles: [not-on-this-vm]}
   keycloak: {profiles: !override [not-on-this-vm]}

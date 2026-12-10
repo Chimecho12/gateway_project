@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:terminal:approval:1",
+  "title": "단말 제어 초안 승인서 판 1(FR-OPS-05, GOV-POL-01, INV-POL-01)",
+  "description": "control 이 작성자와 다른 관리자의 승인을 받은 단말 제어 초안에 승인 전용 열쇠(POL-APPROVE-01, control 만 가짐)로 서명한 승인서. 용도(typ)가 정책 묶음 승인서(n2sf-policy-approval)와 달라 서로 바꿔 쓸 수 없다. 관리 PC 도구는 서명·작성자 ≠ 승인자·초안 내용 해시·바탕 발행 번호·유효기간·한 번만 쓰기를 확인한 뒤에만 단말 정책에 서명하고 그 approval 칸에 그대로 넣는다. 행위자는 HMAC 참조값만 둔다",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["typ", "approval_version", "draft_id", "draft_hash", "base_issue", "action", "terminal_ref", "author_ref", "approver_ref", "approved_at", "expires_at", "sig"],
+  "properties": {
+    "typ": {"const": "n2sf-terminal-approval"},
+    "approval_version": {"const": "1"},
+    "draft_id": {"type": "string", "pattern": "^T[0-9]{4,8}$"},
+    "draft_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "승인한 단말 정책 내용(정책에서 issue·issued_at·expires_at·approval·sig 를 뺀 객체)의 JCS SHA-256"},
+    "base_issue": {"type": "integer", "minimum": 0, "description": "승인할 때 control 이 적재하고 있던 단말 정책의 발행 번호"},
+    "action": {"enum": ["allow", "isolate", "release", "end_session", "refresh_list", "notice", "revoke_cert"]},
+    "terminal_ref": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "author_ref": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "approver_ref": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "approved_at": {"type": "integer", "minimum": 0},
+    "expires_at": {"type": "integer", "minimum": 0},
+    "sig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "value"],
+      "properties": {"key_id": {"type": "string"}, "value": {"type": "string"}}
+    }
+  }
+}

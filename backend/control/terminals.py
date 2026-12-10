@@ -62,15 +62,25 @@ def summarize(report: dict) -> dict:
     self_check = agent.get("self_check")
     if self_check not in ("COMPLIANT", "NONCOMPLIANT"):
         raise ReportError("bad_report", "self_check 형식 오류")
+    issue = agent.get("policy_issue", "")
+    if issue and not issue.isdigit():
+        raise ReportError("bad_report", "policy_issue 형식 오류")
+    applied = agent.get("profile")
+    enforcer = agent.get("enforcer")
+    if applied not in (None, "base", "isolate") or enforcer not in (None, "nft", "sim", "none"):
+        raise ReportError("bad_report", "profile·enforcer 형식 오류")
     return {"rules_sha256": rules, "rule_count": int(count), "profile_id": agent.get("profile_id") or None, "self_check": self_check,
-            "os": " ".join(v for v in (osv.get("name", ""), osv.get("version", "")) if v)[:128]}
+            "os": " ".join(v for v in (osv.get("name", ""), osv.get("version", "")) if v)[:128],
+            "policy_issue": int(issue) if issue and int(issue) > 0 else None, "applied_profile": applied, "enforcer": enforcer}
 
 
 class TerminalIntake:
-    def __init__(self, registry: RegistryFolder, ref_key: TerminalRefKey, clock: Callable[[], float] = time.time) -> None:
+    def __init__(self, registry: RegistryFolder, ref_key: TerminalRefKey, clock: Callable[[], float] = time.time,
+                 revoked: Callable[[str], bool] | None = None) -> None:
         self.registry = registry
         self.ref_key = ref_key
         self.clock = clock
+        self.revoked = revoked  # 서명 단말 정책에서 인증서를 폐기한 단말(terminal_ref)이면 참: 보고를 받지 않는다(FR-OPS-05)
 
     def accept(self, device: DeviceIdentity, body: bytes) -> dict:
         if len(body) > MAX_REPORT_BYTES:
@@ -85,6 +95,8 @@ class TerminalIntake:
             raise ReportError("schema", str(exc)) from exc
         summary = summarize(report)
         terminal_ref = self.ref_key.ref(device.terminal_id)
+        if self.revoked is not None and self.revoked(terminal_ref):
+            raise ReportError("revoked", "인증서를 폐기한 단말의 보고는 받지 않는다", 403)
         record = {"record_version": RECORD_VERSION, "terminal_ref": terminal_ref, "ref_kid": self.ref_key.kid,
                   "received_at": round(self.clock(), 3), "seq": report["seq"], "report_sha256": hash_obj(report),
                   "agent_version": report["agent"]["agent_version"], "collector": report["agent"]["collector"],

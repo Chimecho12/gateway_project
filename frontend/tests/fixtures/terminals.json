@@ -1,5 +1,5 @@
 {
-  "view_version": "1",
+  "view_version": "2",
   "now": 1796855463.702,
   "settings": {
     "enforce": true,
@@ -12,9 +12,36 @@
     "allowed": 0,
     "unknown": 1,
     "stale": 0,
-    "isolated": 0
+    "isolated": 1
   },
   "terminals": [
+    {
+      "terminal_ref": "0c1d2e3f405162738495a6b7c8d9e0f1021324354657687980a1b2c3d4e5f607",
+      "ref_kid": null,
+      "state": "isolated",
+      "reason": "policy_isolated",
+      "compliance": "NONCOMPLIANT",
+      "received_at": 0.0,
+      "age_seconds": null,
+      "seq": null,
+      "self_check": null,
+      "profile_id": null,
+      "rule_count": null,
+      "rules_match": false,
+      "agent_version": null,
+      "collector": null,
+      "os": null,
+      "applied_issue": null,
+      "applied_profile": null,
+      "enforcer": null,
+      "policy_state": "isolated",
+      "policy_action": "isolate",
+      "policy_draft_id": "T0001",
+      "cert_revoked": false,
+      "notice": null,
+      "sessions_not_before": null,
+      "pending_draft": null
+    },
     {
       "terminal_ref": "ff6de69ea7d130aae6810539e0e1c47bc2eb3b4c5659a52775cc6bb8e02fd330",
       "ref_kid": "HMAC-01",
@@ -30,8 +57,57 @@
       "rules_match": false,
       "agent_version": "sim-1.0",
       "collector": "osquery-sim",
-      "os": "Windows 11"
+      "os": "Windows 11",
+      "applied_issue": 2,
+      "applied_profile": "base",
+      "enforcer": "nft",
+      "policy_state": "allowed",
+      "policy_action": null,
+      "policy_draft_id": null,
+      "cert_revoked": false,
+      "notice": null,
+      "sessions_not_before": null,
+      "pending_draft": null
     }
   ],
+  "policy": {
+    "issue": 2,
+    "issued_at": 1796855000,
+    "expires_at": 1799447000,
+    "draft_id": "T0001",
+    "policy_hash": "5555555555555555555555555555555555555555555555555555555555555555",
+    "advisor": {
+      "threshold": 3,
+      "window_seconds": 600,
+      "codes": [
+        "B-RSK",
+        "D-COV",
+        "B-AUT"
+      ]
+    },
+    "profiles": {
+      "base": {
+        "profile_id": "TP-LAB-1",
+        "rules_sha256": "d481f36902d18fe51892b3bb9334f570ce69ae98e3ecfdbf19c0146f40d2467f"
+      },
+      "isolate": {
+        "profile_id": "TP-ISO-1",
+        "rules_sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+      }
+    },
+    "isolated": 1,
+    "revoked": 0,
+    "entries": 1
+  },
+  "suggestions": [
+    {
+      "terminal_ref": "ff6de69ea7d130aae6810539e0e1c47bc2eb3b4c5659a52775cc6bb8e02fd330",
+      "count": 4,
+      "last_at": 1796855400.5,
+      "threshold": 3,
+      "pending_draft": null
+    }
+  ],
+  "suggestions_error": null,
   "note": "보고가 한 번도 없는 단말(에이전트 없음)은 등록부에 없으므로 이 목록에 나오지 않는다. core 는 그런 단말의 요청을 미확인(B-DEV, 차단)으로 판정한다"
 }

@@ -31,6 +31,15 @@ COPY frontend/dist/termu[i] /ui/termui/
 COPY frontend/dist/asset[s] /ui/assets/
 ENV N2SF_UI_DIR=/ui
 
+# 단말 방화벽 적용기(lab.agent.applier, FR-ICN-04·07, plan D-4 모의). 단말 이미지에 nft 명령만 더한다. compose 의 terminal_fw 가
+# 능력 NET_ADMIN 하나·읽기 전용 루트·새 권한 금지로, 단말 컨테이너의 망을 같이 써서(network_mode) 그 망 이름공간에만 건다.
+# nft 가 능력을 쓰려면 uid 0 으로 돈다(능력은 NET_ADMIN 하나). 실제 VM 은 이 이미지 대신 호스트 서비스(n2sf-term-fw.service)를 쓴다
+FROM terminal AS terminal-fw
+USER 0:0
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nftables \
+ && rm -rf /var/lib/apt/lists/*
+
 FROM services AS relay-test
 COPY lab/tools/bypass.py ./lab/tools/
 

@@ -8,6 +8,8 @@ import type {
   PolicyBundle,
   PolicyDraft,
   TelemetryEvent,
+  TerminalApproval,
+  TerminalDraft,
   VerdictRecord,
 } from "./generated";
 import type { Provenance } from "./generated/policy_bundle";
@@ -535,28 +537,67 @@ export interface AuditView {
 /** 단말 상태(core 와 같은 판단). allowed 허용, unknown 미확인(보고 없음·규칙 불일치·자체 점검 실패), stale 시한 초과, isolated 격리 */
 export type TerminalState = "allowed" | "unknown" | "stale" | "isolated";
 
-/** GET /v1/terminals(control) 한 줄: 단말 상태 등록부(에이전트 보고)의 단말마다. 단말 ID 원값·인증서 지문은 없다. */
+/** GET /v1/terminals(control) 한 줄: 단말 상태 등록부(에이전트 보고)의 단말마다. 단말 ID 원값·인증서 지문은 없다.
+ * 판 2(D5): 에이전트가 적용한 단말 정책 발행 번호·프로필·적용기와 서명 단말 정책의 항목(격리·폐기·공지). 서명 단말 정책에만
+ * 있고 보고가 없는 단말도 한 줄로 오며, 그때 보고 칸은 null 이다. */
 export interface TerminalRow {
   terminal_ref: string;
-  ref_kid: string;
+  ref_kid: string | null;
   state: TerminalState;
   reason: string;
   compliance: "COMPLIANT" | "NONCOMPLIANT" | "UNKNOWN";
   received_at: number;
-  age_seconds: number;
-  seq: number;
-  self_check: "COMPLIANT" | "NONCOMPLIANT";
+  age_seconds: number | null;
+  seq: number | null;
+  self_check: "COMPLIANT" | "NONCOMPLIANT" | null;
   profile_id: string | null;
-  rule_count: number;
+  rule_count: number | null;
   rules_match: boolean;
-  agent_version: string;
-  collector: string;
-  os: string;
+  agent_version: string | null;
+  collector: string | null;
+  os: string | null;
+  applied_issue?: number | null;
+  applied_profile?: "base" | "isolate" | null;
+  enforcer?: "nft" | "sim" | "none" | null;
+  policy_state?: "allowed" | "isolated";
+  policy_action?: TerminalAction | null;
+  policy_draft_id?: string | null;
+  cert_revoked?: boolean;
+  notice?: string | null;
+  sessions_not_before?: number | null;
+  pending_draft?: string | null;
 }
 
-/** GET /v1/terminals(control): 단말 상태 목록(IF-API-03, FR-OPS-01). settings 는 서명 정책 terminals 칸(판 7). */
+/** 단말 고정 동작(FR-OPS-05): 허용·격리·격리 해제·세션 종료·목록 갱신·공지·인증서 폐기 */
+export type TerminalAction = TerminalDraft["action"];
+
+/** 서명 단말 정책 요약(control 이 적재한 판) */
+export interface TerminalPolicyView {
+  issue: number;
+  issued_at: number;
+  expires_at: number;
+  draft_id: string | null;
+  policy_hash: string;
+  advisor: { threshold: number; window_seconds: number; codes: string[] };
+  profiles: Record<string, { profile_id: string; rules_sha256: string }>;
+  isolated: number;
+  revoked: number;
+  entries: number;
+}
+
+/** 격리 제안(IsolationAdvisor): core 판정 색인의 단말별 B-RSK·D-COV·B-AUT 건수가 정책 기준 이상인 단말 */
+export interface TerminalSuggestion {
+  terminal_ref: string;
+  count: number;
+  last_at: number | null;
+  threshold: number;
+  pending_draft: string | null;
+}
+
+/** GET /v1/terminals(control): 단말 상태 목록(IF-API-03, FR-OPS-01). settings 는 서명 정책 terminals 칸(판 7).
+ * 판 2: 서명 단말 정책 요약(policy)과 격리 제안(suggestions)을 더한다. 판 1 응답에는 두 칸이 없다. */
 export interface TerminalsView {
-  view_version: "1";
+  view_version: "1" | "2";
   now: number;
   settings: {
     enforce: boolean;
@@ -567,5 +608,20 @@ export interface TerminalsView {
   };
   counts: Record<TerminalState, number>;
   terminals: TerminalRow[];
+  policy?: TerminalPolicyView | null;
+  suggestions?: TerminalSuggestion[];
+  suggestions_error?: string | null;
   note: string;
+}
+
+/** GET /admin/terminal-drafts */
+export interface TerminalDraftList {
+  drafts: TerminalDraft[];
+}
+
+/** GET /admin/terminal-drafts/{id}: 요약, 승인된 최종 내용(서명 전 단말 정책 내용), 승인서 */
+export interface TerminalDraftDetail {
+  draft: TerminalDraft;
+  final: Record<string, unknown> | null;
+  approval: TerminalApproval | null;
 }

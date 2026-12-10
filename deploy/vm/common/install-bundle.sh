@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # VM 안에서 배포 묶음을 설치한다. PC 의 deploy/virtualbox/n2sf.ps1 push 가 묶음(dist/vm-bundles/<역할>/)을 VM 의 전송 폴더로
 # 복사하고 SSH 로 실행한다. ~/n2sf-bundle 에 묶음을 수동 복사했다면 VM 에서 직접 실행해도 된다:
-#   bash ~/n2sf-bundle/install-bundle.sh <역할 gw|term|relay|node> [--term-addr 10.10.1.22] [--compose-extra <파일>] [--keep]
+#   bash ~/n2sf-bundle/install-bundle.sh <역할 gw|term|term2|relay|node> [--term-addr 10.10.1.22] [--compose-extra <파일>] [--keep]
+#   (term2 = term-2 VM: term 과 같은 이미지·덮어쓰기, 단말 ID TERM-LAB-002 의 단말 인증서·상태 폴더 terminal2·agent2)
 # 순서: sha256 확인 → 옛 서비스 내리기(gw 는 옛 gocryptfs 저장소 닫기까지) → 옛 실습 또는 이전 배포 보관
 #       → 새 코드 풀기 → docker load → state 배치·소유자 10001 → 그 VM 의 .env(COMPOSE_FILE 덮어쓰기) → compose 문법 확인
 # 인터넷이 필요 없다(gw·term 은 n2sf_guard 로 막혀 있다). 이미지는 PC 에서 만든 것을 docker load 한다(VM 안 빌드 없음).
@@ -89,7 +90,8 @@ while [ $# -gt 0 ]; do
     *) echo "알 수 없는 인자: $1" >&2; exit 2 ;;
   esac
 done
-case "$ROLE" in gw|term|relay|node) ;; *) echo "사용: install-bundle.sh <gw|term|relay|node> [--term-addr 주소]" >&2; exit 2 ;; esac
+case "$ROLE" in gw|term|term2|relay|node) ;; *) echo "사용: install-bundle.sh <gw|term|term2|relay|node> [--term-addr 주소]" >&2; exit 2 ;; esac
+VMDIR="$ROLE"; [ "$ROLE" = term2 ] && VMDIR=term  # term-2 는 term 의 덮어쓰기(deploy/vm/term)를 같이 쓴다
 B="$(cd "$(dirname "$0")" && pwd)"
 manifest() { python3 -c "import json,sys; d=json.load(open(sys.argv[1], encoding='utf-8')); v=d.get(sys.argv[2]); print(' '.join(v) if isinstance(v, list) else ('' if v is None else v))" "$B/manifest.json" "$1"; }
 
@@ -210,14 +212,16 @@ fi
 tar -xzf "$B/state.tar.gz" -C "$L" --no-same-owner
 sudo chown -R 10001:10001 "$L/state"
 # (상태 폴더는 이제 10001 소유라 확인도 sudo 로 한다)
-if sudo test -d "$L/state/policy_live"; then sudo chown -R "$(id -u):$(id -g)" "$L/state/policy_live"; fi
+for live in policy_live terminal_policy_live; do
+  if sudo test -d "$L/state/$live"; then sudo chown -R "$(id -u):$(id -g)" "$L/state/$live"; fi
+done
 if [ "$ROLE" = gw ]; then
   sudo install -d -o 10001 -g 10001 -m 700 "$L/secure" "$L/secure/sealed_audit"
 fi
 say "상태 배치: 자기 열쇠 $(manifest secrets | wc -w)개(소유자 10001, 다른 사용자 읽기 불가)"
 
 # 9) 이 VM 의 .env(COMPOSE_FILE 덮어쓰기). 비밀값은 적지 않는다
-compose="docker-compose.yml:deploy/vm/$ROLE/compose.override.yml"
+compose="docker-compose.yml:deploy/vm/$VMDIR/compose.override.yml"
 {
   echo "# install-bundle.sh 가 썼다($(date -u +%Y-%m-%dT%H:%M:%SZ)). 비밀값은 적지 않는다"
   case "$ROLE" in
@@ -234,6 +238,11 @@ compose="docker-compose.yml:deploy/vm/$ROLE/compose.override.yml"
         echo "N2SF_UI_SOCK_DIR=./run/ui"
         echo "N2SF_UI_GID=$(id -g)"
       fi ;;
+    term2)
+      # term-2: 주소와 단말 상태 폴더만 다르다(단말 화면은 term-1 에만)
+      echo "N2SF_TERM_ADDR=$TERM_ADDR"
+      echo "N2SF_TERMINAL_STATE=terminal2"
+      echo "N2SF_AGENT_STATE=agent2" ;;
     node)
       # 공개 모델 묶음(gpt2·gemma3)은 같은 노드 이미지와 가중치 폴더를 쓴다. gemma3 는 그 위에 모델만 바꾸는 덮어쓰기를 붙인다
       # (n2sf-vm.sh model gpt2|gemma3|mock 이 맨 끝의 덮어쓰기만 바꾼다)
@@ -253,6 +262,27 @@ cp "$B/manifest.json" "$L/.n2sf-bundle.json"
 say "COMPOSE_FILE=$compose"
 say "이 VM 의 서비스: $(cd "$L" && docker compose config --services | sort | paste -sd' ')"
 
+# 9b) 단말 방화벽 적용기(호스트 서비스 n2sf-term-fw, FR-ICN-04·07, plan D-4). 단말 컨테이너의 망 이름공간에 nftables 로
+#     기준 프로필(단말 간 차단) 또는 격리 프로필을 건다. root 로 도는 것은 root 소유 사본(/usr/local/lib/n2sf, /etc/n2sf/terminal)뿐이다
+#     (SSH 사용자가 고칠 수 있는 배포 폴더의 파일을 root 로 실행하지 않는다). 요청(프로필 이름)은 state/runtime/agent 에서 읽고
+#     상태는 state/runtime/fw 에 쓴다. systemd 가 없는 리허설 모의 호스트에서는 같은 명령을 배경 프로세스로 띄운다
+if [ "$ROLE" = term ] || [ "$ROLE" = term2 ]; then
+  sudo install -d -m 755 /usr/local/lib/n2sf /etc/n2sf/terminal
+  sudo install -m 644 "$L/lab/agent/applier.py" /usr/local/lib/n2sf/term-fw.py
+  sudo install -m 644 "$L/config/terminal/profile.json" "$L/config/terminal/isolate.json" /etc/n2sf/terminal/
+  fw_unit=$(sed "s#@N2SF_LAB@#$L#g" "$L/deploy/vm/term/n2sf-term-fw.service") || die "묶음에 단말 방화벽 적용기 단위 파일이 없다"
+  printf '%s\n' "$fw_unit" | sudo tee /etc/systemd/system/n2sf-term-fw.service >/dev/null
+  if [ -d /run/systemd/system ]; then
+    sudo systemctl daemon-reload && sudo systemctl enable n2sf-term-fw >/dev/null 2>&1 && sudo systemctl restart n2sf-term-fw \
+      || die "단말 방화벽 적용기(n2sf-term-fw)를 켜지 못했다(journalctl -u n2sf-term-fw)"
+  else
+    fw_cmd=$(printf '%s\n' "$fw_unit" | sed -n 's/^ExecStart=//p')
+    sudo pkill -f /usr/local/lib/n2sf/term-fw.py 2>/dev/null || :
+    sudo setsid -f sh -c "exec $fw_cmd >>/var/log/n2sf-term-fw.log 2>&1" </dev/null || die "단말 방화벽 적용기를 띄우지 못했다"
+  fi
+  say "단말 방화벽 적용기 n2sf-term-fw: 단말 컨테이너 망에 기준 프로필(단말 간 차단)·격리 프로필을 건다(상태 state/runtime/fw)"
+fi
+
 # 10) 알림(바꾸지 않고 알리기만): 단말 화면 소켓 전달, 차단 규칙·포워딩
 if [ "$ROLE" = term ]; then
   if grep -hiEqs '^\s*(AllowStreamLocalForwarding\s+(no|remote)|DisableForwarding\s+yes)' /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf; then
@@ -260,7 +290,7 @@ if [ "$ROLE" = term ]; then
     say "      /etc/ssh/sshd_config 에서 그 줄을 지우거나 'AllowStreamLocalForwarding local' 로 바꾸고 sudo systemctl reload ssh"
   fi
 fi
-if [ "$ROLE" = gw ] || [ "$ROLE" = term ]; then
+if [ "$ROLE" = gw ] || [ "$ROLE" = term ] || [ "$ROLE" = term2 ]; then
   if sudo -n nft list table inet n2sf_guard >/dev/null 2>&1; then
     cmp -s /etc/n2sf/guard.nft "$L/deploy/vm/common/guard.nft" 2>/dev/null || say "알림: /etc/n2sf/guard.nft 가 저장소 판(deploy/vm/common/guard.nft)과 다르다(바꾸지 않음. deploy/vm/common/install-host.sh 참고)"
   else

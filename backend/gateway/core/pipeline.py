@@ -275,6 +275,13 @@ class GatewayPipeline:
         ctx.user_ref, ctx.role = self.refs.user_ref(principal.sub), principal.role
         ctx.actor_ref = self.refs.actor_ref(principal.sub)
         ctx.terminal_ref = self.refs.terminal_ref(terminal_id)
+        control = self.posture.control(ctx.terminal_ref)  # 서명 단말 정책의 그 단말 항목(FR-OPS-05)
+        if control is not None:
+            if control.get("cert_revoked"):
+                return self._stop(run, ctx, "block", ["B-AUT"], "client_cert:revoked_policy")
+            not_before = control.get("sessions_not_before")
+            if not_before is not None and (principal.issued_at is None or principal.issued_at <= int(not_before)):
+                return self._stop(run, ctx, "block", ["B-AUT"], "session_ended")
         run.done("pass", note="단말 인증서(mTLS)·토큰 결속" if meta.device else "단말 ID 헤더·토큰 결속")
 
         # 2 단말 상태(등록부를 다시 읽음, FR-ICN-01)
@@ -286,7 +293,7 @@ class GatewayPipeline:
         device_posture_hash = posture_hash(posture)
         note = f"단말 상태 {ctx.posture}({posture.get('reason')})"
         if ctx.posture != ALLOWED:
-            if settings.enforce:
+            if settings.enforce or posture.get("reason") in ("policy_isolated", "policy_revoked"):  # 관리자 격리는 강제 설정과 상관없이
                 return self._stop(run, ctx, "block", ["B-DEV"], note, policy_version=policy_now.policy_version)
             run.done("unknown", note=note + ", 강제 끔(서명 정책 terminals.enforce)")
         else:

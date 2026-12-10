@@ -109,8 +109,9 @@ def test_tc01_provision_places_pki_by_area_and_agent_ref_matches_core(state):
     assert (state / "agent" / "tls" / "device.pem").read_bytes() == (state / "terminal" / "tls" / "device.pem").read_bytes()
     keys = {p.relative_to(state).as_posix() for p in state.rglob("*.key")}
     assert keys == {"core/tls/server.key", "control_agent/tls/server.key", "terminal/tls/device.key", "terminal/tls/noagent.key",
-                    "agent/tls/device.key", "admin/pki/ca.key"}
-    assert KEY_PLACEMENT["tls/device.key"] == ("terminal", "agent") and KEY_PLACEMENT["pki/ca.key"] == ("admin",)
+                    "agent/tls/device.key", "terminal2/tls/device.key", "agent2/tls/device.key", "admin/pki/ca.key"}
+    assert KEY_PLACEMENT["tls/device.key"] == ("terminal", "agent", "terminal2", "agent2") and KEY_PLACEMENT["pki/ca.key"] == ("admin",)
+    assert pki.subject_cn((state / "terminal2" / "tls" / "device.pem").read_bytes()) == "TERM-LAB-002"  # D5: 단말마다 다른 인증서
     assert not (state / "control" / "tls").exists() and not (state / "core" / "keys" / "terminal_ref.json").exists()
     profile = read_json(state / "agent" / "profile.json")
     assert profile["profile_id"] == "TP-LAB-1" and profile["report_interval_seconds"] == 10
@@ -426,7 +427,7 @@ def test_tc09_admin_terminal_list_states_and_audit(state, ctl):
     assert ctl.client.get("/v1/terminals", headers=ctl.user).status_code == 403
     r = ctl.client.get("/v1/terminals", headers=ctl.admin)
     view = r.json()
-    assert r.status_code == 200 and view["view_version"] == "1"
+    assert r.status_code == 200 and view["view_version"] == "2"
     assert view["counts"] == {"allowed": 1, "unknown": 1, "stale": 1, "isolated": 0}
     assert view["settings"]["enforce"] is True and view["settings"]["heartbeat_ttl_seconds"] == 60
     assert view["settings"]["rules_sha256"] == profile_digest()

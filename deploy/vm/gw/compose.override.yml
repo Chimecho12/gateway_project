@@ -1,6 +1,6 @@
 # gw: 경계 VM. 공공망(n2sf-pub, enp0s8)·사업자 구간(n2sf-ext, enp0s9)·관리망(n2sf-mgmt, enp0s10)에 macvlan 으로 붙는다.
 # zone_b 는 VM 안 내부망 그대로(core·egress·dlp·node_int·pathmon·control). 두 망을 잇는 길은 core→egress 응용 계층 하나다.
-# 이 VM 에서 띄우지 않는 서비스(terminal·terminal_agent·relay·node)는 profiles 로 뺀다.
+# 이 VM 에서 띄우지 않는 서비스(terminal·terminal_agent·terminal_fw·relay·node)는 profiles 로 뺀다.
 # 업무망 에이전트 수신(control_agent)은 공공망 10.10.1.12:8089 에만 연다(/agent/* 만, 단말 인증서 mTLS). 관리 API(control)는 관리망에만.
 # 사용: 저장소 루트 .env 에 COMPOSE_FILE=docker-compose.yml:deploy/vm/gw/compose.override.yml
 networks:
@@ -44,5 +44,6 @@ services:
       zone_b: {}                          # core·control 의 JWKS 조회
   terminal: {profiles: [not-on-this-vm]}
   terminal_agent: {profiles: [not-on-this-vm]}
+  terminal_fw: {profiles: [not-on-this-vm]}  # 단말 방화벽 적용기(D5): term VM 에만
   relay: {profiles: [not-on-this-vm]}
   node: {profiles: [not-on-this-vm]}

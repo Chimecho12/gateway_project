@@ -26,13 +26,14 @@ if [ ! -f "$ROOT/state/core/keys/store_key.json" ] || [ ! -f "$ROOT/state/contro
   done
   "$PY" -m lab.tools.provision --out "$ROOT/state"
 fi
-mkdir -p "$ROOT/state/policy_live" "$ROOT/state/policy_status" "$RUN/control" "$ROOT/state/terminals" "$ROOT/state/runtime/agent"
+mkdir -p "$ROOT/state/policy_live" "$ROOT/state/policy_status" "$RUN/control" "$ROOT/state/terminals" "$ROOT/state/runtime/agent" "$RUN/runtime/control_agent" "$ROOT/state/terminal_policy_live"
 rm -f "$ROOT/state/runtime/agent/mode.json" "$ROOT/state/runtime/agent/status.json"  # 모의 에이전트는 normal 로 시작
 export N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_EGRESS_URL=http://127.0.0.1:8081 N2SF_RELAY_URL=http://127.0.0.1:8082
 export N2SF_NODE_URL=http://127.0.0.1:8083 N2SF_INTERNAL_NODE_URL=http://127.0.0.1:8084 N2SF_DLP_URL=http://127.0.0.1:8085
 export N2SF_AUDIT_DIR="$RUN/audit" N2SF_PATHMON_URL="${N2SF_PATHMON_URL:-http://127.0.0.1:8086}"
 export N2SF_POLICY_LIVE_DIR="$ROOT/state/policy_live" N2SF_POLICY_STATUS_DIR="$ROOT/state/policy_status" \
-  N2SF_OBS_DIR="$RUN/obs" N2SF_CONTROL_DATA="$RUN/control" N2SF_TERMINALS_DIR="$ROOT/state/terminals"
+  N2SF_OBS_DIR="$RUN/obs" N2SF_CONTROL_DATA="$RUN/control" N2SF_TERMINALS_DIR="$ROOT/state/terminals" \
+  N2SF_TERMINAL_POLICY_DIR="$ROOT/state/terminal_policy_live"  # 서명 단말 정책(관리 PC 도구 lab.tools.terminal_ctl 이 씀)
 export N2SF_TERMINAL_CORE_URL=https://127.0.0.1:8088 N2SF_AGENT_URL=https://127.0.0.1:8089
 start() { # 이름 상태폴더 앱 포트 [역할]
   mkdir -p "$RUN/runtime/$1"
@@ -48,7 +49,7 @@ N2SF_STATE="$ROOT/state/core" N2SF_RUNTIME_DIR="$RUN/runtime/core" nohup "$PY" -
   --tls-port 8088 --tls-dir "$ROOT/state/core/tls" >"$RUN/core.log" 2>&1 &
 echo $! >"$RUN/core.pid"
 # 에이전트 수신(업무망 /agent/* 만): mTLS 8089, 건강 확인은 루프백 평문 8189
-N2SF_STATE="$ROOT/state/control_agent" nohup "$PY" -m lab.services.serve lab.services.agent_app:app --host 127.0.0.1 --port 8189 \
+N2SF_STATE="$ROOT/state/control_agent" N2SF_RUNTIME_DIR="$RUN/runtime/control_agent" nohup "$PY" -m lab.services.serve lab.services.agent_app:app --host 127.0.0.1 --port 8189 \
   --tls-port 8089 --tls-dir "$ROOT/state/control_agent/tls" >"$RUN/control_agent.log" 2>&1 &
 echo $! >"$RUN/control_agent.pid"
 # 모의 단말 에이전트(UEM 모사): 단말 인증서로 8089 에 상태를 보고한다. 모드는 python -m lab.agent ctl mode ... 로 바꾼다

@@ -10,6 +10,9 @@
 #   probe [@서비스] <주소[:포트]...>      도달 확인(deploy/vm/common/probe.py). 기본은 term 의 단말 컨테이너에서
 #   observe <relay|node> [N]              relay·node: 본 것 요약(deploy/vm/common/observe.py)
 #   policy-put [파일]                      gw: 서명된 정책 묶음(파일 또는 표준 입력)을 운영 중 정책 폴더에 원자적으로 바꿔 넣음
+#   terminal-policy-put [파일]             gw: 관리 PC 가 서명한 단말 정책(격리·해제 등)을 운영 중 단말 정책 폴더에 원자적으로 바꿔 넣음
+#   fw                                    term: 단말 방화벽 적용기 상태(프로필·발행 번호·변조 여부, 값만)
+#   fw-wait <base|isolate>                term: 에이전트가 서명 단말 정책을 받아 그 프로필을 걸고 보고할 때까지(최대 90초)
 #   token-put                             term: 표준 입력의 단말 토큰 JSON 을 단말 화면 토큰 파일(0640)로
 #   ui-check                              term: 단말 화면 소켓이 있고 SSH 사용자가 열 수 있는지
 #   model <status|gpt2|gemma3|mock> [--check]   node: 열쇠·이미지는 그대로 두고 모델만 바꿔 node 를 다시 띄움
@@ -186,6 +189,40 @@ PY
       put_stdin_json state/policy_live/policy_bundle.json 644 || exit 1
     fi
     python3 -c "import json; b=json.load(open('state/policy_live/policy_bundle.json', encoding='utf-8')); print('운영 중 정책을 바꿨다:', b['policy_version'], '발행', b['issue'])" ;;
+  terminal-policy-put)
+    [ "$(role)" = gw ] || { echo "단말 정책은 gw 에만 넣는다" >&2; exit 2; }
+    install -d state/terminal_policy_live
+    if [ -n "${1:-}" ]; then
+      [ -s "$1" ] || { echo "단말 정책 파일이 없다: $1" >&2; exit 2; }
+      put_file state/terminal_policy_live/terminal_policy.json 644 < "$1" || exit 1
+      rm -f "$1"
+    else
+      put_stdin_json state/terminal_policy_live/terminal_policy.json 644 || exit 1
+    fi
+    python3 -c "import json; d=json.load(open('state/terminal_policy_live/terminal_policy.json', encoding='utf-8')); a=d.get('approval') or {}; print('운영 중 단말 정책을 바꿨다: 발행', d['issue'], '초안', a.get('draft_id', '-'), '동작', a.get('action', '-'))" ;;
+  fw)
+    case "$(role)" in term|term2) ;; *) echo "단말 방화벽 적용기는 term 에만 있다" >&2; exit 2 ;; esac
+    # 상태 폴더(state/runtime)는 10001 소유 0700 이라 SSH 사용자가 못 읽는다. 둘 다 읽을 수 있는 에이전트 컨테이너 안에서 본다
+    id=$(cid terminal_agent) || exit 3
+    docker exec -i "$id" python3 - /data/fw/fw_status.json /data/runtime/status.json <<'PY'
+import json, sys, time
+def read(p):
+    try:
+        return json.load(open(p, encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+fw, ag = read(sys.argv[1]), read(sys.argv[2])
+age = int(time.time() - float(fw.get("updated_at") or 0)) if fw else None
+print(f"적용기: 프로필 {fw.get('profile', '-')} 변조 {fw.get('drift', '-')} 오류 {fw.get('error') or '없음'} (상태 {age if age is not None else '-'}초 전)")
+print(f"에이전트: 단말 정책 발행 {ag.get('policy_issue', '-')} 프로필 {ag.get('profile', '-')} 보고 일치 {ag.get('reported_synced', '-')} 공지 {ag.get('notice') or '-'}")
+sys.exit(0 if fw and not fw.get("error") else 1)
+PY
+    ;;
+  fw-wait)
+    case "$(role)" in term|term2) ;; *) echo "단말 방화벽 적용기는 term 에만 있다" >&2; exit 2 ;; esac
+    case "${1:-}" in base|isolate) ;; *) echo "사용: fw-wait <base|isolate>" >&2; exit 2 ;; esac
+    id=$(cid terminal_agent) || exit 3
+    docker exec "$id" python3 -m lab.agent wait --profile "$1" --timeout 90 ;;
   token-put)
     [ "$(role)" = term ] || { echo "단말 화면 토큰은 term 에만 넣는다" >&2; exit 2; }
     [ -d run/ui ] || { echo "단말 화면 폴더(run/ui)가 없다. 이 배포에는 단말 화면이 없다" >&2; exit 3; }

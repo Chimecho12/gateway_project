@@ -33,7 +33,8 @@ INSTALL = ROOT / "deploy" / "vm" / "common" / "install-bundle.sh"
 VMSH = ROOT / "deploy" / "vm" / "common" / "n2sf-vm.sh"
 REHEARSAL = ROOT / "deploy" / "vm" / "sim" / "rehearsal"
 SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "recover", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
-               "attack", "send", "observe", "path2", "policy-draft", "policy-sign", "wait", "resume", "reset", "model", "clip", "hf-token", "open")
+               "attack", "send", "observe", "path2", "policy-draft", "policy-sign", "wait", "resume", "reset", "model", "clip", "hf-token", "open",
+               "terminal", "terminal-draft", "terminal-sign")
 VM_PORTS = {"gw": 2231, "term1": 2232, "term2": 2233, "relay": 2234, "node": 2235}
 
 
@@ -190,14 +191,14 @@ def test_pc_tool_open_builds_screen_addresses_from_the_config_without_a_browser_
     sim = {**os.environ, "N2SF_CONFIG": str(REHEARSAL / "rehearsal.config.json"), "N2SF_NO_BROWSER": "1"}
     expect = {"term": "http://127.0.0.1:18090/", "live": "http://127.0.0.1:18087/ui/pathctl/#/live",
               "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts",
-              "policy": "http://127.0.0.1:18087/ui/admin/#/policy"}
+              "policy": "http://127.0.0.1:18087/ui/admin/#/policy", "terminals": "http://127.0.0.1:18087/ui/admin/#/terminals"}
     for page, url in expect.items():
         r = _ps_env("open", page, env=sim)
         assert r.returncode == 0 and f"주소: {url}" in r.stdout, (page, r.stdout + r.stderr)
     r = _ps_env("open", "risk", "-NoBrowser", env={**os.environ, "N2SF_CONFIG": str(ROOT / "deploy" / "virtualbox" / "n2sf.config.json")})
     assert r.returncode == 0 and "주소: http://192.168.60.10:8087/ui/pathctl/#/risk" in r.stdout
     r = _ps_env("open", "flow", env=sim)
-    assert r.returncode == 2 and "사용: open <term|live|risk|admin|policy>" in r.stdout
+    assert r.returncode == 2 and "사용: open <term|live|risk|admin|policy|terminals>" in r.stdout
     text = PS1.read_text(encoding="utf-8-sig")
     assert 'if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }' in text
     ui = text[text.index("function Cmd-Ui"):text.index("function Cmd-Attack")]
@@ -252,7 +253,7 @@ def test_guide_points_only_at_command_blocks_that_exist_and_covers_every_scene()
     refs = set(re.findall(r"명령어 파일 \[(\d+-\d+)\]", guide))
     assert refs and refs <= set(blocks), refs - set(blocks)
     assert set(blocks) <= refs, set(blocks) - refs  # 명령어 파일의 블록은 모두 가이드 어딘가에서 쓴다
-    for scene in ("L1", "L2", "L3", "L4", "L5", "L6"):
+    for scene in ("L1", "L2", "L3", "L4", "L5", "L6", "L7"):
         assert re.search(rf"^#+ .*{scene}\b", guide, re.M), scene
     for img in re.findall(r"\]\((img/[^)]+)\)", guide):
         assert (LIVE_DEMO / img).is_file(), img
@@ -312,7 +313,7 @@ def test_configs_point_at_the_same_five_vms_and_hold_no_secrets():
     sim = json.loads((REHEARSAL / "rehearsal.config.json").read_text(encoding="utf-8"))
     for cfg in (real, sim):
         assert {vm: v["port"] for vm, v in cfg["vms"].items()} == VM_PORTS
-        assert {vm: v["role"] for vm, v in cfg["vms"].items()} == {"gw": "gw", "term1": "term", "term2": "term", "relay": "relay", "node": "node"}
+        assert {vm: v["role"] for vm, v in cfg["vms"].items()} == {"gw": "gw", "term1": "term", "term2": "term2", "relay": "relay", "node": "node"}
         assert cfg["ssh_host"] == "127.0.0.1" and cfg["ssh_user"] == "n2sflab"
         assert not {k.lower() for k in _keys(cfg)} & {"password", "passwd", "secret", "token", "private_key"}  # 열쇠는 경로만
     assert real["control_url"] == "http://192.168.60.10:8087" and real["ui_port"] == 8090
@@ -440,8 +441,10 @@ def test_state_archive_modes_keep_secrets_from_the_ssh_user(dist):
     with tarfile.open(dist / "vm-bundles" / "gw" / "state.tar.gz") as tar:
         modes = {m.name: m.mode for m in tar.getmembers()}
     assert modes["state"] == 0o711  # SSH 사용자는 목록을 못 보고 자기 소유 policy_live 로만 지나간다
-    secret = [n for n in modes if n.startswith("state/") and not n.startswith("state/policy_live")]
+    public = ("state/policy_live", "state/terminal_policy_live")  # PC 가 서명한 공개 문서. 컨테이너(10001)가 읽는다(D5)
+    secret = [n for n in modes if n.startswith("state/") and not n.startswith(public)]
     assert secret and all(modes[n] in (0o700, 0o600) for n in secret)
+    assert modes["state/terminal_policy_live"] == 0o755 and modes["state/policy_live"] == 0o755
 
 
 def test_code_archive_has_no_state_secrets_or_weights(dist):
@@ -668,6 +671,7 @@ case "$1" in
   du|mv|rm) "$@"; exit $? ;;
   -v) exit 1 ;;
   test) shift; test "$@"; exit $? ;;
+  tee) cat > /dev/null; exit 0 ;;
   install) shift; while [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; -d) shift ;; *) mkdir -p "$1"; shift ;; esac; done ;;
 esac
 exit 0
@@ -722,8 +726,12 @@ def _tar_gz(path: Path, files: dict[str, str]) -> None:
 def _bundle(folder: Path, role: str, *, ui: bool = True, model: str = "mock") -> Path:
     folder.mkdir(parents=True)
     compose = "services:\n  terminal:\n    image: n2sf-terminal:local\n" + ("  terminal_ui:\n    image: n2sf-terminal:local\n" if ui else "")
-    _tar_gz(folder / "code.tar.gz", {"docker-compose.yml": compose, f"deploy/vm/{role}/compose.override.yml": "services: {}\n",
-                                     "deploy/vm/term/compose.ui.yml": "services: {}\n", "deploy/compose.gpt2.yml": "services: {}\n"})
+    code = {"docker-compose.yml": compose, f"deploy/vm/{role}/compose.override.yml": "services: {}\n",
+            "deploy/vm/term/compose.ui.yml": "services: {}\n", "deploy/compose.gpt2.yml": "services: {}\n"}
+    if role in ("term", "term2"):  # 단말 방화벽 적용기(호스트 서비스, D5)가 쓰는 파일
+        code.update({"lab/agent/applier.py": "# applier\n", "config/terminal/profile.json": "{}\n", "config/terminal/isolate.json": "{}\n",
+                     "deploy/vm/term/n2sf-term-fw.service": (ROOT / "deploy" / "vm" / "term" / "n2sf-term-fw.service").read_text(encoding="utf-8")})
+    _tar_gz(folder / "code.tar.gz", code)
     state = {"state/core/key.json": "{}"}
     if role == "gw":
         state["state/policy_live/policy_bundle.json"] = json.dumps({"policy_version": "p-test", "issue": 1})

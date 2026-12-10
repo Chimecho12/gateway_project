@@ -157,6 +157,32 @@ bash scripts/docker_check.sh --down               # termui 두 컨테이너와 u
 - 호스트 127.0.0.1:8090 은 `terminal_ui_gate`(lab.tools.tcp_gate, 열쇠·상태 없는 중계)가 연다. control_gate(8087)와 같은 방식이다.
 - 두 서비스는 compose 프로필 `termui` 에만 있어 `docker_check.sh`·VM 배치의 기본 기동에는 들어가지 않는다. VM 의 단말에서는 deploy/vm/term 의 덮어쓰기가 유닉스 소켓(`/run/n2sf-ui/termui.sock`)으로 띄운다.
 
+### 1-2. 단말 격리와 되돌리기(D5, FR-OPS-05·FR-ICN-04·07)
+
+단말 제어도 정책 묶음과 같은 길이다. 관리 대시보드(control)는 고정 동작 초안(허용·격리·격리 해제·세션 종료·목록 갱신·공지·인증서 폐기)과
+2인 승인(작성자 ≠ 승인자, 승인서 POL-APPROVE-01)까지만 하고, 서명은 관리 PC 도구 `lab.tools.terminal_ctl` 이 승인서를 확인한 뒤 정책 서명 열쇠로 한다.
+서명 단말 정책은 core·control·에이전트 수신(control_agent)이 같은 폴더(`state/terminal_policy_live`)에서 읽는다. 단말 에이전트는 에이전트 수신의
+`GET /agent/policy`(단말 인증서 mTLS)로 받아 서명·발행 번호·만료를 확인한 뒤 단말 방화벽 적용기에 격리 프로필을 요청한다. core 는 격리된 단말의 요청을 B-DEV 로 거부한다.
+
+```bash
+# Docker(단일 PC, N2SF_KEEP_UP=1 bash scripts/docker_check.sh 로 남겨 둔 스택). 관리자 토큰은 도구가 시험 발급자로 만든다
+T="python -m lab.tools.terminal_ctl --state .run/docker_check/state --live .run/docker_check/state/terminal_policy_live --control-url http://127.0.0.1:8087"
+$T refs                                            # 단말 ID → 참조값(관리 PC 의 발급 표에서만)
+$T act isolate --terminal TERM-LAB-001 --reason 시연   # 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → 운영 중 폴더
+docker exec n2sf-check-terminal_agent-1 python -m lab.agent wait --profile isolate --timeout 60
+$T act release --terminal TERM-LAB-001             # 해제(같은 길). 발행 번호가 하나씩 오른다
+$T act notice --terminal TERM-LAB-001 --notice "점검 예정" --no-approve   # 초안만. 대시보드 단말 화면에서 다른 관리자가 승인한 뒤
+$T sign T0003                                      # 승인된 초안을 서명·배포(초안 번호는 대시보드에 보인다)
+```
+
+- 기준 프로필은 core 단말 수신·Keycloak 로그인·에이전트 수신만 허용하고 다른 단말 주소로 가는 연결은 닫는다(term-1 ↔ term-2 차단, E04). 격리 프로필은 에이전트 수신만 남긴다.
+- 적용기는 Docker·다중 VM 모의에서는 NET_ADMIN 하나만 가진 `terminal_fw` 컨테이너(단말 망 공유, 단말 열쇠 없음), 실제 VM 에서는 호스트 서비스 `n2sf-term-fw` 다.
+  로컬 모드(local_up.sh)에는 적용기가 없고 에이전트가 규칙 적용을 모사한다.
+- 규칙을 누가 지우면 적용기는 고치지 않고 변조로 남긴다. 에이전트가 규칙 불일치로 보고해 core 가 그 단말을 B-DEV 로 막고, 관리자가 `python -m lab.agent ctl resync` 로 다시 건다(E02).
+- 인증서 폐기는 서명 단말 정책만으로 core·에이전트 수신이 바로 거부하고, 관리 PC 도구가 시험 CA 로 폐기 목록을 다시 서명해 core·에이전트 수신의 `tls/crl.pem` 을 바꾼다(재기동 없음).
+  실제 VM 에서는 폐기 목록이 다음 묶음 배포 때 바뀐다(그 사이에는 서명 단말 정책으로 core 가 B-AUT, 에이전트 수신이 403 으로 거부한다).
+- 실제 VM 시연은 [가이드](live_demo/GUIDE.md) 5장 장면 L7 과 명령어 파일 [5-14]~[5-18] 을 따른다.
+
 ## 2. 발표 4분 순서
 
 준비: 위 1절로 띄우고 `bash scripts/observe.sh local` 을 한 번 돌려 둔다(시험 관측 탭의 결과판). 브라우저 탭 둘(관리 대시보드, 경로 관제)에 관리자 A 토큰을 넣는다. 단말·실험자 명령은 다음 환경을 둔 셸에서 한다.

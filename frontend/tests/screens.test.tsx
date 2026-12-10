@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
 import { rowDetail } from "../admin/src/pages/AuditPage";
 import { exportPath } from "../admin/src/pages/EvidencePage";
-import { stateText } from "../admin/src/pages/TerminalsPage";
+import { allowedActions, stateText, terminalSignCommands } from "../admin/src/pages/TerminalsPage";
 import { otherCodes, v3Rows } from "../admin/src/pages/VerdictDetail";
 import { App } from "../pathctl/src/App";
 import { buildFlow } from "../pathctl/src/pages/FlowPage";
@@ -224,14 +224,48 @@ describe("관리 대시보드", () => {
     const calls = mockFetch();
     window.location.hash = "#/terminals";
     render(<AdminApp />);
-    const row = FIXTURES.terminals.terminals[0]!;
+    const row = FIXTURES.terminals.terminals[1]!;
     const badge = await screen.findByTestId(`terminal-state-${row.terminal_ref.slice(0, 12)}`);
     expect(badge.textContent).toBe(stateText(row as TerminalRow));
     expect(badge.textContent).toContain("미확인");
     expect(screen.getByTestId("terminal-enforce").textContent).toContain("B-DEV");
-    expect(screen.getByTestId("terminal-counts").textContent).toBe("허용 0 · 미확인 1 · 시한 초과 0 · 격리 0");
+    expect(screen.getByTestId("terminal-counts").textContent).toBe("허용 0 · 미확인 1 · 시한 초과 0 · 격리 1");
     expect(screen.getByText("불일치")).toBeTruthy();
     expect(calls.some((c) => c.path === "/v1/terminals")).toBe(true);
+    expect(document.body.textContent).not.toContain("TERM-LAB");
+  });
+
+  it("단말 화면은 서명 단말 정책·격리 제안·고정 동작 초안·2인 승인을 보이고 서명 단추는 없다(D5)", async () => {
+    login();
+    const calls = mockFetch((path, method) =>
+      method === "POST" && path.startsWith("/admin/terminal")
+        ? { status: path.endsWith("/approve") ? 200 : 201, body: { draft: { ...FIXTURES.terminalDrafts.drafts[0], status: path.endsWith("/approve") ? "approved" : "pending" } } }
+        : undefined,
+    );
+    window.location.hash = "#/terminals";
+    render(<AdminApp />);
+    const isolated = FIXTURES.terminals.terminals[0]!;
+    const badge = await screen.findByTestId(`terminal-state-${isolated.terminal_ref.slice(0, 12)}`);
+    expect(badge.textContent).toBe("격리 · 서명 단말 정책으로 격리");
+    expect(screen.getByTestId("terminal-policy").textContent).toContain("발행 2(T0001) · 격리 1 · 폐기 0");
+    const sugg = screen.getByTestId("terminal-suggestions");
+    expect(sugg.textContent).toContain("4건(기준 3)");
+    fireEvent.click(within(sugg).getByRole("button", { name: "격리 초안" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path.endsWith("/actions"))).toBe(true));
+    const created = calls.find((c) => c.method === "POST" && c.path.endsWith("/actions"))!;
+    expect(created.path).toBe(`/admin/terminals/${FIXTURES.terminals.suggestions[0]!.terminal_ref}/actions`);
+    expect(created.body).toMatchObject({ action: "isolate", origin: "advisor" });
+    // 격리된 단말 줄을 고르면 해제·세션 종료·공지·폐기만(허용·격리 단추 없음)
+    fireEvent.click(screen.getByRole("button", { name: `단말 ${isolated.terminal_ref.slice(0, 12)}…` }));
+    const actions = await screen.findByTestId("terminal-actions");
+    expect(within(actions).getAllByRole("button").map((b) => b.textContent)).toEqual(["격리 해제", "세션 종료", "공지", "인증서 폐기"]);
+    expect(allowedActions({ policy_state: "isolated", cert_revoked: true })).toEqual(["notice"]);
+    const drafts = await screen.findByTestId("terminal-drafts");
+    await within(drafts).findByText("T0002");
+    fireEvent.click(within(drafts).getByRole("button", { name: "승인" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/admin/terminal-drafts/T0002/approve")).toBe(true));
+    expect(document.body.textContent).not.toMatch(/서명하기|sign now/);
+    expect(terminalSignCommands("T0002")).toEqual(["n2sf.ps1 terminal-sign T0002", "python -m lab.tools.terminal_ctl sign T0002"]);
     expect(document.body.textContent).not.toContain("TERM-LAB");
   });
 

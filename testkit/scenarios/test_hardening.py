@@ -1250,7 +1250,8 @@ def test_ht14_terminal_holds_no_issuer_secret_and_compose_does_not_mount_it(stat
             assert p.name != "issuer_key.json" and secret_d not in p.read_text(encoding="utf-8", errors="replace"), p
     compose = _yaml(ROOT / "docker-compose.yml")
     vols = [str(v) for v in compose["services"]["terminal"].get("volumes", [])]
-    assert vols == ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 상태 폴더 위치만 바꿀 수 있다(검증 스크립트·다중 VM 모의)
+    # 상태 폴더 위치와 단말 영역 이름(term-2 는 terminal2, D5)만 바꿀 수 있다(검증 스크립트·다중 VM 모의)
+    assert vols == ["${N2SF_STATE_ROOT:-./state}/${N2SF_TERMINAL_STATE:-terminal}:/state:ro"]
     for override in (ROOT / "deploy").rglob("compose.override.yml"):
         doc = _yaml(override) or {}
         term = (doc.get("services") or {}).get("terminal") or {}
