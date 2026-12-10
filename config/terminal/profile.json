@@ -1,0 +1,16 @@
+{
+  "profile_id": "TP-LAB-1",
+  "table": "inet n2sf_term",
+  "description": "업무 단말 기준 방화벽 프로필(FR-ICN-02·07). 에이전트는 적용된 규칙을 이 형식으로 읽어 규칙 해시(rules_sha256)를 보고하고, core 는 서명 정책 terminals.profile.rules_sha256 과 비교한다(다르면 미확인 → B-DEV). 실제 nftables 적용(PolicyApplier)과 서명 단말 정책 pull 은 묶음 4b(D5)에서 한다. 지금은 모의 에이전트가 이 규칙을 '적용된 규칙'으로 두고 해시만 낸다.",
+  "rules": [
+    "chain output { type filter hook output priority 0 ; policy drop ; }",
+    "add rule inet n2sf_term output oif lo accept",
+    "add rule inet n2sf_term output ct state established,related accept",
+    "add rule inet n2sf_term output ip daddr 10.10.1.10 tcp dport { 8080, 8088 } accept",
+    "add rule inet n2sf_term output ip daddr 10.10.1.11 tcp dport 8080 accept",
+    "add rule inet n2sf_term output ip daddr 10.10.1.12 tcp dport 8089 accept",
+    "chain input { type filter hook input priority 0 ; policy drop ; }",
+    "add rule inet n2sf_term input iif lo accept",
+    "add rule inet n2sf_term input ct state established,related accept"
+  ]
+}

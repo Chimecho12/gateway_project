@@ -21,6 +21,7 @@ from backend.common.replay import ReplayLedger, ledger_for
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing
 from backend.common.telemetry import TelemetryEmitter
+from backend.common.tls import DeviceVerifier
 from backend.gateway.core.auth import OidcConfig, TokenVerifier
 from backend.gateway.core.certificate import CertificateIssuer
 from backend.gateway.core.dlp_client import DlpHttpClient
@@ -29,6 +30,7 @@ from backend.gateway.core.labels.registry import RegistryStore
 from backend.gateway.core.labels.session import ResponseLedger, SessionStore
 from backend.gateway.core.pipeline import GatewayPipeline
 from backend.gateway.core.policy_store import PolicyStore
+from backend.gateway.core.posture import RegistryPosture
 from backend.gateway.core.records import RECHECK_SECONDS, VerdictStore
 from lab import config
 from lab.store import load_ring, load_signing_key, read_json
@@ -43,6 +45,7 @@ class CoreRuntime:
     telemetry: TelemetryEmitter
     egress_key: bytes
     delegation: DelegationVerifier | None = None
+    devices: DeviceVerifier | None = None  # 단말 인증서 확인(mTLS, FR-GW-02). 인증서를 요구하지 않는 조립이면 None
 
 
 def load_catalog(state: Path) -> CatalogStore:
@@ -145,11 +148,14 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             importer=ImportJudge(load_ring(state / "rings" / "nodes.json"), NonceLedger(ledger=ledger("import-nonce", xcert.TIME_QUANTUM))),
             telemetry=telemetry,
             store=store,
+            posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None),
+            device_required=config.DEVICE_MTLS,
         )
+        devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None
     except BaseException:
         store.close()
         raise
-    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation)
+    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation, devices)
 
 
 def build_dlp(state: Path, scope_path: str = ""):

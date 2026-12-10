@@ -21,6 +21,7 @@ N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN(scripts/tokens.sh, Keycloak 이면 lab
   python -m lab.tools.policy apply gemma3                Gemma 3 270M-it(고정 리비전 해시, model_id gemma-3-270m-it)를 승인 모델에 더한 판
   python -m lab.tools.policy apply api_key_in_capsule    PC04 실험 판(egress 가 캡슐 안에 기관 API 키 헤더를 넣으려 함 → B-IDN)
   python -m lab.tools.policy apply padding               FR-ENC-08 패딩을 켠 판(BHTTP 요청을 bucket_bytes 배수로)
+  python -m lab.tools.policy apply short_heartbeat       단말 heartbeat 시한을 3초로 줄인 판(시한 초과 → B-DEV 시나리오 DV02)
   python -m lab.tools.policy apply ohttp_only gpt2       여러 판을 겹칠 수 있다
   python -m lab.tools.policy apply default               기동 때와 같은 내용의 판을 새 발행 번호로(초안·승인을 거쳐) 서명해 씀
   python -m lab.tools.policy apply default --pin ext-ai:2:<sha256>
@@ -73,7 +74,7 @@ from lab.store import load_ring, load_signing_key, read_json
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "config" / "policy" / "policy.json"
 SUFFIX = {"ohttp_required": "ohttp-req", "plain_allowed": "plain", "ohttp_only": "ohttp-only", "current_certificate": "cur-cert", "gpt2": "gpt2",
-          "gemma3": "gemma3", "api_key_in_capsule": "api-key", "padding": "pad"}
+          "gemma3": "gemma3", "api_key_in_capsule": "api-key", "padding": "pad", "short_heartbeat": "hb-short"}
 MODEL_VARIANTS = ("gpt2", "gemma3")  # 승인 모델에 공개 모델(고정 리비전 해시)을 더하는 판. 판 이름 = engine.PINS 의 이름
 PEOPLE = ("registered_by", "approved_by", "approved_in")
 DEFAULT_CONTROL_URL = "http://127.0.0.1:8087"
@@ -101,6 +102,8 @@ def build(source: dict, variants: list[str]) -> dict:
             src["experiments"][v] = True
         elif v == "padding":
             src["transport"]["padding"]["enabled"] = True
+        elif v == "short_heartbeat":  # 시한 초과(NFR-AVL-04) 시나리오 DV02: 시한 3초(보고 주기 2초)
+            src["terminals"].update(heartbeat_ttl_seconds=3, report_interval_seconds=2)
         elif v in MODEL_VARIANTS:
             pin = PINS[v]
             for d in src["destinations"]:

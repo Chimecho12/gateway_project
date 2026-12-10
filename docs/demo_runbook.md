@@ -11,7 +11,7 @@ OHTTP의 기관 밖 구간 비연결·비귀속에는 조건 C1~C4(부록 9)가 
 # 저장소 루트. Windows Git Bash 는 .venv/Scripts, Linux 는 .venv/bin
 export PATH="$PWD/.venv/Scripts:$PATH"
 (cd frontend && npm ci && npm run build)      # 화면 빌드(frontend/dist). control·pathmon 이 /ui/ 에서 낸다
-bash scripts/local_up.sh                        # 8080~8087 여덟 서비스와 8090 업무 단말 화면, 127.0.0.1 에만 묶임
+bash scripts/local_up.sh                        # 8080~8087 여덟 서비스, core 단말 수신 8088(mTLS), 에이전트 수신 8089(mTLS)와 모의 에이전트, 8090 업무 단말 화면. 127.0.0.1 에만 묶임
 bash scripts/suite.sh local                     # (선택) 22건 회귀로 판정 기록 채우기
 bash scripts/attacks.sh local && bash scripts/path_table.sh local   # (선택) 반입 공격·경로 비교
 bash scripts/observe.sh local                   # (선택) O01·O01+·FR-TST-05 축소판, 시험 관측 기록 올리기
@@ -162,8 +162,10 @@ bash scripts/docker_check.sh --down               # termui 두 컨테이너와 u
 준비: 위 1절로 띄우고 `bash scripts/observe.sh local` 을 한 번 돌려 둔다(시험 관측 탭의 결과판). 브라우저 탭 둘(관리 대시보드, 경로 관제)에 관리자 A 토큰을 넣는다. 단말·실험자 명령은 다음 환경을 둔 셸에서 한다.
 
 ```bash
-export N2SF_STATE="$PWD/state/terminal" N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_CONTROL_URL=http://127.0.0.1:8087
+export N2SF_STATE="$PWD/state/terminal" N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_TERMINAL_CORE_URL=https://127.0.0.1:8088 N2SF_CONTROL_URL=http://127.0.0.1:8087
 ```
+
+단말 요청은 단말 인증서(`state/terminal/tls/device.pem`, CN TERM-LAB-001)로 core 단말 수신(8088)에 간다. 단말 상태가 허용이어야 통과한다: 모의 에이전트(`python -m lab.agent`, local_up 이 띄움)가 10초마다 보고하고, 보고가 60초 넘게 없거나 방화벽 규칙이 기준과 다르면 core 가 B-DEV(차단)로 판정한다. 에이전트 상태는 `N2SF_AGENT_RUNTIME="$PWD/state/runtime/agent" python -m lab.agent status`, 단말 목록은 관리 대시보드의 "단말" 메뉴에서 본다.
 
 | 시각 | 단계 | 하는 일 | 화면에서 보일 것 |
 |---|---|---|---|

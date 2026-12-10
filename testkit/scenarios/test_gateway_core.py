@@ -264,10 +264,10 @@ def test_fl01_full_flow_runs_every_stage_in_fixed_order(world, client):
     out = run(world, ok_body(client), FakeNode(world))
     assert out.action == "PASS" and out.codes == ["PASS"] and out.content == RESPONSE_TEXT
     assert [s["stage"] for s in out.record["stages"]] == list(STAGES)
-    assert stage_map(out.record["stages"]) == {s: ("unknown" if s == "posture" else "pass") for s in STAGES}
+    assert stage_map(out.record["stages"]) == {s: "pass" for s in STAGES}  # 단말 상태 허용(D4, 시험 세계는 허용 상태)
     assert schema_errors("verdict_record", out.record) == []
     assert out.record["policy_version"] == "p-2026-12-04-test-1" and out.record["scope_version"] == SCOPE_VERSION
-    assert out.record["posture"] == "unknown"
+    assert out.record["posture"] == "allowed"
     assert world.store.get(out.record["request_ref"]) == out.record
     assert world.store.query(action="PASS")[0]["request_ref"] == out.record["request_ref"]
 

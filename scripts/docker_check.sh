@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Docker Compose 실검증(단일 PC). 새 상태 폴더로 처음부터 띄워 회귀 22건·공격 18건·경로표·관리 화면을 확인하고 정리한다.
-#   provision → docker compose build → up -d --wait → 건강·하드닝 확인 → suite.sh docker(22) → attacks.sh docker(18)
+# Docker Compose 실검증(단일 PC). 새 상태 폴더로 처음부터 띄워 회귀 22건·공격 22건·경로표·관리 화면을 확인하고 정리한다.
+#   provision → docker compose build → up -d --wait → 건강·하드닝·단말 사슬 확인 → suite.sh docker(22) → attacks.sh docker(22)
 #   → path_table.sh docker(불일치 0) → control 화면(127.0.0.1:8087)·판정 기록 API(관리자 토큰) → 검증 자원 정리
 # 사용: bash scripts/docker_check.sh            (Git Bash 또는 Linux, 비대화식)
 #       N2SF_KEEP_UP=1 bash scripts/docker_check.sh   검증 뒤 내리지 않고 남겨 둔다(화면 찍기용. 끝나면 bash scripts/docker_check.sh --down)
@@ -60,7 +60,8 @@ mkdir "$WORK/audit"
 # 1) 새 상태
 "$PY" -m lab.tools.provision --out "$WORK/state" >/dev/null; step "provision(새 상태 $WORK/state)" $?
 mkdir -p "$WORK/state/control_data" "$WORK/state/obs"
-for s in core egress pathmon node node_int; do mkdir -p "$WORK/state/runtime/$s"; done
+for s in core egress pathmon node node_int agent; do mkdir -p "$WORK/state/runtime/$s"; done
+mkdir -p "$WORK/state/terminals"
 
 # 2) 화면 빌드 결과(없으면 만든다. dist 는 커밋하지 않는다)
 if [ ! -f frontend/dist/admin/index.html ]; then
@@ -105,6 +106,37 @@ else:
 with tempfile.TemporaryFile(dir='/data/policy-status'):
     pass"
 step "core 정책 묶음 읽기 전용 및 정지 상태 폴더 쓰기 확인" $?
+# 단말 사슬(D4): 단말 인증서 열쇠는 단말·에이전트에만, 서버 인증서 열쇠는 core·에이전트 수신에만. 등록부는 에이전트 수신만 쓴다
+AGENT_ID=$(svc_id terminal_agent); AGENT_IN_ID=$(svc_id control_agent)
+tls_keys() { docker exec "$1" python3 -c "import os; print(' '.join(sorted(f for f in os.listdir('/state/tls') if f.endswith('.key'))) if os.path.isdir('/state/tls') else '-')"; }
+k_term=$(tls_keys "$TERMINAL_ID"); k_agent=$(tls_keys "$AGENT_ID"); k_core=$(tls_keys "$(svc_id gateway_core)"); k_in=$(tls_keys "$AGENT_IN_ID"); k_ctl=$(tls_keys "$CONTROL_ID")
+echo "  tls 열쇠: terminal [$k_term] terminal_agent [$k_agent] gateway_core [$k_core] control_agent [$k_in] control [$k_ctl]"
+[ "$k_term" = "device.key noagent.key" ] && [ "$k_agent" = "device.key" ] && [ "$k_core" = "server.key" ] && [ "$k_in" = "server.key" ] && [ "$k_ctl" = "-" ]
+step "단말 인증서 열쇠는 단말 영역에만, 서버 인증서 열쇠는 core·에이전트 수신에만" $?
+docker exec "$(svc_id gateway_core)" python3 -c "
+import errno, tempfile
+try:
+    with tempfile.TemporaryFile(dir='/data/terminals'):
+        pass
+except OSError as exc:
+    if exc.errno != errno.EROFS:
+        raise
+else:
+    raise SystemExit('core 가 단말 상태 등록부에 쓸 수 있다')"
+step "core 는 단말 상태 등록부를 읽기만" $?
+docker exec "$AGENT_ID" python3 -m lab.agent check; step "모의 단말 에이전트(osquery 형식) 기동·보고 확인" $?
+docker exec "$AGENT_ID" python3 -m lab.agent surface | sed 's/^/  /'; step "업무망 에이전트 수신에는 /agent/* 만(관리 경로 없음)" "${PIPESTATUS[0]}"
+nets=$(docker inspect -f '{{range $k, $v := .NetworkSettings.Networks}}{{$k}} {{end}}' "$AGENT_IN_ID" | xargs -n1 | sed "s/^${COMPOSE_PROJECT_NAME}_//" | sort | xargs)
+echo "  control_agent 망: $nets"; [ "$nets" = zone_a ]; step "에이전트 수신은 업무망(zone_a)에만, 관리망 없음" $?
+docker exec "$TERMINAL_ID" python3 -c "
+import sys, httpx
+from backend.common.tls import client_context
+try:
+    httpx.get('https://gateway_core:8088/healthz', verify=client_context('/state/tls/ca.pem'), timeout=5)
+except httpx.HTTPError as exc:
+    print('  인증서 없는 단말 수신 연결:', type(exc).__name__); sys.exit(0)
+sys.exit(1)"
+step "core 단말 수신(8088)은 단말 인증서 없는 연결을 받지 않음(mTLS)" $?
 docker exec "$CONTROL_ID" python3 -c "import os,sys; sys.exit(0 if os.getuid()==10001 else 1)"; step "컨테이너 안 실행 사용자 uid 10001" $?
 docker exec "$TERMINAL_ID" python3 -c "
 import os, sys
@@ -142,12 +174,12 @@ printf '%s\n' "$out" | awk '/^시나리오  결과$/{show=1} show' | sed 's/^/  
 grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
 step "suite.sh docker 22건 ($(elapsed))" "$rc"
 
-# 6) 공격·관제 18건
+# 6) 공격·관제 22건(단말 상태 B-DEV 4건 DV01~DV04 포함)
 export N2SF_ATTACK_RESULTS="$WORK/attacks.jsonl"
 out=$(bash scripts/attacks.sh docker 2>&1); rc=$?
 printf '%s\n' "$out" | awk '/^시나리오  결과$/{show=1} show' | sed 's/^/  /'
-grep -qx '합계: 18 일치, 0 불일치' <<< "$out" || rc=1
-step "attacks.sh docker 18건 ($(elapsed))" "$rc"
+grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
+step "attacks.sh docker 22건 ($(elapsed))" "$rc"
 
 # 7) 경로 비교표
 out=$(N2SF_PATH_TABLE_OUT="$WORK/path_comparison.md" bash scripts/path_table.sh docker 2>&1); rc=$?
@@ -168,7 +200,15 @@ c_user=$(code "$N2SF_TOKEN" "/v1/verdicts?limit=5")
 c_none=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:8087/v1/verdicts?limit=5")
 echo "  판정 기록 API: 관리자 $c_admin(${n}건), 사용자 $c_user, 토큰 없음 $c_none"
 [ "$c_admin" = 200 ] && [ "${n:-0}" -gt 0 ] && [ "$c_user" = 403 ] && [ "$c_none" = 401 ]; step "판정 기록 API(관리자 200·사용자 403·토큰 없음 401)" $?
-unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR
+c_term=$(code "$N2SF_TOKEN_ADMIN" "/v1/terminals")
+tv=$("$PY" -c "
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+raw = open(sys.argv[1], encoding='utf-8').read()
+print(d['counts']['allowed'], d['settings']['enforce'], 'TERM-LAB' in raw)" "$WORK/api.json" 2>/dev/null)
+echo "  단말 목록 API: 관리자 $c_term (허용·강제·원값 노출: $tv)"
+[ "$c_term" = 200 ] && [ "$tv" = "1 True False" ]; step "단말 목록 API: 허용 1대, B-DEV 강제 켬, 단말 ID 원값 없음" $?
+unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR N2SF_TOKEN_NOAGENT
 
 echo "걸린 시간 $(elapsed)"
 [ "$FAIL" -eq 0 ]

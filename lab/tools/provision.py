@@ -24,7 +24,15 @@
              조작·조회 기록 키(keys/audit_hmac.json, CTL-AUDIT-01, 추가 전용 기록의 HMAC 사슬, FR-LOG-08·GOV-PRV-02),
              정책 초안 승인 전용 서명 키(keys/policy_approval_signing.json, POL-APPROVE-01, 결정 4)와 그 공개키 링
   iam      : Keycloak 렐름 가져오기 때 주입할 lab 계정 비밀번호(keycloak.env, 무작위). keycloak 컨테이너의 환경 파일로만 쓴다(R1-L3)
-  runtime/<서비스> : 재전송 장부 쓰기 폴더(core·egress·pathmon·node·node_int, R2-L1). 열쇠 없음
+  단말 사슬(FR-GW-02 mTLS, FR-ICN-01·02, D4): 시험 CA(ECDSA P-256)가 서버·단말 인증서와 폐기 목록(CRL)을 서명한다.
+    core/tls          : CA 인증서, core 단말 수신(8088) 서버 인증서·열쇠, CRL
+    control_agent/tls : CA 인증서, 에이전트 수신(업무망 8089, /agent/* 만) 서버 인증서·열쇠, CRL.
+                        keys/terminal_ref.json: 기관 HMAC 주 키에서 terminal-ref 칸으로 나눈 하위 키만(주 키 없음)
+    terminal/tls      : CA 인증서, 업무 단말 인증서·열쇠(device, CN = 단말 ID), 에이전트 없는 시험 단말(noagent, B-DEV 시나리오)
+    agent             : 모의 에이전트(UEM 모사). tls/ 에 CA 와 같은 단말의 인증서·열쇠, profile.json(기준 방화벽 프로필·보고 주기)
+    admin/pki         : 시험 CA 비밀 열쇠와 발급 목록(관리 PC 전용, 폐기 목록 다시 서명용)
+  runtime/<서비스> : 재전송 장부 쓰기 폴더(core·egress·pathmon·node·node_int, R2-L1)와 모의 에이전트 쓰기 폴더(agent). 열쇠 없음
+  terminals        : 단말 상태 등록부(에이전트 수신만 씀, core·control 은 읽기). 열쇠 없음
 비밀 열쇠의 배포 위치는 KEY_PLACEMENT 표가 정본이고 시험(KS01)이 이 표와 실제 폴더를 맞춰 본다.
 
 공용 경계 키(FR-CRT-06)는 승인된 기관 게이트웨이들이 함께 쓰는 '기관 공용' 자료다. 처음 만드는 기관은 새로 만들고
@@ -45,6 +53,7 @@ from pathlib import Path
 
 from backend.catalog.store import CatalogStore
 from backend.common import delegation
+from backend.common import tls as pki
 from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
 from backend.common.audit_trail import TrailKey
 from backend.common.canonical import derive_key, sha256_hex
@@ -53,6 +62,7 @@ from backend.common.policy import APPROVAL_KEY_ID, RESUME_KEY_ID, finalize_sourc
 from backend.common.refs import DEFAULT_KID as HMAC_KID
 from backend.common.sealed import StoreKey
 from backend.common.signing import SigningKey, sign_object
+from backend.common.terminal_state import load_profile
 from backend.common.text import normalize_content
 from backend.dlp.engines.baseline.baseline import compile_baseline, load_source
 from backend.dlp.engines.baseline.fingerprint import SentenceIndex
@@ -66,7 +76,11 @@ from lab.tools import issuer
 ROOT = Path(__file__).resolve().parents[2]
 POLICY_SOURCE = ROOT / "config" / "policy" / "policy.json"
 DLP_SUBKEYS = ("sentence-index", "dlp-findings", "evidence", "inspection")
-RUNTIME_SERVICES = ("core", "egress", "pathmon", "node", "node_int")
+RUNTIME_SERVICES = ("core", "egress", "pathmon", "node", "node_int", "agent")
+REF_KEY_FILE = "terminal_ref.json"  # control_agent/keys/: 단말 참조값 하위 키
+# 서버 인증서 SAN(이름·IP). IP 는 deploy/vm 의 업무망 고정 주소(core 10.10.1.10, 에이전트 수신 10.10.1.12)
+CORE_TLS_NAMES, CORE_TLS_IPS = ("gateway_core", "localhost"), ("127.0.0.1", "10.10.1.10")
+AGENT_TLS_NAMES, AGENT_TLS_IPS = ("control_agent", "localhost"), ("127.0.0.1", "10.10.1.12")
 # 비밀 열쇠 파일 → 그 열쇠를 쓰는 구성요소 폴더(이 폴더에만 둔다). 시험 KS01 이 고정한다.
 KEY_PLACEMENT = {
     "keys/inst_cert_signing.json": ("core",),
@@ -85,6 +99,11 @@ KEY_PLACEMENT = {
     f"keys/{config.RESUME_KEY_FILE}": ("control",),
     f"keys/{config.APPROVAL_KEY_FILE}": ("control",),
     "keycloak.env": ("iam",),
+    f"tls/{pki.SERVER_KEY}": ("core", "control_agent"),
+    f"tls/{pki.DEVICE_KEY}": ("terminal", "agent"),
+    "tls/noagent.key": ("terminal",),
+    "pki/ca.key": ("admin",),
+    f"keys/{REF_KEY_FILE}": ("control_agent",),
 }
 # Keycloak lab 계정(config/iam/n2sf-realm.json 의 ${...} 자리표시자). 비밀번호는 provision 이 무작위로 만들어 state/iam 에만 둔다.
 KEYCLOAK_PASSWORD_ENV = {
@@ -107,6 +126,39 @@ def shared_boundary_key(path: Path | None = None) -> SigningKey:
     if key.key_id != config.SHARED_BOUNDARY_KID:
         raise ValueError(f"공용 경계 키 ID 가 {config.SHARED_BOUNDARY_KID} 가 아니다")
     return key
+
+
+def terminal_pki(out: Path, policy_src: dict, hmac_master: bytes) -> None:
+    """단말 사슬 PKI·에이전트 상태(FR-GW-02, FR-LAB-02). 열쇠는 쓰는 영역에만(KEY_PLACEMENT)."""
+    ca = pki.make_ca()
+    servers = {"core": pki.issue_server(ca, "gateway_core", CORE_TLS_NAMES, CORE_TLS_IPS),
+               "control_agent": pki.issue_server(ca, "control_agent", AGENT_TLS_NAMES, AGENT_TLS_IPS)}
+    device = pki.issue_device(ca, config.TERMINAL_ID)
+    noagent = pki.issue_device(ca, config.NOAGENT_TERMINAL_ID)
+    crl = pki.make_crl(ca)
+    for area, server in servers.items():
+        folder = out / area / "tls"
+        pki.write_pem(folder / pki.CA_FILE, ca.cert_pem)
+        pki.write_pem(folder / pki.SERVER_CERT, server.cert_pem)
+        pki.write_pem(folder / pki.SERVER_KEY, server.key_pem, secret=True)
+        pki.write_pem(folder / pki.CRL_FILE, crl)
+    for area in ("terminal", "agent"):
+        folder = out / area / "tls"
+        pki.write_pem(folder / pki.CA_FILE, ca.cert_pem)
+        pki.write_pem(folder / pki.DEVICE_CERT, device.cert_pem)
+        pki.write_pem(folder / pki.DEVICE_KEY, device.key_pem, secret=True)
+    pki.write_pem(out / "terminal" / "tls" / "noagent.pem", noagent.cert_pem)
+    pki.write_pem(out / "terminal" / "tls" / "noagent.key", noagent.key_pem, secret=True)
+    profile = load_profile()
+    terminals = policy_src.get("terminals") or {}
+    write_json(out / "agent" / "profile.json", {"profile_id": profile["profile_id"], "table": profile["table"], "rules": profile["rules"],
+                                                "report_interval_seconds": int(terminals.get("report_interval_seconds", 10))})
+    write_json(out / "control_agent" / "keys" / REF_KEY_FILE, {"kid": HMAC_KID, "key": b64(derive_key(hmac_master, "terminal-ref"))})
+    pki.write_pem(out / "admin" / "pki" / pki.CA_FILE, ca.cert_pem)
+    pki.write_pem(out / "admin" / "pki" / "ca.key", ca.key_pem, secret=True)
+    write_json(out / "admin" / "pki" / "issued.json", {"crl_revoked": [], "issued": [
+        {"name": name, "serial": str(item.serial)} for name, item in
+        (("core", servers["core"]), ("control_agent", servers["control_agent"]), ("device", device), ("noagent", noagent))]})
 
 
 def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, experimental_ohttp_only: bool = False,
@@ -250,7 +302,8 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     # 업무 단말 화면 로그인(시험 발급자 모드): Keycloak 과 같은 계정·비밀번호의 대조값만 단말에 둔다(원문 없음)
     write_json(out / "terminal" / ACCOUNTS_FILE, {"accounts": {account: {"kind": kind, "verifier": make_verifier(passwords[account])}
                                                               for account, kind in TERMINAL_ACCOUNTS.items()}})
-    for live in ("policy_live", "policy_status", "obs", "control_data"):
+    terminal_pki(out, policy_src, hmac_master)
+    for live in ("policy_live", "policy_status", "obs", "control_data", "terminals"):
         (out / live).mkdir(parents=True, exist_ok=True)
     for service in RUNTIME_SERVICES:  # 재전송 장부 쓰기 폴더(R2-L1)
         (out / "runtime" / service).mkdir(parents=True, exist_ok=True)
@@ -283,7 +336,9 @@ def main() -> None:
     print("  결정 규칙: " + ", ".join(summary["decisive_rules"]))
     print(f"  정책 묶음: {summary['policy_version']} (경로 ② 실험 정책 {'켬' if summary['experimental_ohttp_only'] else '끔'})")
     print(f"  공용 경계 키: {summary['boundary_kid']} ({'받은 기관 공용 파일' if shared else '새로 만듦'})")
-    print(f"  영역별 폴더: {args.out}/core, dlp, egress, node, node_int, terminal, relay, issuer, admin, pathmon, control, iam, runtime")
+    print(f"  영역별 폴더: {args.out}/core, dlp, egress, node, node_int, terminal, relay, issuer, admin, pathmon, control, iam, runtime,"
+          " control_agent, agent, terminals")
+    print("  단말 사슬: 시험 CA → core·에이전트 수신 서버 인증서, 단말 인증서(terminal·agent), 폐기 목록(core·control_agent)")
     print("  단말 토큰은 단말 밖에서 발급한다: python -m lab.tools.token env (발급자 열쇠는 issuer 폴더에만, 단말에 붙이지 않는다)")
 
 

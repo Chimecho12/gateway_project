@@ -344,6 +344,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [3-5] 상태 보기(status)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 볼 것: term1·term2 의 terminal_agent(모의 단말 에이전트)가 healthy 면 단말 상태 보고가 gw 에 들어간다(에이전트 기동 확인)
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
@@ -354,6 +355,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [3-6] 망 연결·격리 빠른 확인(check)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 볼 것: term1 → core 단말 수신 10.10.1.10:8088 과 에이전트 수신 10.10.1.12:8089 는 닿음, 나머지는 막힘
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
@@ -729,6 +731,7 @@ Get-NetTCPConnection -LocalPort $P -State Listen -ErrorAction SilentlyContinue |
 # [7-2] VM 서비스 기록 보기(logs). 예: gw 의 gateway_core 마지막 50줄
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $VM = gw, term1, term2, relay, node 중 하나, $SVC = 서비스 이름(비우면 전부)
+# 단말 에이전트가 건강하지 않을 때: $VM = "term1", $SVC = "terminal_agent" 로 바꿔 '보고 실패:' 줄을 본다
 # =====================================================================
 $VM = "gw"
 $SVC = "gateway_core"

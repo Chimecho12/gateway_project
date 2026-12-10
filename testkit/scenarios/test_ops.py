@@ -281,7 +281,7 @@ def test_op06b_frontend_never_uses_local_storage():
 # OP07~OP09 compose·이미지 하드닝, 관리망 -------------------------------------------------------------------
 
 APP_SERVICES = ("terminal", "terminal_ui", "terminal_ui_gate", "gateway_core", "gateway_egress", "pathmon", "control", "control_gate", "dlp",
-                "node_int", "relay", "node")
+                "node_int", "relay", "node", "terminal_agent", "control_agent")
 
 
 def test_op07_every_app_service_is_non_root_read_only_and_capability_free():
@@ -304,6 +304,14 @@ def test_op08_only_control_gate_publishes_and_only_on_loopback_and_mgmt_is_inter
     nets = compose["networks"]
     assert all(nets[n]["internal"] is True for n in ("zone_a", "zone_b", "relay_net", "zone_c", "mgmt", "ui_net"))
     assert set(compose["services"]["control"]["networks"]) == {"zone_b", "mgmt"}
+    # 단말 사슬(D4): 에이전트 수신은 업무망에만(관리망·경계 내부망 없음), 에이전트는 단말 이미지로 따로. 등록부는 수신만 쓴다
+    agent_in, agent = compose["services"]["control_agent"], compose["services"]["terminal_agent"]
+    assert agent_in["networks"] == ["zone_a"] and agent["network_mode"] == "service:terminal" and agent["image"] == "n2sf-terminal:local"
+    assert "build" not in agent and agent["pull_policy"] == "never"  # terminal 이 빌드한 이미지 그대로(이미지 ID 가 바뀌지 않게)
+    assert any(str(v).endswith("/terminals:/data/terminals") for v in agent_in["volumes"])
+    for name in ("gateway_core", "control"):
+        assert any(str(v).endswith("/terminals:/data/terminals:ro") for v in compose["services"][name]["volumes"]), name
+    assert "--tls-port" in compose["services"]["gateway_core"]["command"] and "8088" in compose["services"]["gateway_core"]["command"]
     assert set(compose["services"]["control_gate"]["networks"]) == {"mgmt", "mgmt_edge"}
     assert "volumes" not in compose["services"]["control_gate"] and "environment" not in compose["services"]["control_gate"]
     # 업무 단말 화면은 단말 망(zone_a)과 중계용 internal 망에만 붙는다(인터넷으로 나가는 망 없음). 중계는 열쇠·상태가 없다
@@ -421,9 +429,11 @@ def test_op13_vm_state_split_gives_each_vm_only_its_own_secrets(tmp_path):
     vm_state.split(master, tmp_path / "vms")
     assert vm_state.check(tmp_path / "vms") == 0
     table = vm_state.secrets_by_vm()
-    assert table["pc"] == ["admin/keys/audit_hmac.json", "admin/keys/policy_signing.json", "issuer/issuer_key.json"]
+    assert table["pc"] == ["admin/keys/audit_hmac.json", "admin/keys/policy_signing.json", "admin/pki/ca.key", "issuer/issuer_key.json"]
     assert "control/keys/resume_signing.json" in table["gw"] and "control/keys/audit_hmac.json" in table["gw"]
-    assert table["term"] == ["terminal/keys/user-001.json", "terminal/login/accounts.json"]
+    assert {"core/tls/server.key", "control_agent/tls/server.key", "control_agent/keys/terminal_ref.json"} <= set(table["gw"])  # D4
+    assert table["term"] == ["agent/tls/device.key", "terminal/keys/user-001.json", "terminal/login/accounts.json",
+                             "terminal/tls/device.key", "terminal/tls/noagent.key"]  # 단말 인증서는 단말 VM 에만(D4)
     for vm in vm_state.VMS:
         assert not (tmp_path / "vms" / vm / "admin").exists() and not (tmp_path / "vms" / vm / "issuer").exists()
     (tmp_path / "vms" / "node" / "core").mkdir()  # 다른 VM 의 폴더가 섞이면 잡는다

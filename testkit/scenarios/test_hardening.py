@@ -68,6 +68,7 @@ from lab.tools import issuer
 from lab.tools.provision import KEY_PLACEMENT, provision
 from testkit.clients.fake_node import FakeNode
 from testkit.clients.manifest_client import ManifestClient
+from testkit import devices
 from testkit.fixtures import TEST_KEY_CONFIG_SHA256, TEST_TERMINAL_ID, build_world, policy_source
 from testkit.scenarios.test_node_hooks import RuntimeSender, send
 
@@ -183,20 +184,26 @@ def test_ht02_core_cuts_big_body_before_auth_and_never_reads_tokenless_body(stat
 
     monkeypatch.setattr(config, "STATE_DIR", state / "core")
     monkeypatch.setattr(config, "AUDIT_DIR", tmp_path / "audit")
+    monkeypatch.setattr(config, "TERMINALS_DIR", str(tmp_path / "terminals"))
+    devices.allow(state, tmp_path / "terminals")
+    app = devices.with_client_cert(core_app.app, devices.device_pem(state))  # 단말 인증서(mTLS) 수신과 같은 범위
     chunk = b"x" * (64 * 1024)
     big = [chunk] * 32  # 2MiB, Content-Length 없음(스트림)
     token = issuer.mint(issuer.load_private(state / "issuer"), "user-001", extra={"n2sf_tid": "TERM-LAB-001"})
     auth = [(b"authorization", f"Bearer {token}".encode()), (b"x-n2sf-terminal-id", b"TERM-LAB-001")]
     with TestClient(core_app.app):
         # 1) Content-Length 가 상한을 넘으면 인증·본문 읽기 전에 413
-        status, pulled, _ = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions",
+        status, pulled, _ = asyncio.run(_asgi(app, "POST", "/v1/chat/completions",
                                               [(b"content-length", str(MAX_BODY_BYTES + 1).encode()), (b"content-type", b"application/json")], big))
         assert status == 413 and pulled == 0
         # 2) 토큰 없는 큰 스트림: 인증이 먼저라 본문을 한 조각도 읽지 않고 B-AUT
-        status, pulled, body = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json")], big))
+        status, pulled, body = asyncio.run(_asgi(app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json")], big))
+        assert status == 403 and pulled == 0 and json.loads(body)["n2sf"]["codes"] == ["B-AUT"]
+        # 2b) 토큰이 맞아도 단말 인증서가 없으면(평문 수신) 본문을 읽지 않고 B-AUT(FR-GW-02)
+        status, pulled, body = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
         assert status == 403 and pulled == 0 and json.loads(body)["n2sf"]["codes"] == ["B-AUT"]
         # 3) 토큰이 맞아도 스트림이 상한을 넘는 순간 413(상한 근처까지만 읽음)
-        status, pulled, _ = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
+        status, pulled, _ = asyncio.run(_asgi(app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
         assert status == 413 and pulled <= MAX_BODY_BYTES // len(chunk) + 1
 
 

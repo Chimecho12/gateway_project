@@ -2,7 +2,7 @@
 # 네트워크는 신뢰 수준이 다른 영역이다. mgmt_edge 를 뺀 모든 망이 internal(인터넷과 단절)이며,
 # 서비스는 자기 영역의 네트워크에만 붙는다. 두 영역에 걸친 서비스만 영역 사이를 이어 준다.
 #
-#   zone_a(업무망, 민감)  : terminal ─ gateway_core
+#   zone_a(업무망, 민감)  : terminal ─ gateway_core(단말 수신 8088 mTLS), terminal_agent ─ control_agent(에이전트 수신 8089 mTLS, /agent/* 만)
 #   zone_b(연계체계)      : gateway_core ─ gateway_egress, node_int(기관 내부 AI), dlp(내용 판정, 8085), pathmon(관제, 8086)
 #   relay_net(외부 사업자): gateway_egress ─ relay
 #   zone_c(외부 AI, 공개) : relay ─ node
@@ -26,6 +26,10 @@
 # docker compose exec -e N2SF_TOKEN=... terminal ... 으로 실행 때만 넘긴다(scripts/tokens.sh).
 # 재전송 장부(R2-L1)·정책 발행 번호·상태 사슬 표식(R2-M4)은 ./state/runtime/<서비스> 를 /data/runtime 에 붙여 재시작에도 남긴다.
 # 모든 앱 서비스는 uid 10001, 모든 능력 제거, no-new-privileges, 읽기 전용 루트 파일 시스템(/tmp 만 tmpfs)으로 돈다(R2-M7).
+# 단말 사슬(D4, FR-GW-02·FR-ICN-01·02, 결정 6): 단말은 단말 인증서(state/terminal/tls)로 core 8088 에만 요청한다(평문 8080 으로 오면 B-AUT).
+# 모의 에이전트(terminal_agent, 단말 이미지)는 같은 단말 인증서(state/agent/tls)로 업무망 에이전트 수신(control_agent 8089)에 상태를
+# 보고하고, control_agent 가 단말 상태 등록부(state/terminals)에 쓴다. core·control 은 등록부를 읽기만 한다. 관리 API(control 8087)는
+# 관리망에만 있고 업무망 수신에는 /agent/* 만 있다. core 는 허용이 아닌 단말(보고 없음·시한 초과·규칙 불일치)을 B-DEV 로 막는다.
 name: n2sf-lab
 
 x-app: &app
@@ -61,8 +65,35 @@ services:
     image: n2sf-terminal:local
     build: {context: ., dockerfile: Dockerfile, target: terminal}
     command: ["sleep", "infinity"]
-    volumes: ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 발급자 열쇠 없음. 토큰은 실행 때 환경 변수로만(R2-H1)
+    volumes: ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 발급자 열쇠 없음. 토큰은 실행 때 환경 변수로만(R2-H1). tls/ 에 단말 인증서
     networks: [zone_a]
+
+  terminal_agent:  # 모의 단말 에이전트(UEM 모사, FR-LAB-02). 단말 컨테이너와 따로 돈다(단말은 읽기 전용·능력 없음 그대로, OP07)
+    # terminal 이 빌드한 같은 이미지를 쓴다(빌드 칸 없음, 그래서 *app 을 합치지 않고 하드닝 칸을 그대로 적는다). 여기서 따로
+    # 빌드하면 compose 가 이미지에 서비스 이름 표식을 달아 이미지 ID 가 바뀌고, 이미 떠 있는 terminal 이 다시 만들어진다
+    image: n2sf-terminal:local
+    pull_policy: never
+    labels: *check-labels
+    working_dir: /app
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-m", "lab.agent", "run"]
+    environment: {N2SF_AGENT_URL: "https://control_agent:8089", N2SF_AGENT_RUNTIME: /data/runtime}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/agent:/state:ro", "${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/runtime"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.agent", "check"]}  # 최근 보고 성공(기동 확인)
+    network_mode: "service:terminal"  # 그 단말의 망을 같이 쓴다(새 주소 없음, 이름 풀이·extra_hosts 도 terminal 것)
+
+  control_agent:  # 업무망 에이전트 수신(IF-API-02 상태 보고). /agent/* 만, 단말 인증서 mTLS 8089. 건강 확인은 루프백 평문 8189
+    <<: *app
+    command: ["python", "-m", "lab.services.serve", "lab.services.agent_app:app", "--host", "127.0.0.1", "--port", "8189",
+              "--tls-host", "0.0.0.0", "--tls-port", "8089", "--tls-dir", "/state/tls"]
+    environment: {N2SF_TERMINALS_DIR: /data/terminals}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/control_agent:/state:ro", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8189"]}
+    networks: [zone_a]  # 업무망에만. 관리망(mgmt)·경계 내부망에는 붙지 않는다
 
   terminal_ui:  # 업무 단말 화면(시연). 읽기 전용 루트·능력 제거·uid 10001(*app). 화면 자산은 단말 이미지의 /ui
     <<: *app
@@ -93,7 +124,9 @@ services:
 
   gateway_core:
     <<: *app
-    command: ["python", "-m", "uvicorn", "lab.services.core_app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    # 평문 8080(경계 안 읽기·건강 확인)과 단말 mTLS 8088(단말 인증서 필수)을 한 프로세스로(lab.services.serve)
+    command: ["python", "-m", "lab.services.serve", "lab.services.core_app:app", "--host", "0.0.0.0", "--port", "8080",
+              "--tls-port", "8088", "--tls-dir", "/state/tls"]
     environment:
       <<: *oidc
       N2SF_DLP_URL: "http://dlp:8085"
@@ -105,8 +138,10 @@ services:
       N2SF_RUNTIME_DIR: /data/runtime
       N2SF_STORE_RECHECK_SECONDS: "${N2SF_STORE_RECHECK_SECONDS:-5}"
       N2SF_STORE_LOCK_WAIT_SECONDS: "${N2SF_STORE_LOCK_WAIT_SECONDS:-5}"
+      N2SF_TERMINALS_DIR: /data/terminals
     volumes:
       - "${N2SF_STATE_ROOT:-./state}/core:/state:ro"
+      - "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro"  # 단말 상태 등록부(읽기만)
       - "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro"
       - "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status"
       - "${S_STORE:-./secure/sealed_audit}:/data/audit"
@@ -143,8 +178,9 @@ services:
       N2SF_PATHMON_URL: "http://pathmon:8086"
       N2SF_CONTROL_DATA: /data/control
       N2SF_UI_DIR: /ui
-    # 정책 묶음 서명 열쇠(state/admin)는 붙이지 않는다. 재개 서명은 state/control 의 재개 전용 열쇠로만(R2-M4)
-    volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "./frontend/dist:/ui:ro"]
+      N2SF_TERMINALS_DIR: /data/terminals
+    # 정책 묶음 서명 열쇠(state/admin)는 붙이지 않는다. 재개 서명은 state/control 의 재개 전용 열쇠로만(R2-M4). 단말 상태 등록부는 읽기만
+    volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro", "./frontend/dist:/ui:ro"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8087"]}
     networks: [zone_b, mgmt]  # 둘 다 internal. 포트를 공개하지 않는다
 

@@ -489,6 +489,15 @@ doctor: 문제 없음
 ### 3-2 배포 묶음 만들기(build)
 
 - 무엇을 하는 단계인가: PC 의 Docker 로 게이트웨이 이미지와 GPT-2 가중치, VM 별 열쇠를 담은 **배포 묶음**을 만든다. VM 마다 자기 열쇠만 들어가고, 관리자 열쇠는 PC 에만 남는다.
+- 단말 인증서(시험용)도 이때 만든다. 어디에 무엇이 들어가는지:
+
+| 받는 곳 | 들어가는 것 | 쓰임 |
+|---|---|---|
+| term1·term2 묶음 | 단말 인증서와 열쇠(`terminal/tls/device.*`, 에이전트용 `agent/tls/device.*`), 에이전트 없는 시험 단말 인증서(`noagent.*`) | 단말 요청(core 8088)과 단말 상태 보고(에이전트 수신 8089)에 낸다 |
+| gw 묶음 | 서버 인증서와 열쇠(`core/tls`, `control_agent/tls`), 폐기 목록(`crl.pem`) | core 단말 수신과 업무망 에이전트 수신이 단말 인증서를 확인한다 |
+| 관리 PC(pc-state) | 시험 CA 열쇠(`admin/pki/ca.key`) | 인증서 발급·폐기. **어느 VM 에도 보내지 않는다** |
+
+- 지금은 term1 과 term2 가 같은 단말 인증서(단말 TERM-LAB-001)를 쓴다.
 - 실행 위치: [PC PowerShell]
 - 명령: 명령어 파일 [3-2]
 - 걸리는 시간: 처음 5~15분(이미지 만들기와 GPT-2 가중치 약 0.5GB 내려받기, **인터넷 필요**). 리허설 모의에서는 이미지가 이미 있어 4분 20초 걸렸다.
@@ -504,11 +513,11 @@ doctor: 문제 없음
 [정상] gpt2 해시 일치
 [정상] distilgpt2 해시 일치
 == 묶음 만들기(provision → VM 별 상태 나누기 → 묶음·sha256)
-  gw: sha256 목록 작성, 자기 열쇠 15개, 다른 VM 열쇠 0건, 관리 PC 전용 0건  정상
-  term: ... 자기 열쇠 1개 ...  정상
+  gw: sha256 목록 작성, 자기 열쇠 20개, 다른 VM 열쇠 0건, 관리 PC 전용 0건  정상
+  term: ... 자기 열쇠 5개 ...  정상
   relay: ... 자기 열쇠 0개 ...  정상
   node: ... 자기 열쇠 2개 ...  정상
-  관리 PC(pc-state): 전용 열쇠 2/2  정상
+  관리 PC(pc-state): 전용 열쇠 4/4  정상
 build 끝: 256초. 다음: push
 ```
 
@@ -575,6 +584,7 @@ push 끝. 다음: up
 == gw 켜기
   (Container ... Started / Healthy 같은 줄이 지나간다)
   control: running healthy
+  control_agent: running healthy
   dlp: running healthy
   gateway_core: running healthy
   gateway_egress: running healthy
@@ -589,16 +599,19 @@ push 끝. 다음: up
 [정상] node 건강(24초)
 == term1 켜기
   terminal: running
+  terminal_agent: running healthy
   terminal_ui: running healthy
-[정상] term1 건강(7초)
+[정상] term1 건강(17초)
 == term2 켜기
   terminal: running
+  terminal_agent: running healthy
   terminal_ui: running healthy
-[정상] term2 건강(6초)
+[정상] term2 건강(16초)
 up 끝. 다음: check
 ```
 
-- 안 되면: `[문제] node 이 건강해지지 않았다` 는 대개 메모리 부족이다. 2-11 로 node 메모리를 확인한다. 다른 VM 은 명령어 파일 [7-2] 로 기록을 본다.
+- `terminal_agent` 는 단말의 **모의 에이전트**(단말 상태를 gw 에 보고하는 프로그램)다. 이것이 `healthy` 여야 그 단말의 질문이 통과한다. 게이트웨이는 보고가 없거나 오래된(60초 넘게) 단말, 방화벽 규칙이 기준과 다른 단말의 요청을 `B-DEV`(차단)로 판정한다.
+- 안 되면: `[문제] node 이 건강해지지 않았다` 는 대개 메모리 부족이다. 2-11 로 node 메모리를 확인한다. 다른 VM 은 명령어 파일 [7-2] 로 기록을 본다. term 에서 `terminal_agent` 만 건강하지 않으면 gw 가 먼저 켜져 있는지 보고, 명령어 파일 [7-2] 의 `$VM` 을 `term1`, `$SVC` 를 `terminal_agent` 로 바꿔 `보고 실패:` 줄을 본다.
 
 ### 3-5 상태 보기(status)
 
@@ -610,6 +623,7 @@ up 끝. 다음: check
 ```
 == gw
     control            running  healthy
+    control_agent      running  healthy
     dlp                running  healthy
     gateway_core       running  healthy
     gateway_egress     running  healthy
@@ -623,6 +637,7 @@ up 끝. 다음: check
     모델: gpt2 248dfc391186 (GPT-2 124M)
 == term1
     terminal           running  -
+    terminal_agent     running  healthy
     terminal_ui        running  healthy
     단말 화면 소켓: 있음(run/ui/termui.sock)
     단말 화면 토큰 파일: 없음(PC 에서 token)
@@ -632,12 +647,12 @@ up 끝. 다음: check
   단말 화면 전달: 닫힘(ui 로 연다)
 ```
 
-- 볼 것: 모든 줄이 `running` 이고 `healthy` 다(terminal 은 건강 검사가 없어 `-` 가 정상). node 의 모델이 `gpt2`(9장으로 Gemma 3 를 쓰면 `gemma-3-270m-it ... (Gemma 3 270M-it)`). 단말 화면 토큰 파일 `없음` 은 4장 전이라 정상이다.
+- 볼 것: 모든 줄이 `running` 이고 `healthy` 다(terminal 은 건강 검사가 없어 `-` 가 정상). term1·term2 의 `terminal_agent healthy` 가 **에이전트 기동 확인**이다(최근 30초 안에 보고 성공). node 의 모델이 `gpt2`(9장으로 Gemma 3 를 쓰면 `gemma-3-270m-it ... (Gemma 3 270M-it)`). 단말 화면 토큰 파일 `없음` 은 4장 전이라 정상이다.
 - 안 되면: `모델: mock-llm-1 ... (주의: GPT-2 가중치가 없어 모의 모델로 물러났다)` 는 [7장](#7장-문제-해결-표)의 "GPT-2 대신 모의 모델" 줄을 본다.
 
 ### 3-6 망 연결과 격리 빠른 확인(check)
 
-- 무엇을 하는 단계인가: 업무 단말이 게이트웨이에만 닿고, 중계자·노드·관리망에는 **닿지 않는지** 확인한다.
+- 무엇을 하는 단계인가: 업무 단말이 게이트웨이(단말 수신 8088, 에이전트 수신 8089)에만 닿고, 중계자·노드·관리망에는 **닿지 않는지** 확인한다.
 - 실행 위치: [PC PowerShell]
 - 명령: 명령어 파일 [3-6]
 - 걸리는 시간: 15~30초.
@@ -649,8 +664,9 @@ up 끝. 다음: check
 ... (relay, node, term1, term2)
 == PC → control(관리망)
 [정상] http://192.168.60.10:8087/healthz 정책 p-2026-12-04-lab-1-gpt2
-== term1 → core, 격리 빠른 확인(term1 의 단말 컨테이너에서)
-[정상] 게이트웨이 core (10.10.1.10:8080): 닿음(기대대로)
+== term1 → core 단말 수신·에이전트 수신, 격리 빠른 확인(term1 의 단말 컨테이너에서)
+[정상] 게이트웨이 core 단말 수신(단말 인증서) (10.10.1.10:8088): 닿음(기대대로)
+[정상] 업무망 에이전트 수신(단말 상태 보고) (10.10.1.12:8089): 닿음(기대대로)
 [정상] 게이트웨이 송신부 (10.20.1.10): 막힘(기대대로)
 [정상] 릴레이 (10.20.1.20): 막힘(기대대로)
 [정상] 외부 AI 노드 (10.30.1.30): 막힘(기대대로)

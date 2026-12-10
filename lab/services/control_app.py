@@ -47,9 +47,13 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
   GET  /admin/evidence/export                  증적 내보내기(FR-LOG-07). format=json|csv, since, until, recent.
                                                통제 ID 별 건수·확인 상태·최근 사례·기록 위치, 묶음 해시(digest). 내려받기(attachment)
   GET  /admin/audit                            조작·조회 기록(최근 limit 건, kind 로 거르기)과 사슬 검증 결과
+  GET  /admin/terminals                        단말 상태 목록(IF-API-03·FR-OPS-01): 단말 참조값, 상태(허용·미확인·시한 초과·격리)와 이유,
+                                               마지막 보고 시각·경과, 규칙 해시 일치, 자체 점검, 에이전트 판. 서명 정책 terminals 칸.
+                                               단말 ID 원값·인증서 지문은 내지 않는다. 열람은 조회 기록(terminal_view)에 남는다
   GET  /ui/admin/, /ui/pathctl/                관리 대시보드·경로 관제 화면(frontend/dist 정적 파일, N2SF_UI_DIR)
   GET  /healthz
-/admin/terminals(IF-API-03 단말)는 단말 신원·상태 사슬 작업(묶음 4)에서 더한다.
+단말 상태 등록부(N2SF_TERMINALS_DIR)는 업무망 에이전트 수신(lab.services.agent_app, /agent/* 만)이 쓰고 control 은 읽기만 한다.
+격리·격리 해제 조작(FR-OPS-01)은 묶음 4b 에서 더한다.
 """
 from __future__ import annotations
 
@@ -81,6 +85,7 @@ from backend.common.policy_draft import APPROVAL_TTL_SECONDS, DraftError
 from backend.common.schema import check as schema_check
 from backend.common.policy_live import BUNDLE_FILE, BundleWatcher, floor_path, status_mark
 from backend.common.service import MAX_BODY_BYTES, make_app
+from backend.common.terminal_state import RegistryFolder, TerminalSettings, compliance, evaluate
 from backend.common.webui import StaticUI
 from backend.control.approvals import Actor, ApprovalBook, ApprovalError, actor_ref
 from backend.control.observations import ObservationStore
@@ -738,6 +743,45 @@ async def audit_view(request: Request):
     check = await asyncio.to_thread(trail.verify)
     rows = trail.rows(kinds=(kind,) if kind else None, limit=limit)
     return conditional_json(request, {"trail": {**trail.stats(), "verify": check}, "count": len(rows), "rows": list(reversed(rows))}, 200)
+
+
+TERMINALS_VIEW_VERSION = "1"
+
+
+def terminal_rows(folder: Path | None, settings: TerminalSettings, now: float) -> list[dict]:
+    """등록부의 단말마다 지금 시각 기준 상태(core 와 같은 판단, 인증서 대조는 요청 때만). 인증서 지문은 내지 않는다."""
+    rows = []
+    for record in RegistryFolder(folder).all():
+        posture = evaluate(record, settings, now)
+        rows.append({"terminal_ref": record["terminal_ref"], "ref_kid": record["ref_kid"], "state": posture["state"],
+                     "reason": posture["reason"], "compliance": compliance(posture), "received_at": record["received_at"],
+                     "age_seconds": round(max(0.0, now - float(record["received_at"])), 1), "seq": record["seq"],
+                     "self_check": record["self_check"], "profile_id": record["profile_id"], "rule_count": record["rule_count"],
+                     "rules_match": settings.rules_sha256 is None or record["rules_sha256"] == settings.rules_sha256,
+                     "agent_version": record["agent_version"], "collector": record["collector"], "os": record["os"]})
+    order = {"allowed": 1, "stale": 0, "unknown": 0, "isolated": 0}
+    return sorted(rows, key=lambda r: (order.get(r["state"], 0), -r["received_at"]))
+
+
+@app.get("/admin/terminals")
+@app.get("/v1/terminals")
+async def terminals(request: Request):
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if (failed := log_query(actor, "terminal_view")) is not None:
+        return failed
+    settings = parts()["watch"].current().terminal_settings
+    now = time.time()
+    folder = Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None
+    try:
+        rows = await asyncio.to_thread(terminal_rows, folder, settings, now)
+    except OSError:
+        return JSONResponse({"error": {"code": "registry", "message": "단말 상태 등록부를 읽지 못했다"}}, status_code=503)
+    counts = {state: sum(1 for r in rows if r["state"] == state) for state in ("allowed", "unknown", "stale", "isolated")}
+    return {"view_version": TERMINALS_VIEW_VERSION, "now": round(now, 3), "settings": settings.view(), "counts": counts, "terminals": rows,
+            "note": "보고가 한 번도 없는 단말(에이전트 없음)은 등록부에 없으므로 이 목록에 나오지 않는다. core 는 그런 단말의 요청을 미확인(B-DEV, 차단)으로 판정한다"}
 
 
 PATHMON_VIEWS = ("flow", "requests", "ohttp", "rules", "actions", "alerts", "delivery", "live")

@@ -32,7 +32,7 @@ from typing import Callable
 from backend.common.audit_trail import AuditTrail
 from backend.common.canonical import hash_obj
 from backend.common.filelock import atomic_write
-from backend.common.policy import PolicyBundle, draft_content, missing_provenance
+from backend.common.policy import BUNDLE_VERSION, PolicyBundle, draft_content, missing_provenance
 from backend.common.policy_draft import (MAX_CHANGES, DraftError, diff, fill_provenance, proposed_of, sign_approval, validate_proposed,
                                          with_pins)
 from backend.common.schema import check as schema_check
@@ -254,9 +254,9 @@ class DraftBook:
     def create_pin_update(self, actor: Actor, dest_id: str, key_id: int, config_sha256: str, *, proposal_id: int | None, reason: str = "") -> dict:
         """경로 관제 제안(update_pin)을 초안으로 불러온다: 지금 적재된 판에서 그 목적지의 핀만 바꾼다(UC-03 정상 2, FR-PTH-11)."""
         _, base = self.base()
-        if not base or base.get("bundle_version") != "6":
-            # 판 4·5 기준 판에서는 근거 칸이 없어 바로 이을 수 없다. 관리 PC 도구로 판 6 초안을 낸다
-            raise DraftError("base", "지금 적재된 판이 판 6 이 아니다(관리 PC 도구로 판 6 초안을 먼저 낸다)", 409)
+        if not base or base.get("bundle_version") != BUNDLE_VERSION:
+            # 판 4~6 기준 판에서는 근거·단말 상태 칸이 없어 바로 이을 수 없다. 관리 PC 도구로 새 판 초안을 낸다
+            raise DraftError("base", f"지금 적재된 판이 판 {BUNDLE_VERSION} 이 아니다(관리 PC 도구로 판 {BUNDLE_VERSION} 초안을 먼저 낸다)", 409)
         proposed = with_pins(base, [(dest_id, int(key_id), config_sha256)])
         return self.create(actor, proposed, reason=reason or f"경로 관제 핀 갱신 제안 #{proposal_id}", origin="proposal", proposal_id=proposal_id)
 

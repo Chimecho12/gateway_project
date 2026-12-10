@@ -41,6 +41,21 @@ APPROVAL_KEY_FILE = "policy_approval_signing.json"  # control/keys/
 APPROVAL_RING_FILE = "policy_approval.json"  # control·admin 의 rings/(승인서 검증 공개키)
 CONTROL_URL = os.environ.get("N2SF_CONTROL_URL", "")  # 관리망 control(8087). 수집기가 관측 기록을 올리는 곳
 TERMINAL_ID = os.environ.get("N2SF_TERMINAL_ID", "TERM-LAB-001")
+NOAGENT_TERMINAL_ID = "TERM-LAB-900"  # 에이전트가 없는 시험 단말(인증서·토큰은 정상, B-DEV 시나리오 DV01)
+
+# 단말 사슬(FR-GW-02 mTLS, FR-ICN-01·02 단말 상태). 단말 쪽은 단말 인증서로 core mTLS 수신(8088)에 요청을 보내고,
+# 에이전트는 같은 인증서로 업무망 에이전트 수신(8089, /agent/* 만)에 상태를 보고한다. 관리 API(control 8087)는 관리망에만 있다.
+TERMINAL_CORE_URL = os.environ.get("N2SF_TERMINAL_CORE_URL", "https://gateway_core:8088")
+AGENT_URL = os.environ.get("N2SF_AGENT_URL", "https://control_agent:8089")
+TLS_DIR = os.environ.get("N2SF_TLS_DIR", "")  # 비우면 상태 폴더의 tls/(ca.pem, 서버 또는 단말 인증서·열쇠, crl.pem)
+DEVICE_CERT = os.environ.get("N2SF_DEVICE_CERT", "device")  # 단말 인증서 이름(tls/<이름>.pem·.key)
+DEVICE_MTLS = os.environ.get("N2SF_DEVICE_MTLS", "1") == "1"  # core: 단말 요청에 인증서 필수. 0 은 단위 시험·이전 구성 비교용
+TERMINALS_DIR = os.environ.get("N2SF_TERMINALS_DIR", "/data/terminals")  # 단말 상태 등록부(에이전트 수신만 씀, core·control 은 읽기)
+AGENT_RUNTIME = os.environ.get("N2SF_AGENT_RUNTIME", "/data/runtime")  # 모의 에이전트의 적용 규칙·모드·상태 파일
+
+
+def tls_dir() -> Path:
+    return Path(TLS_DIR) if TLS_DIR else STATE_DIR / "tls"
 
 # OIDC(FR-GW-03). 비우면 provision 이 core 상태 폴더 oidc/ 에 쓴 시험 발급자 값을 쓴다.
 OIDC_ISSUER = os.environ.get("N2SF_OIDC_ISSUER", "")
@@ -55,7 +70,8 @@ OIDC_JWKS_PINS = os.environ.get("N2SF_OIDC_JWKS_PINS", "")  # RFC 7638 JWK 지�
 # 단말 토큰(R2-H1). 단말은 발급자 열쇠를 갖지 않는다. 토큰은 단말 밖(호스트·관리 쪽, lab.tools.token)에서 발급해
 # 실행 때 환경 변수로만 넘긴다. 역할별: 사용자, 사용자+실험자, 관리자, 같은 계정 관리자(승인자=작성자 거부 확인용).
 # 값은 쓸 때 읽는다(lab.terminal.client.access_token).
-TOKEN_ENV = {"user": "N2SF_TOKEN", "experimenter": "N2SF_TOKEN_EXPERIMENTER", "admin": "N2SF_TOKEN_ADMIN", "admin-author": "N2SF_TOKEN_ADMIN_AUTHOR"}
+TOKEN_ENV = {"user": "N2SF_TOKEN", "experimenter": "N2SF_TOKEN_EXPERIMENTER", "admin": "N2SF_TOKEN_ADMIN", "admin-author": "N2SF_TOKEN_ADMIN_AUTHOR",
+             "user-noagent": "N2SF_TOKEN_NOAGENT"}
 TOKEN_FILE = os.environ.get("N2SF_TOKEN_FILE", "")  # {역할: 토큰} JSON 파일(마운트한 토큰 파일). 환경 변수가 우선
 # 재전송 장부(텔레메트리 서명, 반입·노드 nonce, core→egress 봉투, control 위임)를 두는 쓰기 폴더(R2-L1).
 # 비우면 재시작 울타리: 기동 전에 발급·전송한 값은 받지 않는다.

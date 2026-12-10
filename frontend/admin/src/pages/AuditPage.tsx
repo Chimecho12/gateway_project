@@ -26,6 +26,7 @@ const KIND_LABEL: Record<string, string> = {
   trace_read: "요청 추적 열람",
   evidence_export: "증적 내보내기",
   audit_view: "조작 기록 열람",
+  terminal_view: "단말 상태 열람",
   access_denied: "권한 없는 요청",
 };
 const SKIP = new Set(["trail_version", "seq", "ts", "kind", "kid", "prev", "mac", "actor_ref", "policy_version"]);

@@ -19,7 +19,7 @@ export type VerdictRecord = {
    */
   experimental: boolean;
   /**
-   * 단말 상태. 판 3 은 단말 사슬(FR-ICN-01)이 쓸 값(허용·격리·시한 초과)의 자리를 둔다. 지금은 unknown 만 기록
+   * 요청 시점 단말 상태(FR-ICN-01, 단말 상태 등록부 기준). 판 3 의 같은 칸을 단말 사슬이 채운다: 허용·미확인·시한 초과·격리. 1단계에서 막히면 unknown
    */
   posture: "unknown" | "allowed" | "isolated" | "stale";
   stages: {

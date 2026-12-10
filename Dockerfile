@@ -20,6 +20,8 @@ USER 10001:10001
 
 FROM services AS terminal
 COPY lab/terminal ./lab/terminal
+# 모의 단말 에이전트(UEM 모사, FR-LAB-02). 단말 이미지로 따로 띄운다(terminal_agent). 단말 컨테이너는 그대로 읽기 전용·능력 없음
+COPY lab/agent ./lab/agent
 COPY lab/tools/kc_token.py ./lab/tools/
 COPY testkit/clients/manifest_client.py ./testkit/clients/
 # 업무 단말 화면(lab.terminal.termui) 자산. control 이 /ui 를 N2SF_UI_DIR 로 내는 것과 같은 배치(/ui/<화면>/index.html, /ui/assets).

@@ -161,7 +161,7 @@ fi
 # 3) PC 도구(실제 VM 과 같은 명령)
 pc "doctor" doctor
 pc "build(이미지·가중치·VM 별 묶음, 관리 PC 전용 열쇠는 pc-state 에만)" build
-last_has "관리 PC(pc-state): 전용 열쇠 3/3  정상"; step "묶음 검사: VM 마다 자기 열쇠만, 관리 PC 전용 열쇠 없음, sha256 일치" $?
+last_has "관리 PC(pc-state): 전용 열쇠 4/4  정상"; step "묶음 검사: VM 마다 자기 열쇠만, 관리 PC 전용 열쇠 없음, sha256 일치" $?
 pc "push(옛 서비스 내리기·옛 폴더 보관·설치)" push
 bad=0
 for h in $HOSTS; do

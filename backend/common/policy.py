@@ -47,11 +47,13 @@ from .grade import Grade
 from .schema import check as schema_check
 from .filelock import atomic_write
 from .signing import KeyRing, SigningKey, sign_object, strip_signature, verify_object
+from .terminal_state import TerminalSettings, profile_digest
 
 STATUS_VERSION = "3"
 LEGACY_STATUS_VERSIONS = ("1", "2")
-BUNDLE_VERSION = "6"
-READABLE_BUNDLE_VERSIONS = ("4", "5", "6")
+BUNDLE_VERSION = "7"
+READABLE_BUNDLE_VERSIONS = ("4", "5", "6", "7")
+APPROVAL_BOUND_VERSIONS = ("6", "7")  # 근거·승인서 규칙(판 6 부터)
 KEY_POSTING_ACTIONS = ("warn", "suspend")
 BUNDLE_TYP = "n2sf-policy-bundle"
 STATUS_TYP = "n2sf-policy-status"
@@ -137,6 +139,7 @@ class PolicyBundle:
     bundle_version: str = BUNDLE_VERSION
     scope_sha256: str | None = None  # 판 6
     approval: dict | None = None  # 판 6: 2인 승인서(기준 판이면 None)
+    terminals: dict | None = None  # 판 7: 단말 상태 칸(없으면 기본값, backend.common.terminal_state.TerminalSettings)
     signed_doc: dict = field(default_factory=dict, compare=False, repr=False)  # 서명된 묶음 원본(control 의 차이·보관용)
 
     @property
@@ -173,6 +176,11 @@ class PolicyBundle:
         return action if action in KEY_POSTING_ACTIONS else "suspend"
 
     @property
+    def terminal_settings(self) -> "TerminalSettings":
+        """단말 상태 확인 칸(판 7). 판 4~6 은 기본값(강제 켬, 시한 60초, 규칙 해시 비교 없음)."""
+        return TerminalSettings.parse(self.terminals)
+
+    @property
     def padding(self) -> tuple[bool, int]:
         """(켜짐, 구간 바이트). 꺼졌거나 구간이 0 이면 패딩하지 않는다(FR-ENC-08, 기본 끔)."""
         pad = self.transport.get("padding") or {}
@@ -181,13 +189,17 @@ class PolicyBundle:
 
 
 def finalize_source(source: dict, key_config_sha256: dict[str, str], scope_sha256: str | None = None) -> dict:
-    """원본의 key_pins 에서 config_sha256 = "provision" 인 칸을 실제 키 설정 해시로, scope_sha256 = "provision" 을 범위표 해시로 채운다."""
+    """원본의 key_pins 에서 config_sha256 = "provision" 인 칸을 실제 키 설정 해시로, scope_sha256 = "provision" 을 범위표 해시로,
+    terminals.profile.rules_sha256 = "provision" 을 단말 기준 방화벽 프로필 해시로 채운다."""
     bundle = json.loads(json.dumps(source))
     for pin in bundle["transport"]["key_pins"]:
         if pin["config_sha256"] == "provision":
             pin["config_sha256"] = key_config_sha256[pin["dest_id"]]
     if bundle.get("scope_sha256") == "provision":
         bundle["scope_sha256"] = scope_sha256 if scope_sha256 is not None else scope_digest()
+    profile = (bundle.get("terminals") or {}).get("profile") or {}
+    if profile.get("rules_sha256") == "provision":
+        profile["rules_sha256"] = profile_digest()
     return bundle
 
 
@@ -247,22 +259,29 @@ def verify_approval_signature(approval: dict, ring: KeyRing) -> bool:
 
 
 def check_v6(body: dict) -> None:
-    """판 6 묶음의 근거·승인서 규칙(서명·적재 모두)."""
+    """판 6·7 묶음의 근거·승인서 규칙(서명·적재 모두). 판 7 은 terminals 칸도 본다."""
     missing = missing_provenance(body)
     if missing:
         raise PolicyError("승인 목록 근거(GOV-REF-01)가 비었다: " + ", ".join(missing[:5]))
     if body.get("scope_sha256") == "provision":
         raise PolicyError("scope_sha256 에 채우지 않은 값이 있음")
+    if ((body.get("terminals") or {}).get("profile") or {}).get("rules_sha256") == "provision":
+        raise PolicyError("terminals.profile.rules_sha256 에 채우지 않은 값이 있음")
+    terminals = body.get("terminals")
+    if terminals is not None and terminals["report_interval_seconds"] >= terminals["heartbeat_ttl_seconds"]:
+        raise PolicyError("단말 보고 주기는 heartbeat 시한보다 짧아야 한다")
     check_approval_binding(body)
 
 
 def sign_bundle(key: SigningKey, bundle: dict) -> dict:
-    """정책 묶음 서명(관리 PC 도구·provision 만 부른다). 판 6 이어야 하고 근거·승인서 규칙을 지켜야 한다.
+    """정책 묶음 서명(관리 PC 도구·provision 만 부른다). 판 7 이어야 하고 근거·승인서 규칙을 지켜야 한다.
     승인서가 있어야 하는지(기준 판 예외)는 부르는 쪽(lab.tools.policy)이 정한다."""
     body = strip_signature(bundle)
-    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5|6, issue >= 1
+    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5|6|7, issue >= 1
     if body["bundle_version"] != BUNDLE_VERSION:
         raise PolicyError(f"새로 서명하는 묶음은 판 {BUNDLE_VERSION} 이다")
+    if "terminals" not in body:
+        raise PolicyError("판 7 묶음에는 단말 상태 칸(terminals)이 있어야 한다")
     if any(p["config_sha256"] == "provision" for p in body["transport"]["key_pins"]):
         raise PolicyError("key_pins 에 채우지 않은 값이 있음")
     check_v6(body)
@@ -282,7 +301,7 @@ def load_bundle(signed: dict, ring: KeyRing, approval_ring: KeyRing | None = Non
         raise PolicyError(str(exc)) from exc
     if signed.get("bundle_version") not in READABLE_BUNDLE_VERSIONS:
         raise PolicyError("읽지 않는 묶음 판")
-    if signed["bundle_version"] == "6":
+    if signed["bundle_version"] in APPROVAL_BOUND_VERSIONS:
         check_v6(strip_signature(signed))
         if approval_ring is not None and signed.get("approval") is not None and not verify_approval_signature(signed["approval"], approval_ring):
             raise PolicyError("승인서 서명 불일치(승인 전용 열쇠가 아님)")
@@ -315,6 +334,7 @@ def load_bundle(signed: dict, ring: KeyRing, approval_ring: KeyRing | None = Non
         bundle_version=signed["bundle_version"],
         scope_sha256=signed.get("scope_sha256"),
         approval=signed.get("approval"),
+        terminals=signed.get("terminals"),
         signed_doc=signed,
     )
 

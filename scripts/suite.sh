@@ -3,6 +3,7 @@
 # 사용: bash scripts/suite.sh docker   (Docker Compose 환경, 기본값)
 #       bash scripts/suite.sh local    (scripts/local_up.sh 환경)
 # 토큰은 호스트에서 발급해 실행 때만 넘긴다(scripts/tokens.sh, R2-H1). 단말에는 발급자 열쇠가 없다.
+# 단말 요청은 단말 인증서(mTLS)로 core 단말 수신(8088)에 보낸다. 단말 상태가 허용(모의 에이전트 보고)이어야 통과한다(결정 6).
 # 호스트 명령(토큰 발급, 정책 판 서명)은 PYTHON(기본 python3)으로, 컨테이너 안 명령은 늘 python3 으로 돈다(R2-L4).
 # 정책 판은 control 초안 → 2인 승인(시험용 관리자 두 명 자동) → 관리 PC 서명을 거친다(결정 4). control 주소는 N2SF_CONTROL_URL
 # (기본 http://127.0.0.1:8087, 다중 VM 모의는 관리 PC 자리 중계 18087).
@@ -26,6 +27,7 @@ if [ "$MODE" = "docker" ]; then
   TPY=python3; XPY=python3  # 컨테이너 안(호스트 PYTHON 을 쓰지 않는다)
 else
   export N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_NODE_URL=http://127.0.0.1:8083
+  export N2SF_TERMINAL_CORE_URL="${N2SF_TERMINAL_CORE_URL:-https://127.0.0.1:8088}"  # 단말 인증서(mTLS) 수신
   T="env N2SF_STATE=$(pwd)/$ST/terminal"; R=""; N=""
   TPY="$PY"; XPY="$PY"
 fi

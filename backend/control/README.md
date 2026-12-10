@@ -7,6 +7,7 @@
 | `approvals.py` | `ApprovalBook`은 역할을 확인해 정지·재개 요청·승인을 처리한다. 같은 계정의 승인은 GOV-POL-01로 거부한다. 요청과 승인은 control에서 확인하고 상태 항목에는 control의 재개 전용 서명이 들어간다. 이력은 JSONL로 남는다 |
 | `policy_drafts.py` | `DraftBook`: 정책 초안(쓰기 한 번 파일 + 조작 기록 행)·차이·2인 승인(GOV-POL-01). 승인하면 근거 칸을 채우고 승인 전용 열쇠(POL-APPROVE-01)로 승인서를 서명한다. 적재 기록으로 배포됨·지난 판·적재 거부를 정한다. `PolicyArchive`: 적재한 서명 묶음과 그때 범위표를 판마다 보존(GOV-POL-02) |
 | `observations.py` | 시험 관측 v1 필드만 남기고(`clean`) 중복을 걸러 보관. 보기에는 "실제 운영에서는 볼 수 없음" 배너 |
+| `terminals.py` | 단말 상태 보고 수신(IF-API-02 상태 보고, D4): `TerminalIntake` 가 mTLS 로 확인한 단말 인증서 신원과 보고(terminal_report 판 1, 16KiB 이하)를 받아 단말 상태 등록부(terminal_record 판 1)에 쓴다. 단말 ID 는 terminal-ref 하위 키로만 참조값을 만들고 원값·규칙 원문은 남기지 않는다. 이 수신은 업무망 전용 `lab/services/agent_app.py`(8089, `/agent/*` 만)가 띄운다 |
 | `lab/services/control_app.py` | HTTP 서비스 |
 
 행위자는 원 ID 대신 `actor_ref`(HMAC-SHA256 앞 16자리)로만 기록한다.
@@ -34,6 +35,7 @@
 | GET | `/v1/pathmon/{flow,requests,ohttp,rules,actions,alerts}`, `/v1/pathmon/requests/{ref}` | admin | pathmon 읽기 중계 |
 | POST | `/v1/observations` | admin | 시험 관측 올리기 `{"records": [...]}`(호스트 수집기) |
 | GET | `/v1/observations?observer=relay` | admin | 시험 관측 보기(배너, resource `test-observations`) |
+| GET | `/admin/terminals`(`/v1/terminals`) | admin | 단말 상태 목록(FR-OPS-01, FR-ICN-01): 등록부의 단말마다 core 와 같은 판단(허용·미확인·시한 초과·격리)과 이유, 마지막 보고, 규칙 해시 일치, 자체 점검, 서명 정책 terminals 칸. 단말 참조값만(원값·인증서 지문 없음). 열람은 조작 기록 `terminal_view` |
 | GET | `/v1/experiments` | admin | 실험 결과(O01, O01+, FR-TST-05 축소판, 경로 비교표). `docs/observation/*.json`(또는 `N2SF_EXPERIMENTS_DIR`)을 읽기만 한다. 배너, resource `test-experiments` |
 | GET | `/ui/admin/`, `/ui/pathctl/` | 없음(화면 안 API 가 토큰 요구) | 관리 대시보드·경로 관제 화면(`frontend/dist`, `N2SF_UI_DIR`). CSP·nosniff·frame-ancestors none |
 

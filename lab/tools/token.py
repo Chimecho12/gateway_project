@@ -11,6 +11,7 @@ state/issuer/issuer_key.json 으로 시나리오가 요구하는 역할의 짧�
   experimenter  user-001, n2sf-user + n2sf-experimenter     (단말 결속 클레임 포함)
   admin         admin-001, n2sf-admin                       (control 관리 API)
   admin-author  user-001, n2sf-admin                        (같은 계정이면 역할이 달라도 승인 거부 확인용)
+  user-noagent  user-001, n2sf-user                         (에이전트 없는 시험 단말 TERM-LAB-900 에 결속, B-DEV 시나리오 DV01)
 
 사용
   python -m lab.tools.token --role user                     토큰 한 줄
@@ -35,13 +36,15 @@ KINDS: dict[str, tuple[str, tuple[str, ...], bool]] = {
     "experimenter": ("user-001", ("n2sf-user", EXPERIMENTER_ROLE), True),
     "admin": ("admin-001", (ADMIN_ROLE,), False),
     "admin-author": ("user-001", (ADMIN_ROLE,), False),
+    "user-noagent": ("user-001", ("n2sf-user",), True),
 }
+FIXED_TERMINAL = {"user-noagent": config.NOAGENT_TERMINAL_ID}  # 단말 결속 클레임을 늘 이 단말로
 DEFAULT_TTL = 900
 
 
 def mint_kind(private_jwk: dict, kind: str, *, ttl: int = DEFAULT_TTL, terminal_id: str | None = None) -> str:
     sub, roles, bound = KINDS[kind]
-    extra = {TERMINAL_CLAIM: terminal_id or config.TERMINAL_ID} if bound else None
+    extra = {TERMINAL_CLAIM: FIXED_TERMINAL.get(kind) or terminal_id or config.TERMINAL_ID} if bound else None
     return issuer.mint(private_jwk, sub, roles, ttl=ttl, extra=extra)
 
 

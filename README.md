@@ -29,13 +29,14 @@ n2sf-lab/
     ohttp/                OHTTP 캡슐, Binary HTTP(RFC 9292)
   frontend/               화면(React + TypeScript + Vite, npm 프로젝트 하나)
     shared/               디자인 토큰, 등급 표지, 판정 코드 배지, 흐름도·표 부품, 실험 정책·시험 관측 배너, 생성 타입
-    admin/                관리 대시보드(관리망 전용): 판정 기록, 정책 승인 목록. 단말·사용자·증적 내보내기는 12/7 뒤
+    admin/                관리 대시보드(관리망 전용): 판정 기록, 정책 초안·승인, 증적 내보내기, 조작 기록, 단말 상태 목록. 사용자·역할은 12/7 뒤
     pathctl/              경로 관제 대시보드: 흐름도, 요청 추적, OHTTP 상태, 위험·통제, 시험 관측
   config/                 dlp-svc 범위표, 정책 묶음 원본, Keycloak realm
   lab/                    실습 환경
-    services/             영역별 서비스 진입점(core 8080, egress 8081, relay 8082, node 8083, node_int 8084,
-                          dlp 8085, pathmon 8086, control 8087). README 에 포트·영역·relay 계약
+    services/             영역별 서비스 진입점(core 8080·단말 mTLS 8088, egress 8081, relay 8082, node 8083, node_int 8084,
+                          dlp 8085, pathmon 8086, control 8087, 업무망 에이전트 수신 8089). README 에 포트·영역·relay 계약
     terminal/             업무 단말 도구(시나리오 실행, 직접 질문, 기록 보기, 반입 공격·경로 관제 시나리오)
+    agent/                모의 단말 에이전트(UEM 모사, osquery 결과 형식): 단말 인증서로 업무망 에이전트 수신에 상태 보고(10초 주기)
     tools/                프로비저닝, 시험 발급자(issuer)·호스트 토큰 발급(token), 실험자 콘솔(ctl), 실험 정책 판 적용(policy), 시험 관측 수집기
     models/, datasets/    모의 모델 가중치 역할 파일, 합성 시험 자료와 등급 등록부
   testkit/                자동 시험(pytest), 시험용 클라이언트, 지연 측정, observation/(O01·O01+·FR-TST-05 축소판)

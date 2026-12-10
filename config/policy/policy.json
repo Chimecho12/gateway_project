@@ -1,6 +1,6 @@
 {
   "typ": "n2sf-policy-bundle",
-  "bundle_version": "6",
+  "bundle_version": "7",
   "issue": 1,
   "policy_version": "p-2026-12-04-lab-1",
   "scope_version": "s-2026-12-04-test",
@@ -13,6 +13,12 @@
     "padding": {"enabled": false, "bucket_bytes": 1024},
     "unencapsulated_response": "discard",
     "key_posting": {"on_mismatch": "warn"}
+  },
+  "terminals": {
+    "enforce": true,
+    "heartbeat_ttl_seconds": 60,
+    "report_interval_seconds": 10,
+    "profile": {"profile_id": "TP-LAB-1", "rules_sha256": "provision"}
   },
   "destinations": [
     {

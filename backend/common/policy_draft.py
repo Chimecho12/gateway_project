@@ -54,6 +54,13 @@ def validate_proposed(proposed: dict) -> None:
         raise DraftError("schema", f"스키마 위반(DR-SCH-08): {exc}") from exc
     if any(p["config_sha256"] == "provision" for p in proposed["transport"]["key_pins"]) or proposed.get("scope_sha256") == "provision":
         raise DraftError("bad_draft", "채우지 않은 자리표시자(provision)가 있다")
+    terminals = proposed.get("terminals")
+    if not isinstance(terminals, dict):
+        raise DraftError("bad_draft", "단말 상태 칸(terminals)이 없다")
+    if terminals["profile"]["rules_sha256"] == "provision":
+        raise DraftError("bad_draft", "채우지 않은 자리표시자(provision)가 있다")
+    if terminals["report_interval_seconds"] >= terminals["heartbeat_ttl_seconds"]:
+        raise DraftError("bad_draft", "단말 보고 주기는 heartbeat 시한보다 짧아야 한다")
     for d in proposed["destinations"]:
         kids = d.get("approved_node_kids", [])
         if len(set(kids)) != len(kids):

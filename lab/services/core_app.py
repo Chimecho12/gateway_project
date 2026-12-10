@@ -5,7 +5,8 @@
 돌아온 응답은 처리 증거를 보낸 확인서와 맞대어 본 뒤에만 업무망으로 들인다.
 
 엔드포인트
-  POST /v1/chat/completions        업무 단말(zone_a). Authorization: Bearer <OIDC 토큰>,
+  POST /v1/chat/completions        업무 단말(zone_a). 단말 인증서 mTLS 수신(8088, lab.services.serve)으로만 받는다(FR-GW-02).
+                                   평문 수신(8080)으로 오면 인증서 없음으로 B-AUT. Authorization: Bearer <OIDC 토큰>,
                                    x-n2sf-transport: plain | ohttp-only | ohttp(기본), x-n2sf-terminal-id,
                                    x-n2sf-certificate-profile: external(기본, 외부용 확인서) | current(현행 확인서 O1 실험,
                                    서명된 실험 정책 current_certificate 와 실험자 역할이 모두 있을 때만, 아니면 B-IDN)
@@ -22,7 +23,7 @@
 응답 본문 n2sf.label 은 반입 라벨(FR-VER-09, 요청 등급 상속·하향 금지, PASS 만)이다. 기존 칸은 그대로 둔다.
 관리자의 bearer 토큰은 core 로 오지 않으며 와도 쓰지 않는다.
 본문 상한(R2-M5): 공용 BodyLimit(512KiB)이 Content-Length·스트림 길이를 보고 413 으로 끊는다. /v1/chat/completions 는
-토큰을 본문보다 먼저 검증하고, 토큰이 맞지 않으면 본문을 읽지 않은 채 B-AUT 로 기록한다.
+단말 인증서(폐기 목록 포함)와 토큰을 본문보다 먼저 검증하고, 맞지 않으면 본문을 읽지 않은 채 B-AUT 로 기록한다.
 자동 문서(/docs, /redoc, /openapi.json)는 끈다(R2-L5).
 """
 from __future__ import annotations
@@ -44,9 +45,11 @@ from backend.common.oidc import AuthError
 from backend.common.policy import Destination, PolicyError
 from backend.common.service import make_app
 from backend.common.schema import versions as schema_versions
+from backend.common.tls import DeviceAuthError
 from backend.gateway.core.pipeline import RECORD_VERSION, RequestMeta, SendResult
 from lab import config
 from lab.services.runtime import CoreRuntime, build_core
+from lab.services.serve import client_chain
 
 STATUS = {"PASS": 200, "BLOCK": 403, "HOLD": 409}
 runtime: CoreRuntime | None = None
@@ -167,14 +170,23 @@ async def scope_usage(since: float | None = None, until: float | None = None):
 async def chat(request: Request):
     assert runtime is not None
     started = time.perf_counter()
+    device, device_error = None, None
+    if runtime.devices is not None:
+        chain = client_chain(request.scope)
+        try:  # mTLS 로 받은 단말 인증서를 다시 본다(시험 CA 서명·용도·폐기 목록). 평문 수신이면 인증서 없음
+            device = await asyncio.to_thread(runtime.devices.verify_pem, chain[0] if chain else None)
+        except DeviceAuthError as exc:
+            device_error = exc
     meta = RequestMeta(
         authorization=request.headers.get("authorization"),
         terminal_id=request.headers.get("x-n2sf-terminal-id"),
         transport=request.headers.get("x-n2sf-transport"),
         cert_profile=request.headers.get("x-n2sf-certificate-profile"),
+        device=device,
+        device_error=device_error,
     )
-    try:  # 인증을 본문 읽기보다 먼저(R2-M5). 실패면 본문을 읽지 않고 파이프라인이 B-AUT 로 기록한다
-        runtime.pipeline.verifier.verify_terminal(meta.authorization, meta.terminal_id)
+    try:  # 인증(단말 인증서 → 토큰)을 본문 읽기보다 먼저(R2-M5). 실패면 본문을 읽지 않고 파이프라인이 B-AUT 로 기록한다
+        runtime.pipeline.authenticate(meta)
         body = await request.body()
     except AuthError:
         body = b""

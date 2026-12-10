@@ -3,6 +3,7 @@
 단말은 발급자 열쇠를 갖지 않는다(R2-H1). 토큰은 단말 밖(호스트·관리 쪽 lab.tools.token, 실제로는 Keycloak)에서 받아
 환경 변수(N2SF_TOKEN, N2SF_TOKEN_EXPERIMENTER, N2SF_TOKEN_ADMIN, N2SF_TOKEN_ADMIN_AUTHOR) 또는 마운트한 토큰 파일
 (N2SF_TOKEN_FILE)로만 넘긴다. 없으면 MissingToken 으로 분명히 끝낸다.
+게이트웨이 호출은 단말 인증서(mTLS, lab.terminal.device)로 core 단말 수신(N2SF_TERMINAL_CORE_URL, 기본 8088)에 보낸다.
 """
 from __future__ import annotations
 
@@ -12,9 +13,9 @@ import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from backend.common import http as safe_http
 from lab import config
 from lab.services.runtime import load_catalog, load_documents
+from lab.terminal import device
 from lab.store import load_signing_key
 from testkit.clients.manifest_client import ManifestClient
 
@@ -96,8 +97,8 @@ class Terminal:
 
     def send(self, body: dict | bytes, transport: str = "ohttp") -> Reply:
         kwargs = {"content": body} if isinstance(body, (bytes, bytearray)) else {"json": body}
-        headers = {"x-n2sf-transport": transport, "x-n2sf-terminal-id": config.TERMINAL_ID, "authorization": f"Bearer {self.token}"}
-        r = safe_http.call("POST", f"{config.CORE_URL}/v1/chat/completions", timeout=config.HTTP_TIMEOUT, headers=headers, **kwargs)
+        headers = {"x-n2sf-transport": transport, "authorization": f"Bearer {self.token}"}
+        r = device.chat(headers, **kwargs)  # 단말 인증서(mTLS)로 core 8088 에, 단말 ID 헤더는 인증서 신원
         data = r.json()
         n = data.get("n2sf", {})
         content = data["choices"][0]["message"]["content"] if data.get("choices") else None

@@ -9,8 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 
-from backend.common import http as safe_http
-from lab import config
+from lab.terminal import device
 from lab.terminal.client import Terminal, access_token
 from lab.terminal.scenarios import _summary
 
@@ -25,17 +24,17 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--role", default="user", choices=["user", "experimenter", "admin"])
     ap.add_argument("--transport", default="ohttp", choices=["ohttp", "plain"])
-    ap.add_argument("--terminal-id", default=config.TERMINAL_ID)
+    ap.add_argument("--terminal-id", default=None, help="단말 ID 헤더만 이 값으로(기본: 단말 인증서 신원)")
     ap.add_argument("--no-token", action="store_true")
     ap.add_argument("--tamper", action="store_true")
     a = ap.parse_args()
     t = Terminal(experimenter=a.role == "experimenter") if a.role != "admin" else Terminal()
     body = _summary(t).document("D-1001").free_text("짧게 요약해 주세요.").build()
-    headers = {"x-n2sf-transport": a.transport, "x-n2sf-terminal-id": a.terminal_id}
+    headers = {"x-n2sf-transport": a.transport}
     if not a.no_token:
         tok = access_token(a.role)
         headers["authorization"] = f"Bearer {tampered(tok) if a.tamper else tok}"
-    r = safe_http.call("POST", f"{config.CORE_URL}/v1/chat/completions", timeout=config.HTTP_TIMEOUT, headers=headers, json=body)
+    r = device.chat(headers, terminal_header=a.terminal_id, json=body)
     n = r.json().get("n2sf", {})
     print(json.dumps({"http": r.status_code, "action": n.get("action", "BLOCK"), "codes": n.get("codes", [])}, ensure_ascii=False))
 

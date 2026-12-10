@@ -4,12 +4,24 @@ import { describe, expect, it, vi } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
 import { rowDetail } from "../admin/src/pages/AuditPage";
 import { exportPath } from "../admin/src/pages/EvidencePage";
+import { stateText } from "../admin/src/pages/TerminalsPage";
 import { otherCodes, v3Rows } from "../admin/src/pages/VerdictDetail";
 import { App } from "../pathctl/src/App";
 import { buildFlow } from "../pathctl/src/pages/FlowPage";
 import { mergeHistory } from "../pathctl/src/pages/RiskPage";
 import { stageEvidence } from "../shared/components/VerdictEvidence";
-import type { ActionsView, AdminAuditRow, ApprovalsView, AuditView, EvidenceExport, FlowView, OhttpView, RulesView, VerdictRecord } from "../shared/types/api";
+import type {
+  ActionsView,
+  AdminAuditRow,
+  ApprovalsView,
+  AuditView,
+  EvidenceExport,
+  FlowView,
+  OhttpView,
+  RulesView,
+  TerminalRow,
+  VerdictRecord,
+} from "../shared/types/api";
 import { FIXTURES, login, mockFetch } from "./helpers";
 
 describe("흐름도", () => {
@@ -198,13 +210,29 @@ describe("관리 대시보드", () => {
     expect(rest.length + new Set(stage?.codes).size).toBeGreaterThanOrEqual(new Set(r.codes).size);
   });
 
-  it("단말·사용자·역할은 메뉴와 12/7 뒤 안내만 있다", async () => {
+  it("사용자·역할은 메뉴와 12/7 뒤 안내만 있다", async () => {
     login();
     mockFetch();
-    window.location.hash = "#/terminals";
+    window.location.hash = "#/users";
     render(<AdminApp />);
     expect(screen.getAllByText("12/7 뒤").length).toBeGreaterThanOrEqual(2);
-    expect(screen.getByRole("heading", { name: "단말" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "사용자·역할" })).toBeTruthy();
+  });
+
+  it("단말 화면은 control 단말 목록 API 로 상태·이유·서명 정책 칸을 보이고 단말 참조값만 쓴다(D4)", async () => {
+    login();
+    const calls = mockFetch();
+    window.location.hash = "#/terminals";
+    render(<AdminApp />);
+    const row = FIXTURES.terminals.terminals[0]!;
+    const badge = await screen.findByTestId(`terminal-state-${row.terminal_ref.slice(0, 12)}`);
+    expect(badge.textContent).toBe(stateText(row as TerminalRow));
+    expect(badge.textContent).toContain("미확인");
+    expect(screen.getByTestId("terminal-enforce").textContent).toContain("B-DEV");
+    expect(screen.getByTestId("terminal-counts").textContent).toBe("허용 0 · 미확인 1 · 시한 초과 0 · 격리 0");
+    expect(screen.getByText("불일치")).toBeTruthy();
+    expect(calls.some((c) => c.path === "/v1/terminals")).toBe(true);
+    expect(document.body.textContent).not.toContain("TERM-LAB");
   });
 
   it("판 3 기록이면 반입 라벨·반입 검사·키 ID 를 보이고, 옛 판 기록에는 그 칸을 두지 않는다", () => {

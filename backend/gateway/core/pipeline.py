@@ -1,8 +1,11 @@
 """게이트웨이 core 요청 처리(PipelineOrchestrator, FR-GW-05).
 
 단계는 고정 순서이며 건너뛸 수 없다.
-  1 auth         인증: OIDC 토큰 검증(B-AUT). 토큰에 단말 클레임(n2sf_tid)이 있으면 단말 ID 헤더가 같아야 한다(R1-L2)
-  2 posture      단말 상태: 12/7 전에는 '미확인' 기록만. 단말 참조값은 인증된 토큰 클레임에서 읽음
+  1 auth         인증: 단말 인증서(mTLS, FR-GW-02) 확인 뒤 OIDC 토큰 검증(B-AUT). 인증서가 없거나 폐기·형식 오류면 B-AUT 이고,
+                 인증서 신원(CN)을 알면 그 단말 참조값을 기록에 남긴다(B-AUT 반복 단말 계수). 토큰의 단말 클레임(n2sf_tid)과
+                 단말 ID 헤더는 인증서 신원과 같아야 한다(R1-L2). 인증서를 요구하지 않는 조립(device_required=False, 시험)은 헤더로 본다
+  2 posture      단말 상태(FR-ICN-01): 등록부(에이전트 보고)를 요청마다 다시 읽어 허용·미확인·시한 초과·격리를 정하고, 서명 정책
+                 terminals.enforce 면 허용이 아닌 단말을 B-DEV 로 막는다. 요청 시점 상태의 해시를 내부 확인서에 넣는다(FR-ICN-03)
   3 format       형식: 엄격 파싱·스키마(B-SCH), 라벨 읽기, 권위 본문 재조립, 완전 피복(D-COV), 목적지 승인(B-APV)
   4 dlp          내용 판정: dlp-svc 판정을 사전의 고정 표로 코드로 옮김(B-GRD, B-HLD, B-RSK, B-UNR 등).
                  응답이 PASS 인데 요청 등급이 세션 하한보다 낮거나 목적지 상한보다 높으면 모순 응답으로 B-ERR(계산 없이 비교만)
@@ -36,6 +39,7 @@ from backend.common.policy import Destination
 from backend.common.refs import InstitutionRefs
 from backend.common.signing import KeyRing
 from backend.common.telemetry import TelemetryEmitter
+from backend.common.tls import DeviceAuthError, DeviceIdentity
 
 from .auth import AuthError, TokenVerifier
 from .certificate import CERT_PROFILES, DEFAULT_CERT_PROFILE, CertificateInput, CertificateIssuer, IssuedCertificate
@@ -48,7 +52,7 @@ from .manifest.coverage import check_coverage
 from .manifest.parser import SchemaViolation, parse_request, reason_category
 from .manifest.renderer import RenderError, render_messages
 from .policy_store import PolicyStore
-from .posture import PostureSource, UnknownPosture, posture_hash
+from .posture import ALLOWED, UNKNOWN, PostureSource, UnknownPosture, posture_hash
 from .records import VerdictStore
 from .statement import build_statement, notices, statement_digest
 
@@ -84,6 +88,8 @@ class RequestMeta:
     terminal_id: str | None = None
     transport: str | None = None
     cert_profile: str | None = None  # x-n2sf-certificate-profile: external(기본) | current(O1 실험, 정책·역할 둘 다 필요)
+    device: DeviceIdentity | None = None  # mTLS 로 확인한 단말 인증서 신원(FR-GW-02)
+    device_error: DeviceAuthError | None = None  # 단말 인증서 확인 실패(없음·폐기·형식·폐기 목록)
 
 
 @dataclass
@@ -107,6 +113,7 @@ class RequestContext:
     path_mode: str | None = None  # 경로 헤더를 확인한 뒤의 요청 경로
     request_id: str | None = None  # 처리 중에만 쓰고 기록하지 않는다
     actor_ref: str | None = None  # 관제 경보 묶음용(B-PTH 이벤트에만 싣는다). 판정 기록에는 남기지 않는다
+    posture: str = UNKNOWN  # 요청 시점 단말 상태(allowed | unknown | stale | isolated)
 
 
 @dataclass
@@ -196,6 +203,7 @@ class GatewayPipeline:
         store: VerdictStore | None = None,
         block_on_coverage_mismatch: bool = True,
         inbound_scan: InboundScanSlot | None = None,
+        device_required: bool = False,
     ) -> None:
         self.catalog = catalog
         self.registry = registry
@@ -211,10 +219,29 @@ class GatewayPipeline:
         self.telemetry = telemetry or TelemetryEmitter(None, "core")
         self.store = store or VerdictStore(None)
         self.inbound = inbound_scan or NoInboundScan()
+        self.device_required = device_required
         self.reader = LabelReader(catalog, registry, sessions, ledger, user_keys)
         self._block_on_cov = block_on_coverage_mismatch
 
     # 1~5단계 ------------------------------------------------------------------
+
+    def authenticate(self, meta: RequestMeta):
+        """1단계 인증(본문을 읽기 전에도 부른다, R2-M5). 단말 인증서 → 헤더 대조 → 토큰(n2sf_tid = 인증서 신원).
+        실패하면 AuthError. 돌려주는 값: (Principal, 단말 ID)."""
+        if meta.device_error is not None:
+            raise AuthError(f"client_cert:{meta.device_error.reason}")
+        if meta.device is None:
+            if self.device_required:
+                raise AuthError("client_cert:missing")
+            terminal_id = meta.terminal_id
+        else:
+            terminal_id = meta.device.terminal_id
+            if meta.terminal_id is not None and meta.terminal_id != terminal_id:
+                raise AuthError("terminal")
+        principal = self.verifier.verify_terminal(meta.authorization, terminal_id)
+        if not principal.terminal:
+            raise AuthError("terminal")
+        return principal, terminal_id
 
     def evaluate(self, body: dict | bytes, meta: RequestMeta | None = None) -> Decision:
         run = _Run()
@@ -236,23 +263,34 @@ class GatewayPipeline:
         return Decision(action_of(codes), codes, stages=run.fill(), ctx=ctx, **kw)
 
     def _evaluate(self, body: dict | bytes, meta: RequestMeta, run: _Run, ctx: RequestContext) -> Decision:
-        # 1 인증
+        # 1 인증(단말 인증서 → 토큰)
         run.start("auth")
+        known = meta.device.terminal_id if meta.device else (meta.device_error.terminal_id if meta.device_error else None)
+        if known:  # CA 가 서명한 인증서의 신원: B-AUT 이어도 단말 참조값을 남긴다(B-AUT 반복 단말 계수, FR-ICN-04)
+            ctx.terminal_ref = self.refs.terminal_ref(known)
         try:
-            principal = self.verifier.verify_terminal(meta.authorization, meta.terminal_id)
+            principal, terminal_id = self.authenticate(meta)
         except AuthError as exc:
             return self._stop(run, ctx, "block", ["B-AUT"], exc.reason)
-        if not principal.terminal:
-            return self._stop(run, ctx, "block", ["B-AUT"], "terminal")
         ctx.user_ref, ctx.role = self.refs.user_ref(principal.sub), principal.role
         ctx.actor_ref = self.refs.actor_ref(principal.sub)
-        run.done("pass")
+        ctx.terminal_ref = self.refs.terminal_ref(terminal_id)
+        run.done("pass", note="단말 인증서(mTLS)·토큰 결속" if meta.device else "단말 ID 헤더·토큰 결속")
 
-        # 2 단말 상태(미확인 기록)
+        # 2 단말 상태(등록부를 다시 읽음, FR-ICN-01)
         run.start("posture")
-        ctx.terminal_ref = self.refs.terminal_ref(principal.terminal)
-        device_posture_hash = posture_hash(self.posture.state(ctx.terminal_ref))
-        run.done("unknown", note="미확인(FR-ICN-01 은 12/7 뒤), 단말 ID 토큰 결속")
+        policy_now = self.policy.current()  # 강제 여부·시한·기준 프로필은 서명 정책 terminals 칸(판 7)
+        settings = policy_now.terminal_settings
+        posture = self.posture.state(ctx.terminal_ref, settings, meta.device.cert_sha256 if meta.device else None)
+        ctx.posture = posture["state"] if posture.get("state") in ("allowed", "unknown", "stale", "isolated") else UNKNOWN
+        device_posture_hash = posture_hash(posture)
+        note = f"단말 상태 {ctx.posture}({posture.get('reason')})"
+        if ctx.posture != ALLOWED:
+            if settings.enforce:
+                return self._stop(run, ctx, "block", ["B-DEV"], note, policy_version=policy_now.policy_version)
+            run.done("unknown", note=note + ", 강제 끔(서명 정책 terminals.enforce)")
+        else:
+            run.done("pass", note=note)
 
         # 3 형식
         run.start("format")
@@ -575,7 +613,7 @@ class GatewayPipeline:
             "role": ctx.role,
             "path_mode": decision.path_mode,
             "experimental": decision.experimental,
-            "posture": "unknown",
+            "posture": ctx.posture,
             "stages": [s.record() for s in stages if s.stage != "record"],
             "action": action,
             "codes": list(codes),

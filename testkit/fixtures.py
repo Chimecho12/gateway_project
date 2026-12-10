@@ -19,6 +19,7 @@ from backend.common.policy import PolicyBundle, load_bundle, scope_digest, sign_
 from backend.common.refs import InstitutionRefs
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing, SigningKey, sign_object
+from backend.common.terminal_state import profile_digest
 from backend.common.text import normalize_content
 from backend.dlp.engines.baseline.baseline import Baseline, compile_baseline, load_baseline, load_source
 from backend.dlp.engines.baseline.engine import EvidenceEngine
@@ -35,6 +36,7 @@ from backend.gateway.core.labels.registry import RegistryStore
 from backend.gateway.core.labels.session import ResponseLedger, SessionStore
 from backend.gateway.core.pipeline import Decision, GatewayPipeline, RequestMeta
 from backend.gateway.core.policy_store import PolicyStore
+from backend.gateway.core.posture import PostureSource, StaticPosture
 from backend.gateway.core.records import VerdictStore
 from backend.node.precheck import NodePrecheck
 from backend.node.weights import weights_sha256
@@ -172,17 +174,19 @@ def _prov(source: str) -> dict:
 
 def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False,
                   api_key_in_capsule: bool = False) -> dict:
-    """시험 정책 묶음 원본(판 6 기준 판: 승인 노드·모델 근거는 provision, 승인서 없음)."""
+    """시험 정책 묶음 원본(판 7 기준 판: 승인 노드·모델 근거는 provision, 승인서 없음, 단말 상태 강제 켬)."""
     def model() -> list[dict]:
         return [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None, "provenance": _prov("시험 모의 모델")}]
 
     return {
         "typ": "n2sf-policy-bundle",
-        "bundle_version": "6",
+        "bundle_version": "7",
         "issue": 1,
         "policy_version": "p-2026-12-04-test-1",
         "scope_version": SCOPE_VERSION,
         "scope_sha256": scope_digest(),
+        "terminals": {"enforce": True, "heartbeat_ttl_seconds": 60, "report_interval_seconds": 10,
+                      "profile": {"profile_id": "TP-LAB-1", "rules_sha256": profile_digest()}},
         "transport": {
             "mode": mode,
             "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
@@ -244,6 +248,7 @@ def build_world(
     current_certificate: bool = False,
     dlp: DlpClient | None = None,
     audit_dir: Path | None = None,
+    posture: PostureSource | None = None,
     status_path: Path | None = None,
     telemetry=None,
 ) -> World:
@@ -312,6 +317,7 @@ def build_world(
         importer=ImportJudge(KeyRing([k.verify_key() for k in node_keys.values()]), NonceLedger(now), now),
         telemetry=telemetry,
         store=store,
+        posture=posture or StaticPosture(),  # 단말 상태 단계 시험(D4)은 RegistryPosture 를 넘긴다. 기본은 허용
     )
     gateway_ring = KeyRing([inst_cert.verify_key()])
     boundary_ring = KeyRing([boundary.verify_key()])

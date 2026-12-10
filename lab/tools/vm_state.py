@@ -22,7 +22,8 @@ from lab.tools.provision import KEY_PLACEMENT
 # 구성요소(상태 폴더) → VM. PC 는 관리 PC(VM 아님)
 COMPONENT_VM = {
     "core": "gw", "egress": "gw", "dlp": "gw", "node_int": "gw", "pathmon": "gw", "control": "gw", "iam": "gw",
-    "terminal": "term",
+    "control_agent": "gw",  # 업무망 에이전트 수신(/agent/* 만, D4)
+    "terminal": "term", "agent": "term",  # 업무 단말과 그 단말의 모의 에이전트(같은 단말 인증서)
     "relay": "relay",
     "node": "node",
     "admin": "pc", "issuer": "pc",
@@ -30,8 +31,8 @@ COMPONENT_VM = {
 VMS = ("gw", "term", "relay", "node")
 # VM 별 빈 쓰기 폴더(컨테이너가 쓰는 곳)
 WRITABLE = {
-    "gw": ("policy_live", "policy_status", "control_data", "runtime/core", "runtime/egress", "runtime/pathmon", "runtime/node_int"),
-    "term": (),
+    "gw": ("policy_live", "policy_status", "control_data", "terminals", "runtime/core", "runtime/egress", "runtime/pathmon", "runtime/node_int"),
+    "term": ("runtime/agent",),
     "relay": ("obs",),
     "node": ("obs", "runtime/node"),
 }

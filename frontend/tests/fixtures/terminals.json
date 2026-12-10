@@ -1,0 +1,37 @@
+{
+  "view_version": "1",
+  "now": 1796855463.702,
+  "settings": {
+    "enforce": true,
+    "heartbeat_ttl_seconds": 60,
+    "report_interval_seconds": 10,
+    "profile_id": "TP-LAB-1",
+    "rules_sha256": "d481f36902d18fe51892b3bb9334f570ce69ae98e3ecfdbf19c0146f40d2467f"
+  },
+  "counts": {
+    "allowed": 0,
+    "unknown": 1,
+    "stale": 0,
+    "isolated": 0
+  },
+  "terminals": [
+    {
+      "terminal_ref": "ff6de69ea7d130aae6810539e0e1c47bc2eb3b4c5659a52775cc6bb8e02fd330",
+      "ref_kid": "HMAC-01",
+      "state": "unknown",
+      "reason": "rules_mismatch",
+      "compliance": "NONCOMPLIANT",
+      "received_at": 1796855459.099,
+      "age_seconds": 4.6,
+      "seq": 7,
+      "self_check": "NONCOMPLIANT",
+      "profile_id": "TP-LAB-1",
+      "rule_count": 10,
+      "rules_match": false,
+      "agent_version": "sim-1.0",
+      "collector": "osquery-sim",
+      "os": "Windows 11"
+    }
+  ],
+  "note": "보고가 한 번도 없는 단말(에이전트 없음)은 등록부에 없으므로 이 목록에 나오지 않는다. core 는 그런 단말의 요청을 미확인(B-DEV, 차단)으로 판정한다"
+}

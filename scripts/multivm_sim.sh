@@ -5,7 +5,8 @@
 #   VM 사이 망은 원래 구성의 대역·고정 IP 를 흉내 낸 internal 브리지다: n2sf-sim-pub 10.10.1.0/24, -ext 10.20.1.0/24,
 #   -cloud 10.30.1.0/24, -mgmt 192.168.60.0/24 (Docker Desktop 에서 macvlan 은 호스트 LAN 에 붙지 않아 브리지로 바꿨다).
 #   상태는 관리 PC 역할의 master 에서 lab.tools.vm_state 로 VM 별로 나눠, 각 프로젝트에는 그 VM 이 받는 폴더만 붙인다.
-# 확인: VM 별 열쇠 배치(다른 VM 열쇠 없음), 마운트 출처, 망 격리 probe, 모의 위 회귀 22건,
+# 확인: VM 별 열쇠 배치(다른 VM 열쇠 없음, 단말 인증서 열쇠는 term 에만·서버 인증서 열쇠는 gw 에만·시험 CA 열쇠는 관리 PC 에만),
+#       마운트 출처, 망 격리 probe, 단말 사슬(term 의 모의 에이전트 → gw 업무망 에이전트 수신 보고, 그 수신에 관리 경로 없음), 모의 위 회귀 22건,
 #       guard.nft 문법(nft -c -f)과 gw 호스트 모의(NET_ADMIN 컨테이너, deploy/vm/sim/guard.yml)에 실제 적용한 뒤 허용·금지 흐름 probe.
 # 사용: bash scripts/multivm_sim.sh   (비대화식. 끝나면 만든 프로젝트·망·상태를 모두 지운다. n2sf-nettools:local 이미지는 캐시로 남긴다)
 # 중단된 검증 정리: bash scripts/multivm_sim.sh --down
@@ -115,10 +116,13 @@ for vm in $VMS; do
   for c in $(for k in "${!CID[@]}"; do [ "${k%%/*}" = "$vm" ] && echo "${CID[$k]}"; done); do
     ( docker exec "$c" python3 -c "
 import os
-names = {'policy_signing.json', 'issuer_key.json'} | {
-  'gw': {'ohttp_private.json', 'user-001.json'}, 'term': {'store_key.json', 'resume_signing.json', 'ohttp_private.json', 'evidence_signing.json'},
-  'relay': {'store_key.json', 'ohttp_private.json', 'user-001.json', 'resume_signing.json', 'evidence_signing.json'},
-  'node': {'store_key.json', 'user-001.json', 'resume_signing.json', 'inst_cert_signing.json'}}['$vm']
+names = {'policy_signing.json', 'issuer_key.json', 'ca.key'} | {
+  'gw': {'ohttp_private.json', 'user-001.json', 'device.key', 'noagent.key'},
+  'term': {'store_key.json', 'resume_signing.json', 'ohttp_private.json', 'evidence_signing.json', 'server.key', 'terminal_ref.json'},
+  'relay': {'store_key.json', 'ohttp_private.json', 'user-001.json', 'resume_signing.json', 'evidence_signing.json',
+            'server.key', 'device.key', 'noagent.key', 'terminal_ref.json'},
+  'node': {'store_key.json', 'user-001.json', 'resume_signing.json', 'inst_cert_signing.json',
+           'server.key', 'device.key', 'noagent.key', 'terminal_ref.json'}}['$vm']
 print(sum(1 for d, _, fs in os.walk('/state') for f in fs if f in names))" > "$WORK/key_$c" 2>/dev/null ) &
     key_jobs+=("$!")
   done
@@ -133,9 +137,14 @@ TERM_ID=$(cid term terminal); RELAY_ID=$(cid relay relay); NODE_ID=$(cid node no
 DLP_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw dlp)")
 PM_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw pathmon)")
 echo "  gw 내부(zone_b): dlp $DLP_IP, pathmon $PM_IP"
-pm "$TERM_ID" "단말 → core 만 닿음(egress·relay·node·control·dlp·pathmon 막힘)" 10.10.1.10=닿음 10.20.1.10=막힘 10.20.1.20=막힘 10.30.1.30=막힘 192.168.60.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
+pm "$TERM_ID" "단말 → core·에이전트 수신만 닿음(egress·relay·node·control·dlp·pathmon 막힘)" 10.10.1.10:8088=닿음 10.10.1.12:8089=닿음 10.20.1.10=막힘 10.20.1.20=막힘 10.30.1.30=막힘 192.168.60.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
 pm "$RELAY_ID" "relay(외부 사업자) → core·dlp·pathmon·control 막힘" 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘" 192.168.60.10=막힘
 pm "$NODE_ID" "node(외부 AI) → egress·core·dlp·pathmon 막힘" 10.20.1.10=막힘 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
+# 단말 사슬(D4): term 의 모의 에이전트(terminal 망을 같이 씀)가 gw 업무망 에이전트 수신(10.10.1.12:8089, 단말 인증서)으로 보고했고,
+# 그 수신에는 관리 경로가 없다(관리 API 는 관리망 control 에만)
+AGENT_ID=$(cid term terminal_agent)
+docker exec "$AGENT_ID" python -m lab.agent check --max-age 60; step "term 모의 단말 에이전트 → gw 에이전트 수신 보고(최근 보고 성공)" $?
+docker exec "$AGENT_ID" python -m lab.agent surface | sed 's/^/  /'; step "업무망 에이전트 수신에는 /agent/* 만(관리 경로 없음)" "${PIPESTATUS[0]}"
 
 # 5) 모의 위 회귀 22건(관리 PC 의 발급자·정책 열쇠로 토큰·정책 판을 만들고, gw 의 운영 중 정책 폴더에 넣는다)
 # 정책 판은 관리망 control 의 초안 → 2인 승인을 거쳐 관리 PC 가 서명한다(결정 4). 관리망(n2sf-sim-mgmt)은 internal 이라 호스트에

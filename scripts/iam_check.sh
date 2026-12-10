@@ -29,7 +29,7 @@ elapsed() { echo "$(( $(date +%s) - T0 ))s"; }
 source scripts/check_cleanup.sh
 PROJECT_FILTER="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
 cleanup() {
-  unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR
+  unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR N2SF_TOKEN_NOAGENT
   check_cleanup_owned "$PROJECT_FILTER" "$PROJECT_FILTER"
 }
 if [ "${1:-}" = "--down" ]; then
@@ -57,7 +57,8 @@ mkdir "$WORK/audit" || exit 1
 
 "$PY" -m lab.tools.provision --out "$WORK/state" >/dev/null; step "provision(새 상태, lab 계정 비밀번호 무작위 생성)" $?
 mkdir -p "$WORK/state/control_data" "$WORK/state/obs"
-for s in core egress pathmon node node_int; do mkdir -p "$WORK/state/runtime/$s"; done
+for s in core egress pathmon node node_int agent; do mkdir -p "$WORK/state/runtime/$s"; done
+mkdir -p "$WORK/state/terminals"
 KCENV="$WORK/state/iam/keycloak.env"
 pw() { grep "^$1=" "$KCENV" | head -1 | cut -d= -f2-; }  # 값은 변수로만 쓴다
 

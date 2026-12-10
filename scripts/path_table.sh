@@ -16,6 +16,7 @@ export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
 issue_tokens || exit 2
 export N2SF_CORE_URL="${N2SF_CORE_URL:-http://127.0.0.1:8080}" N2SF_CONTROL_URL="${N2SF_CONTROL_URL:-http://127.0.0.1:8087}"
 export N2SF_STATE="$(pwd)/$ST/terminal"
+export N2SF_TERMINAL_CORE_URL="${N2SF_TERMINAL_CORE_URL:-https://127.0.0.1:8088}"  # local: 단말 인증서(mTLS) 수신
 export N2SF_ATTACK_RESULTS="${N2SF_ATTACK_RESULTS:-.run/attacks/results.jsonl}"
 mkdir -p "$(dirname "$N2SF_ATTACK_RESULTS")"
 LIVE="${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"

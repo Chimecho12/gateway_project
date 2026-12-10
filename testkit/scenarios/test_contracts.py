@@ -41,6 +41,7 @@ from lab.store import load_ring, load_signing_key, read_json
 from lab.tools import issuer
 from lab.tools.provision import provision
 from testkit.clients.manifest_client import ManifestClient
+from testkit import devices
 from testkit.fixtures import MOCK_MODEL_HASH, policy_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -56,7 +57,8 @@ def test_ct01_schema_versions_are_published():
     assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
     assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "6" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D3: 근거·승인서
+    assert v["policy_bundle"] == "7" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D4: 단말 상태 칸
+    assert v["terminal_report"] == "1" and v["terminal_record"] == "1"  # D4: 에이전트 보고, 단말 상태 등록부
     assert v["evidence_export"] == "1" and v["admin_audit_row"] == "1"  # D2: 증적 내보내기, 조작·조회 기록
     assert v["policy_approval"] == "1" and v["policy_draft"] == "1"  # D3: 2인 승인서, 초안 요약
 
@@ -317,7 +319,9 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "STATE_DIR", state / "core")
     monkeypatch.setattr(config, "AUDIT_DIR", tmp_path / "audit")
+    monkeypatch.setattr(config, "TERMINALS_DIR", str(tmp_path / "terminals"))
     monkeypatch.setattr(core_app, "send", _node_sender(state))
+    devices.allow(state, tmp_path / "terminals")  # 모의 에이전트가 보고한 허용 상태(D4)
     term = state / "terminal"
     client = ManifestClient(load_catalog(term), load_documents(term), load_signing_key(term / "keys" / "user-001.json"))
     token = issuer.mint(issuer.load_private(state / "issuer"), "user-001", extra={"n2sf_tid": "TERM-LAB-001"})
@@ -332,7 +336,7 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
     def summary(session):
         return client.request("TPL-SUMMARY-01", session, model="ext-ai").slot("length", "3문장").slot("lang", "한국어로")
 
-    with TestClient(core_app.app) as tc:
+    with TestClient(devices.with_client_cert(core_app.app, devices.device_pem(state))) as tc:  # 단말 인증서(mTLS) 수신
         core_app.runtime.pipeline.dlp = InProcessDlpClient(build_dlp(state / "dlp").judge)
         health = tc.get("/healthz").json()
         assert health["policy_version"] == "p-2026-12-04-lab-1" and health["schemas"]["internal_certificate"] == "3"

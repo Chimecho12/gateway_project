@@ -17,6 +17,8 @@ N2SF_TOKEN_ADMIN(control 읽기·승인), N2SF_TOKEN_ADMIN_AUTHOR(같은 계정 
 PC01 경보는 사용자 참조값별로 창마다 한 번만 발화하므로(R2-L6) 이 요청이 묶였으면 경보의 last_request_ref 로 확인한다.
 PC03(키 설정 불일치)·PC04(식별 정보 포함)는 송신 검사가 막은 요청(KEY·IDN)의 참조값이 관제 경보에 같은 규칙으로 나오는지 본다(FR-PTH-05·FR-TST-07).
 노드 키 교체(lab.tools.ctl node keys rotate)와 정책 판(api_key_in_capsule, --pin)은 scripts/attacks.sh 가 바꾼다.
+DV01~DV04 는 단말 상태(B-DEV, 결정 6) 시나리오다: 에이전트 없는 시험 단말(인증서 noagent, 토큰 N2SF_TOKEN_NOAGENT), 에이전트 보고
+중단 뒤 heartbeat 시한 초과(정책 short_heartbeat), 규칙 불일치(에이전트 tamper), 복구 뒤 정상. 에이전트 모드는 attacks.sh 가 바꾼다.
 """
 from __future__ import annotations
 
@@ -30,6 +32,7 @@ from pathlib import Path
 
 from backend.common import http as safe_http
 from lab import config
+from lab.terminal import device
 from lab.terminal.client import MissingToken, Reply, Terminal, access_token
 from lab.terminal.scenarios import _summary
 
@@ -47,6 +50,8 @@ class Attack:
     expect_codes: tuple[str, ...]
     sends: int = 1
     suspends: bool = False
+    device: str | None = None  # 단말 인증서 이름(tls/<이름>.pem). 없으면 기본(device)
+    token_kind: str | None = None  # 토큰 종류. 없으면 경로에 따라 user·experimenter
 
 
 ATTACKS = {
@@ -62,6 +67,10 @@ ATTACKS = {
     "KEY": Attack("KEY", "노드가 키 설정을 바꾼 뒤 옛 핀 정책으로 보낸 요청(PC03)", "keys rotate", "BLOCK", ("B-KEY",)),
     "PIN": Attack("PIN", "새 키 설정으로 핀을 갱신한 판 뒤 정상 요청(PC03)", "normal", "PASS", ("PASS",)),
     "IDN": Attack("IDN", "캡슐 안에 기관 API 키 헤더를 넣으려는 실험 판의 요청(PC04)", "normal", "BLOCK", ("B-IDN",)),
+    "DV01": Attack("DV01", "에이전트가 없는 단말(인증서·토큰은 정상)", "noagent", "BLOCK", ("B-DEV",), device="noagent", token_kind="user-noagent"),
+    "DV02": Attack("DV02", "에이전트 보고가 끊겨 heartbeat 시한을 넘긴 단말", "agent stopped", "BLOCK", ("B-DEV",)),
+    "DV03": Attack("DV03", "방화벽 규칙이 기준 프로필과 다른 단말(상태 불량)", "agent tamper", "BLOCK", ("B-DEV",)),
+    "DV04": Attack("DV04", "에이전트가 정상으로 돌아온 뒤 정상 요청", "agent normal", "PASS", ("PASS",)),
 }
 
 
@@ -82,11 +91,11 @@ def _matches(reply: Reply, action: str, codes: tuple[str, ...]) -> bool:
     return reply.action == action and all(c in reply.codes for c in codes)
 
 
-def _send(body: dict, path: str) -> tuple[Reply, str | None, str | None]:
-    """(판정, request_ref, policy_version). request_ref 는 기관 HMAC 참조값이다."""
-    token = access_token("user" if path == "ohttp" else "experimenter")
-    headers = {"x-n2sf-transport": path, "x-n2sf-terminal-id": config.TERMINAL_ID, "authorization": f"Bearer {token}"}
-    r = safe_http.call("POST", f"{config.CORE_URL}/v1/chat/completions", headers=headers, json=body, timeout=config.HTTP_TIMEOUT)
+def _send(body: dict, path: str, *, device_name: str | None = None, token_kind: str | None = None) -> tuple[Reply, str | None, str | None]:
+    """(판정, request_ref, policy_version). request_ref 는 기관 HMAC 참조값이다. 단말 인증서(mTLS)로 보낸다."""
+    token = access_token(token_kind or ("user" if path == "ohttp" else "experimenter"))
+    headers = {"x-n2sf-transport": path, "authorization": f"Bearer {token}"}
+    r = device.chat(headers, device_name=device_name, json=body)
     data = r.json()
     n = data.get("n2sf", {})
     content = data["choices"][0]["message"]["content"] if data.get("choices") else None
@@ -100,7 +109,7 @@ def send(aid: str, path: str, tag: str | None) -> bool:
     t = Terminal()
     reply, ref, pv = None, None, None
     for _ in range(a.sends):
-        reply, ref, pv = _send(_request(t), path)
+        reply, ref, pv = _send(_request(t), path, device_name=a.device, token_kind=a.token_kind)
     assert reply is not None
     if path == "ohttp-only":
         ok = reply.action == "PASS"  # 경로 ②는 확인서·증거가 없어 탐지하지 못하는 것이 기대값

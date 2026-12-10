@@ -1,14 +1,18 @@
 #!/usr/bin/env bash
-# 반입 공격(R01~R04, FR-TST-02)과 경로 관제(PC01~PC04, FR-TST-07) 시나리오 18건. 22건 회귀(scripts/suite.sh)와 따로 돈다.
+# 반입 공격(R01~R04, FR-TST-02)·경로 관제(PC01~PC04, FR-TST-07)·단말 상태(DV01~DV04, B-DEV, 결정 6) 시나리오 22건.
+# 22건 회귀(scripts/suite.sh)와 따로 돈다.
 # 노드 훅·키 교체는 노드 쪽 실험자 콘솔(lab.tools.ctl)로만, 정책 판·핀은 정책 서명 키를 가진 관리자 도구(lab.tools.policy)로만 바꾼다.
 # 정책 판은 모두 control 초안 → 2인 승인 → 관리 PC 서명을 거친다(결정 4). 시험용 관리자 두 명(작성자 admin-author, 승인자 admin)이 자동 승인한다.
 # PC03 핀 갱신은 경로 관제의 update_pin 제안을 control 초안으로 불러와(작성자) 승인(승인자)한 뒤 서명한다(GOV-POL-03).
 # PC03·PC04 줄은 송신 검사 판정(B-KEY·B-IDN)과 같은 요청이 관제 경보(PC03·PC04)로 나오는지까지 본다(FR-PTH-05).
+# DV 줄: 에이전트 없는 시험 단말 → B-DEV, 에이전트 보고 중단 + 짧은 시한 판 → B-DEV(stale), 규칙 불일치 → B-DEV, 복구 뒤 PASS.
+# 에이전트 모드는 단말 쪽 모의 에이전트 조작(python -m lab.agent ctl mode, docker 모드는 terminal_agent 컨테이너 안)으로만 바꾼다.
 # 사용: bash scripts/attacks.sh local    (scripts/local_up.sh 환경)
 #       bash scripts/attacks.sh docker   (Docker Compose. 요청은 terminal 컨테이너 안에서 보내고, control 은 호스트 127.0.0.1:8087)
 # 토큰(사용자·실험자·관리자·같은 계정 관리자)은 호스트에서 발급해 실행 때만 넘긴다(scripts/tokens.sh, R2-H1).
 # 호스트 명령은 PYTHON(기본 python3), 컨테이너 안 명령은 늘 python3 이다(R2-L4).
 # 환경 변수(선택): N2SF_STATE_ROOT, N2SF_POLICY_LIVE_DIR, N2SF_ATTACK_RESULTS(결과 JSONL, 기본 .run/attacks/results.jsonl), N2SF_DC_TERM·N2SF_DC_NODE
+# 단말 요청은 단말 인증서(mTLS)로 core 단말 수신에 보낸다: local 은 https://127.0.0.1:8088(N2SF_TERMINAL_CORE_URL)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-local}"
@@ -20,14 +24,15 @@ export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
 issue_tokens || exit 2
 export N2SF_CORE_URL="${N2SF_CORE_URL:-http://127.0.0.1:8080}" N2SF_CONTROL_URL="${N2SF_CONTROL_URL:-http://127.0.0.1:8087}"
 export N2SF_STATE="$(pwd)/$ST/terminal"
+export N2SF_TERMINAL_CORE_URL="${N2SF_TERMINAL_CORE_URL:-https://127.0.0.1:8088}"
 export N2SF_ATTACK_RESULTS="${N2SF_ATTACK_RESULTS:-.run/attacks/results.jsonl}"
 mkdir -p "$(dirname "$N2SF_ATTACK_RESULTS")"
 # 서비스의 컨테이너 ID(compose 명령으로 한 번만 찾고, 실행은 docker exec 로. compose exec 보다 호출마다 몇 초 빠르다)
 cid() { local id; id=$($2 ps -q "$1" 2>/dev/null | head -1); [ -n "$id" ] || { echo "컨테이너 없음: $1 ($2)" >&2; return 1; }; echo "$id"; }
 DC="${N2SF_DC:-docker compose}"
 if [ "$MODE" = "docker" ]; then
-  TID=$(cid terminal "${N2SF_DC_TERM:-$DC}") && NID=$(cid node "${N2SF_DC_NODE:-$DC}") || exit 2
-  N="docker exec $NID"; XPY=python3
+  TID=$(cid terminal "${N2SF_DC_TERM:-$DC}") && NID=$(cid node "${N2SF_DC_NODE:-$DC}") && AID=$(cid terminal_agent "${N2SF_DC_TERM:-$DC}") || exit 2
+  N="docker exec $NID"; AG="docker exec $AID"; XPY=python3
   # 단말 쪽 전송은 terminal 컨테이너 안에서(읽기 전용이라 결과 줄은 표준 출력으로 받아 호스트 파일에 덧붙인다)
   tsend() {
     local out rc
@@ -38,7 +43,7 @@ if [ "$MODE" = "docker" ]; then
   }
   pc01() { tsend pc01 --phase send && "$PY" -m lab.terminal.attack pc01 --phase check; }
 else
-  N=""; XPY="$PY"
+  N=""; AG="env N2SF_AGENT_RUNTIME=$(pwd)/$ST/runtime/agent"; XPY="$PY"
   tsend() { "$PY" -m lab.terminal.attack "$@"; }
   pc01() { "$PY" -m lab.terminal.attack pc01; }
 fi
@@ -59,6 +64,7 @@ policy() { "$PY" -m lab.tools.policy apply "$@" --state "$ST" --live "${N2SF_POL
 # 경로 관제 핀 갱신 제안 → control 초안(작성자) → 2인 승인(승인자) → 관리 PC 서명. 노드 콘솔이 출력한 값과 제안 값을 맞대 본다
 pin_policy() { "$PY" -m lab.tools.policy pin-proposal --dest ext-ai --expect "$1" --state "$ST" --live "${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"; }
 node_keys() { $N "$XPY" -m lab.tools.ctl node keys "$1"; }
+agent_mode() { $AG "$XPY" -m lab.agent ctl mode "$1" --wait; }  # 단말 쪽 모의 에이전트(normal | stopped | tamper)
 # 노드 콘솔 출력(key_id=N config_sha256=<hex>, 공개 값)을 정책 도구의 --pin 값(목적지:key_id:sha256)으로
 pin_of() { sed -n 's/^key_id=\([0-9]*\) config_sha256=\([0-9a-f]\{64\}\)$/ext-ai:\1:\2/p' <<< "${1//$'\r'/}"; }  # Windows Python 의 CR 을 뗀다
 
@@ -84,6 +90,13 @@ pin_policy "$(pin_of "$KEYS")"; step PC03-2 send PIN
 node_keys reset >/dev/null; policy default
 # PC04 식별 정보 포함: 캡슐 안에 기관 API 키 헤더를 넣으려는 실험 판에서 B-IDN
 policy api_key_in_capsule; step PC04 rule PC04 IDN; policy default
+# 단말 상태(B-DEV, 결정 6·NFR-AVL-04·FR-ICN-02): 에이전트 없음 → 시한 초과(짧은 시한 판 + 보고 중단) → 규칙 불일치 → 복구
+agent_mode normal
+step DV01 send DV01
+policy short_heartbeat; agent_mode stopped; sleep 4; step DV02 send DV02
+agent_mode normal; policy default
+agent_mode tamper; step DV03 send DV03
+agent_mode normal; step DV04 send DV04
 echo -e "시나리오  결과$ROWS"
 echo "합계: $PASS 일치, $FAIL 불일치"
 [ "$FAIL" -eq 0 ]

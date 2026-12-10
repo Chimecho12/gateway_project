@@ -1,17 +1,17 @@
 /* 생성물: 손으로 고치지 않는다.
- * 원본: backend/common/schemas/policy_bundle.schema.json (urn:n2sf:policy:bundle:6)
+ * 원본: backend/common/schemas/policy_bundle.schema.json (urn:n2sf:policy:bundle:7)
  * 다시 만들기: cd frontend && npm run gen
  */
 
 /**
- * 정책 묶음(DR-SCH-08) / 원본은 config/policy/policy.json. provision 이 계산값(key_pins 의 config_sha256)을 채운 뒤 정책 서명 키(Ed25519, sig = {key_id, value})로 서명해 core 상태 디렉터리에 둔다. core 는 기동 때 서명을 검증하고 적재한다. 판 3: 서명 대상에 용도 필드 typ(n2sf-policy-bundle)를 넣는다(R1-L6). 판 4: 단조 증가 발행 번호 issue 를 서명 대상에 넣고, 운영 중에는 받은 번호보다 낮은 묶음을 받지 않는다(R2-M4, 판 2·3 은 받지 않음). 판 5: 목적지 xcert_dest_id(외부용 확인서 dest_id, 분석서 4.6.2 노드 공용 식별자, 모든 기관이 같은 값), transport.key_posting(키 설정이 공용 게시값과 다를 때 PC08 동작), experiments.api_key_in_capsule(PC04 시나리오 실험 판)을 더했다. 판 6(D3): 승인 노드·모델마다 근거(provenance: 출처·등록자·승인자·승인 초안, GOV-REF-01), 검사 범위표 내용 해시(scope_sha256), 2인 승인 근거(approval: control 의 승인 전용 열쇠 POL-APPROVE-01 로 서명한 승인서, 작성자 ≠ 승인자, INV-POL-01)를 더했다. 서명은 관리 PC 도구가 승인된 초안만 받아 한다(결정 4). 새로 서명하는 묶음은 판 6 이고 판 4·5 도 읽는다(없는 칸은 기본값). 승인서가 없는 판 6 묶음은 기준 판(provision 과 VM 묶음 첫 판)뿐이다.
+ * 정책 묶음(DR-SCH-08) / 원본은 config/policy/policy.json. provision 이 계산값(key_pins 의 config_sha256)을 채운 뒤 정책 서명 키(Ed25519, sig = {key_id, value})로 서명해 core 상태 디렉터리에 둔다. core 는 기동 때 서명을 검증하고 적재한다. 판 3: 서명 대상에 용도 필드 typ(n2sf-policy-bundle)를 넣는다(R1-L6). 판 4: 단조 증가 발행 번호 issue 를 서명 대상에 넣고, 운영 중에는 받은 번호보다 낮은 묶음을 받지 않는다(R2-M4, 판 2·3 은 받지 않음). 판 5: 목적지 xcert_dest_id(외부용 확인서 dest_id, 분석서 4.6.2 노드 공용 식별자, 모든 기관이 같은 값), transport.key_posting(키 설정이 공용 게시값과 다를 때 PC08 동작), experiments.api_key_in_capsule(PC04 시나리오 실험 판)을 더했다. 판 6(D3): 승인 노드·모델마다 근거(provenance: 출처·등록자·승인자·승인 초안, GOV-REF-01), 검사 범위표 내용 해시(scope_sha256), 2인 승인 근거(approval: control 의 승인 전용 열쇠 POL-APPROVE-01 로 서명한 승인서, 작성자 ≠ 승인자, INV-POL-01)를 더했다. 서명은 관리 PC 도구가 승인된 초안만 받아 한다(결정 4). 판 7(D4): 단말 상태 칸 terminals(강제 여부, heartbeat 시한, 보고 주기, 기준 방화벽 프로필 해시, 결정 6·NFR-AVL-04)를 더했다. 새로 서명하는 묶음은 판 7 이고 판 4·5·6 도 읽는다(없는 칸은 기본값, terminals 는 강제 켬·시한 60초·규칙 해시 비교 없음). 승인서가 없는 판 6·7 묶음은 기준 판(provision 과 VM 묶음 첫 판)뿐이다.
  */
 export interface PolicyBundle {
   typ: "n2sf-policy-bundle";
   /**
-   * 서명 도구는 늘 6 으로 쓴다. 4·5 는 읽기만(없는 칸은 기본값)
+   * 서명 도구는 늘 7 로 쓴다. 4·5·6 은 읽기만(없는 칸은 기본값)
    */
-  bundle_version: "4" | "5" | "6";
+  bundle_version: "4" | "5" | "6" | "7";
   /**
    * 단조 증가 발행 번호. provision 은 원본 값(1), lab.tools.policy 는 지금까지 쓴 가장 큰 번호 + 1 로 서명한다
    */
@@ -119,6 +119,27 @@ export interface PolicyBundle {
       }[];
     }[],
   ];
+  /**
+   * 판 7: 단말 상태 확인(FR-ICN-01·02, NFR-AVL-04, 결정 6). enforce 가 true 면 core 2단계가 허용이 아닌 단말(보고 없음·시한 초과·규칙 해시 불일치·격리)을 B-DEV 로 막는다. 끄는 판도 2인 승인을 거친다
+   */
+  terminals?: {
+    enforce: boolean;
+    /**
+     * 마지막 보고에서 이 시간이 지나면 시한 초과(stale). 문서에 수치가 없어 시작값 60초(코디네이터 기본값)
+     */
+    heartbeat_ttl_seconds: number;
+    /**
+     * 에이전트 보고 주기(수신 응답으로 알린다). 시한보다 짧아야 한다
+     */
+    report_interval_seconds: number;
+    profile: {
+      profile_id: string;
+      /**
+       * 기준 방화벽 프로필(config/terminal/profile.json)의 규칙 해시. 원본은 provision 자리표시자이고 provision·관리 PC 도구가 채운다
+       */
+      rules_sha256: string;
+    };
+  };
   auto_rules: {
     suspend_on: ("D-FNO" | "D-DRF" | "D-SWP" | "D-RPL" | "D-EVI")[];
   };
@@ -157,4 +178,4 @@ export interface Provenance {
   approved_in: string | null;
 }
 
-export const PolicyBundleSchemaId = "urn:n2sf:policy:bundle:6" as const;
+export const PolicyBundleSchemaId = "urn:n2sf:policy:bundle:7" as const;

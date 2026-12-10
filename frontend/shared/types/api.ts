@@ -531,3 +531,41 @@ export interface AuditView {
   count: number;
   rows: AdminAuditRow[];
 }
+
+/** 단말 상태(core 와 같은 판단). allowed 허용, unknown 미확인(보고 없음·규칙 불일치·자체 점검 실패), stale 시한 초과, isolated 격리 */
+export type TerminalState = "allowed" | "unknown" | "stale" | "isolated";
+
+/** GET /v1/terminals(control) 한 줄: 단말 상태 등록부(에이전트 보고)의 단말마다. 단말 ID 원값·인증서 지문은 없다. */
+export interface TerminalRow {
+  terminal_ref: string;
+  ref_kid: string;
+  state: TerminalState;
+  reason: string;
+  compliance: "COMPLIANT" | "NONCOMPLIANT" | "UNKNOWN";
+  received_at: number;
+  age_seconds: number;
+  seq: number;
+  self_check: "COMPLIANT" | "NONCOMPLIANT";
+  profile_id: string | null;
+  rule_count: number;
+  rules_match: boolean;
+  agent_version: string;
+  collector: string;
+  os: string;
+}
+
+/** GET /v1/terminals(control): 단말 상태 목록(IF-API-03, FR-OPS-01). settings 는 서명 정책 terminals 칸(판 7). */
+export interface TerminalsView {
+  view_version: "1";
+  now: number;
+  settings: {
+    enforce: boolean;
+    heartbeat_ttl_seconds: number;
+    report_interval_seconds: number;
+    profile_id: string | null;
+    rules_sha256: string | null;
+  };
+  counts: Record<TerminalState, number>;
+  terminals: TerminalRow[];
+  note: string;
+}

@@ -15,6 +15,7 @@ import policyDrafts from "./fixtures/policy_drafts.json";
 import policyVersions from "./fixtures/policy_versions.json";
 import requests from "./fixtures/requests.json";
 import rules from "./fixtures/rules.json";
+import terminals from "./fixtures/terminals.json";
 import trace from "./fixtures/trace.json";
 import verdict from "./fixtures/verdict.json";
 import verdicts from "./fixtures/verdicts.json";
@@ -34,6 +35,7 @@ export const FIXTURES = {
   policyVersions,
   requests,
   rules,
+  terminals,
   trace,
   verdict,
   verdicts,
@@ -77,6 +79,7 @@ export function mockFetch(extra?: Handler): Call[] {
     "/admin/policy/versions": policyVersions,
     "/admin/dlp-scope": dlpScope,
     "/v1/experiments": experiments,
+    "/v1/terminals": terminals,
     [`/v1/pathmon/requests/${trace.request_ref}`]: trace,
     [`/v1/verdicts/${verdict.request_ref}`]: verdict,
   };

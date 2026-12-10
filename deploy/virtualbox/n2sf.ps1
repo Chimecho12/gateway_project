@@ -770,8 +770,9 @@ function Cmd-Check {
   Step "PC → control(관리망)"
   $r = Invoke-Api "GET" "/healthz"
   if ($r.status -eq 200) { Ok "$ControlUrl/healthz 정책 $($r.data.policy_version)" } else { Bad "$ControlUrl 에 닿지 않는다($($r.text))" }
-  Step "term1 → core, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
-  Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8080" = @("게이트웨이 core", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
+  Step "term1 → core 단말 수신·에이전트 수신, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
+  Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
+    "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
     "10.20.1.20" = @("릴레이", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false) })
   Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 → 외부 AI 노드)"
   Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이", $true) })
