@@ -17,8 +17,13 @@
   GET  /v1/scope-usage             범위표 기본값 칸으로 판정된 건수(FR-OPS-08): 기록 수, 기본값을 쓴 기록 수, 칸별·범위표 판별 건수.
                                    since, until. 색인만 쓴다
   GET  /v1/terminal-incidents      단말별 격리 제안 대상 판정 건수(FR-ICN-04): since, codes(쉼표). 단말은 참조값(HMAC)만. 색인만 쓴다
-  GET  /v1/codes                   판정 코드 사전(DR-SCH-10)
+  GET  /v1/codes                   판정 코드 사전(DR-SCH-10). /v1/audit-codes 는 사후 감사 결과 코드 사전(별도, FR-DPC-01)
+  GET  /v1/dp-audit/{samples|registry|baseline|ledger|proposals|stats|weekly}
+                                   사후 표본 감사 읽기(NFR-DPS-02, IF-DP-10): 표본 상태·등록부·기준선·집계·대장·제안. 참조값·상태·해시·수치만
   GET  /healthz
+사후 표본 감사(FR-DPS·DPA·DPL, backend.audit): 단말에 응답을 보낸 뒤(BackgroundTasks) 표본을 고르고 봉인·내보내기를 한다(실시간
+지연에 끼지 않음, 실패는 셈만). 결과 반입·만료는 N2SF_DP_POLL_SECONDS(기본 30) 주기 작업이 한다. 판정 기록 단건 읽기는 저장된 행에
+감사 첨부(audit)를 붙여 낸다(저장된 행은 그대로).
 
 판정 기록·증적 읽기는 control 이 서명한 읽기 위임 주장(x-n2sf-delegation, backend.common.delegation)만 받는다(R2-L3).
 응답 본문 n2sf.label 은 반입 라벨(FR-VER-09, 요청 등급 상속·하향 금지, PASS 만)이다. 기존 칸은 그대로 둔다.
@@ -37,8 +42,11 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from starlette.background import BackgroundTask
 
+from backend.audit.sampler import AuditMaterial
 from backend.common import delegation
+from backend.common.codes_audit import audit_dictionary
 from backend.common import http as safe_http
 from backend.common.canonical import canonical_json, hmac_hex
 from backend.common.codes import dictionary, explain
@@ -56,16 +64,42 @@ STATUS = {"PASS": 200, "BLOCK": 403, "HOLD": 409}
 runtime: CoreRuntime | None = None
 
 
+def _audit():
+    """사후 표본 감사 조립(열쇠가 없는 옛 상태 폴더·시험용 가짜 runtime 이면 None)."""
+    return getattr(runtime, "audit", None) if runtime is not None else None
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global runtime
     config.AUDIT_DIR.mkdir(parents=True, exist_ok=True)
     runtime = build_core(config.STATE_DIR, config.AUDIT_DIR)
+    ticker = asyncio.create_task(audit_loop()) if _audit() is not None else None
     try:
         yield
     finally:
+        if ticker is not None:
+            ticker.cancel()
+            try:
+                await ticker
+            except asyncio.CancelledError:
+                pass
         runtime.store.close()
         runtime = None
+
+
+async def audit_loop() -> None:
+    """사후 표본 감사 주기 작업(내보내기 재시도·결과 반입·만료). 판정 기록 저장소 잠금을 쥔 core 안에서만 돈다."""
+    while True:
+        await asyncio.sleep(config.DP_POLL_SECONDS)
+        if (audit := _audit()) is not None:
+            await asyncio.to_thread(audit.tick)
+
+
+def audit_after_response(material: dict) -> None:
+    """응답을 보낸 뒤 도는 표본 처리(BackgroundTask, 스레드). 실패는 감사 서비스가 셈만 한다."""
+    if (audit := _audit()) is not None:
+        audit.after_response(AuditMaterial(**material))
 
 
 app = make_app("gateway-core", lifespan=lifespan)
@@ -116,12 +150,18 @@ async def healthz():
         "store": store,
         "pc02": pc02,
         "import_nonces": runtime.pipeline.importer.nonces.stats(),
+        "dp_audit": audit.stats() if (audit := _audit()) is not None else None,
     }
 
 
 @app.get("/v1/codes")
 async def codes():
     return dictionary()
+
+
+@app.get("/v1/audit-codes")
+async def audit_codes():
+    return audit_dictionary()
 
 
 def require_delegation(request: Request) -> None:
@@ -150,7 +190,32 @@ async def verdict(request_ref: str):
     record = runtime.store.get(request_ref)
     if record is None:
         return JSONResponse({"error": "not_found"}, status_code=404)
-    return record
+    attached = runtime.store.audit_of(request_ref)  # 저장된 행은 그대로, 읽을 때 최근 감사 첨부를 붙인다(FR-LOG-09)
+    return {**record, "audit": attached} if attached is not None else record
+
+
+DP_VIEWS = ("samples", "registry", "baseline", "ledger", "proposals", "stats", "weekly")
+
+
+@app.get("/v1/dp-audit/{view}", dependencies=[Depends(require_delegation)])
+async def dp_audit(view: str, limit: int = 200):
+    """사후 표본 감사 읽기(control 의 감사자 역할 중계로만). 원문·토큰 열·request_id 원값은 없다."""
+    assert runtime is not None
+    if view not in DP_VIEWS:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    audit = _audit()
+    if audit is None:
+        return {"enabled": False, "view": view, "rows": []}
+    limit = max(1, min(int(limit), 500))
+    if view == "stats":
+        return {"enabled": True, "view": view, "stats": audit.stats()}
+    if view == "weekly":  # 주간 대장(FR-DPL-03)·선정 → 첨부 시간(NFR-DPP-04)
+        return {"enabled": True, "view": view, "weekly": audit.weekly_view()}
+    rows = {"samples": lambda: audit.samples_view(limit), "registry": audit.registry.summary, "baseline": audit.baseline_view,
+            "ledger": lambda: audit.ledger_view(limit), "proposals": audit.proposals_view}[view]()
+    return {"enabled": True, "view": view, "settings": {"rate": audit.settings.rate, "daily_cap": audit.settings.daily_cap,
+                                                       "retention_days": audit.settings.retention_days, "window_n": audit.settings.window_n,
+                                                       "force": audit.settings.force}, "rows": rows}
 
 
 @app.get("/v1/evidence", dependencies=[Depends(require_delegation)])
@@ -225,4 +290,6 @@ async def chat(request: Request):
     body = {"n2sf": n2sf}
     if outcome.action == "PASS":
         body["choices"] = [{"index": 0, "message": {"role": "assistant", "content": outcome.content}}]
-    return JSONResponse(body, status_code=STATUS[outcome.action])
+    # 사후 표본 감사는 응답을 보낸 뒤에만(NFR-DPP-03). n2sf_gen·증거 등 감사 재료는 단말 응답에 넣지 않는다
+    task = BackgroundTask(audit_after_response, outcome.audit_material) if (_audit() is not None and outcome.audit_material) else None
+    return JSONResponse(body, status_code=STATUS[outcome.action], background=task)

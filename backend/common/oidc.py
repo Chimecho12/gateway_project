@@ -30,6 +30,7 @@ from . import http as safe_http
 
 REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub"]
 ADMIN_ROLE = "n2sf-admin"
+AUDITOR_ROLE = "n2sf-auditor"  # 사후 표본 감사 열람(NFR-DPS-02). 관리자와 따로 준다
 EXPERIMENTER_ROLE = "n2sf-experimenter"
 TERMINAL_CLAIM = "n2sf_tid"
 MAX_JWKS_BYTES = 256 * 1024

@@ -114,7 +114,7 @@
         "detail": {"enum": ["scanner_error", "not_delivered"]}
       }
     },
-    "audit": {"type": ["object", "null"], "description": "사후 표본 감사 결과를 붙이는 자리(FR-LOG-09, 별도 단계). 판 3 에서는 비어 있다"}
+    "audit": {"type": ["object", "null"], "description": "사후 표본 감사 결과를 붙이는 자리(FR-LOG-09). 저장하는 행은 늘 비어 있고(null), 읽기 API 가 감사 첨부(audit_attachment.schema.json)를 붙여 낸다"}
   },
   "allOf": [
     {

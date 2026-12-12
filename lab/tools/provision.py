@@ -52,6 +52,12 @@ import shutil
 import time
 from pathlib import Path
 
+from backend.audit.agefile import RECIPIENTS_FILE as DP_RECIPIENTS_FILE
+from backend.audit.bundle import EXPORT_KEY_FILE as DP_EXPORT_KEY_FILE
+from backend.audit.bundle import EXPORT_KID as DP_EXPORT_KID
+from backend.audit.report import RESULT_RING_FILE as DP_RESULT_RING_FILE
+from backend.audit.store import KEY_FILE as DP_STORE_KEY_FILE
+from backend.audit.store import KEY_KID as DP_STORE_KID
 from backend.catalog.store import CatalogStore
 from backend.common import delegation
 from backend.common import tls as pki
@@ -108,6 +114,8 @@ KEY_PLACEMENT = {
     "tls/noagent.key": ("terminal",),
     "pki/ca.key": ("admin",),
     f"keys/{REF_KEY_FILE}": ("control_agent",),
+    f"keys/{DP_STORE_KEY_FILE}": ("core",),  # 사후 표본 감사 표본 봉인 열쇠(DP-STORE-01, 결정 8)
+    f"keys/{DP_EXPORT_KEY_FILE}": ("core",),  # 감사 묶음 서명 열쇠(AUDIT-EXPORT-01)
 }
 # Keycloak lab 계정(config/iam/n2sf-realm.json 의 ${...} 자리표시자). 비밀번호는 provision 이 무작위로 만들어 state/iam 에만 둔다.
 KEYCLOAK_PASSWORD_ENV = {
@@ -115,6 +123,7 @@ KEYCLOAK_PASSWORD_ENV = {
     "lab-experimenter": "N2SF_KC_PW_LAB_EXPERIMENTER",
     "lab-admin": "N2SF_KC_PW_LAB_ADMIN",
     "lab-admin2": "N2SF_KC_PW_LAB_ADMIN2",
+    "lab-auditor": "N2SF_KC_PW_LAB_AUDITOR",  # 사후 표본 감사 열람(n2sf-auditor)
 }
 
 
@@ -259,6 +268,16 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     write_json(core / "rings" / "policy.json", [policy_admin.verify_key().to_record()])
     write_json(core / "rings" / config.RESUME_RING_FILE, [resume.verify_key().to_record()])
     write_json(core / "policy" / "policy_bundle.json", bundle)
+    # 사후 표본 감사(DeepProve): 표본 봉인 열쇠와 묶음 서명 열쇠는 core 에만. 팀 PC 결과 서명 공개키(AUDIT-RESULT-01)와 묶음 암호화
+    # 수신자(age 공개키)는 팀 PC 가 자기 열쇠를 만든 뒤 등록한다(처음에는 비어 있어 표본만 보관하고 내보내지 않는다)
+    dp_export = SigningKey.generate(DP_EXPORT_KID)
+    write_json(core / "keys" / DP_STORE_KEY_FILE, StoreKey.generate(DP_STORE_KID).to_record())
+    write_json(core / "keys" / DP_EXPORT_KEY_FILE, dp_export.to_record())
+    write_json(core / "rings" / DP_RESULT_RING_FILE, [])
+    (core / "audit").mkdir(parents=True, exist_ok=True)
+    (core / "audit" / DP_RECIPIENTS_FILE).write_text("# 팀 PC 묶음 수신자(age 공개키 age1...)를 한 줄에 하나. 비어 있으면 내보내지 않는다\n",
+                                                     encoding="utf-8", newline="\n")
+    write_json(out / "admin" / "rings" / "dp_export.json", [dp_export.verify_key().to_record()])  # 팀 PC 에 건넬 묶음 서명 공개키
     write_json(core / "oidc" / "jwks.json", issuer_jwks)
     write_json(core / "oidc" / "config.json", {"issuer": issuer.ISSUER, "audience": issuer.AUDIENCE, "algorithms": [issuer.ALGORITHM], "allowed_roles": ["n2sf-user"]})
 
@@ -308,7 +327,7 @@ def provision(datasets: Path, out: Path, policy_source: Path = POLICY_SOURCE, ex
     write_json(control / "keys" / config.APPROVAL_KEY_FILE, approval.to_record())
     write_json(control / "rings" / config.APPROVAL_RING_FILE, [approval.verify_key().to_record()])
     write_json(control / "oidc" / "jwks.json", issuer_jwks)
-    write_json(control / "oidc" / "config.json", {"issuer": issuer.ISSUER, "audience": issuer.AUDIENCE, "algorithms": [issuer.ALGORITHM], "allowed_roles": ["n2sf-user", "n2sf-admin"]})
+    write_json(control / "oidc" / "config.json", {"issuer": issuer.ISSUER, "audience": issuer.AUDIENCE, "algorithms": [issuer.ALGORITHM], "allowed_roles": ["n2sf-user", "n2sf-admin", "n2sf-auditor"]})
     write_json(control / "keys" / "actor_hmac.json", {"key": b64(os.urandom(32))})
     write_json(control / "keys" / delegation.KEY_FILE, deleg.to_record())
     write_json(control / "keys" / AUDIT_KEY_FILE, TrailKey.generate("CTL-AUDIT-01").to_record())

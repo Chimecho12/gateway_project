@@ -1,0 +1,12 @@
+{
+  "note": "사후 표본 감사 설정(FR-DPS-02·05). 하루 상한은 floor(480 ÷ 증명 중앙 분 ÷ 3). 표본 강제 모드(force)는 기준선 수집 때만 켠다(N2SF_AUDIT_FORCE=1).",
+  "enabled": true,
+  "rate": 0.05,
+  "daily_cap": 5,
+  "retention_days": 7,
+  "proof_retention_days": 30,
+  "window_n": 20,
+  "prove_timeout_min": 60,
+  "verify_limit_sec": 10,
+  "force": false
+}

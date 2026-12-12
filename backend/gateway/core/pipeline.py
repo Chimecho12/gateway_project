@@ -160,6 +160,8 @@ class Outcome:
     content: str | None
     record: dict
     import_result: ImportResult | None = None
+    # 사후 표본 감사 재료(FR-DPS-01): 전달한 외부 목적지 응답만. 메모리에만 두고 기록·텔레메트리에는 넣지 않는다(repr 도 끔)
+    audit_material: dict | None = field(default=None, repr=False)
 
 
 class _Run:
@@ -493,6 +495,8 @@ class GatewayPipeline:
         import_result: ImportResult | None = None
         evidence_hash: str | None = None
         resp_kind, relay_id = "none", None
+        sent_cert_out: dict | None = None
+        payload_out: dict | None = None
         stage = "send"
         try:
             if decision.action == "PASS":
@@ -544,6 +548,7 @@ class GatewayPipeline:
                         )
                         import_result = await asyncio.to_thread(self.importer.judge, sent, dest, payload)
                         evidence_hash = import_result.evidence_hash
+                        sent_cert_out, payload_out = sent_cert, payload
                         decision.audit["import"] = import_result.record()
                         if not import_result.ok:
                             codes = [import_result.code]
@@ -578,9 +583,17 @@ class GatewayPipeline:
             if decision.certificate is not None:
                 self.store.release_opening(decision.certificate.cert_hash)
         action = action_of(codes)
+        material = None
+        if (action == "PASS" and import_result is not None and import_result.ok and isinstance(sent_cert_out, dict)
+                and decision.destination is not None and decision.destination.via_ohttp and decision.ctx is not None):
+            material = {"request_ref": decision.ctx.request_ref, "dest_id": decision.destination.dest_id, "sent_certificate": sent_cert_out,
+                        "outbound_body": decision.outbound_body, "node_payload": payload_out, "evidence_hash": import_result.evidence_hash or "",
+                        "model_id": import_result.model_id or "", "model_hash": import_result.model_hash or ""}
         # 기록·텔레메트리는 스레드에서: 정지를 일으키는 이벤트의 바로 보내기(짧은 시간 제한·재시도)가 이벤트 루프를 막지 않게 한다
         record = await asyncio.to_thread(self._record, decision, action, codes, stages, evidence_hash, resp_kind, relay_id)
-        return Outcome(action, codes, decision, content if action == "PASS" else None, record, import_result)
+        if material is not None:
+            material["policy_version"] = record.get("policy_version") or ""
+        return Outcome(action, codes, decision, content if action == "PASS" else None, record, import_result, material)
 
     def _record(self, decision: Decision, action: str, codes: list[str], stages: list[StageResult], evidence_hash: str | None, resp_kind: str, relay_id: str | None) -> dict:
         t = time.perf_counter()

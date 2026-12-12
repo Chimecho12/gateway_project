@@ -53,7 +53,8 @@ def parts() -> dict:
                                 ledger=ledger(f"node-{config.NODE_ROLE}-nonce", xcert.TIME_QUANTUM))  # 재시작에도 nonce 재사용 거부(R2-L1)
         _parts["dest_id"] = dest_id
         _parts["runtime"] = NodeRuntime(key=key, precheck=precheck, engine=model.primary(), swap_engine=model.swapped,
-                                        accept_uncertified=config.NODE_ACCEPT_UNCERTIFIED)
+                                        accept_uncertified=config.NODE_ACCEPT_UNCERTIFIED, gen_meta=config.NODE_GEN_META)
+        _parts["runtime"].determinism_check()  # NFR-DPL-02: 결정성이 깨지면 n2sf_gen 을 꺼 사후 감사를 멈춘다
         if role_ext:
             rec = read_json(config.STATE_DIR / "ohttp_private.json")
             _parts["ohttp"] = GatewayKeys(int(rec["key_id"]), base64.b64decode(rec["private"]))
@@ -71,7 +72,8 @@ def handle(cert: object, salt: object, body: object) -> tuple[int, dict]:
 @app.get("/healthz")
 async def healthz():
     rt = runtime()
-    return {"ok": True, "role": config.NODE_ROLE, "dest_id": parts()["dest_id"], "node_kid": rt.key.key_id, "model_id": rt.engine.model_id, "model_hash": rt.engine.model_hash}
+    return {"ok": True, "role": config.NODE_ROLE, "dest_id": parts()["dest_id"], "node_kid": rt.key.key_id, "model_id": rt.engine.model_id, "model_hash": rt.engine.model_hash,
+            "gen_meta": rt.gen_meta, "determinism": rt.determinism}
 
 
 @app.get("/admin/state", dependencies=[Depends(loopback_only)])

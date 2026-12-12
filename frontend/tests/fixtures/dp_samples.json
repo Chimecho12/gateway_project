@@ -1,0 +1,61 @@
+{
+  "enabled": true,
+  "view": "samples",
+  "settings": {
+    "rate": 0.05,
+    "daily_cap": 5,
+    "retention_days": 7,
+    "window_n": 20,
+    "force": true
+  },
+  "rows": [
+    {
+      "sample_id": "smp-20270115-0001",
+      "request_ref": "bfd3ab1e033dd76e9c2edbf02e2a2091dd5904ac52460cb1755cda434e430826",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "state": "resulted",
+      "purged": true,
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "code": "A-OK",
+      "updated": 1800000000.0
+    },
+    {
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "state": "resulted",
+      "purged": true,
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "code": "A-MDL",
+      "updated": 1800000000.0
+    },
+    {
+      "sample_id": "smp-20270115-0003",
+      "request_ref": "cae018c9d1236126c3f93bd8ea035bdcf6955c98695943ef0f20f1611171055f",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "state": "resulted",
+      "purged": true,
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "code": "A-QNT",
+      "updated": 1800000000.0
+    },
+    {
+      "sample_id": "smp-20270115-0004",
+      "request_ref": "b7a0fc0e47cdec0e383ccd26c9af975c7ec36e3635fe8450c8a15d198e116a3a",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "state": "exported",
+      "purged": false,
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "code": null,
+      "updated": 1800000000.0
+    }
+  ]
+}

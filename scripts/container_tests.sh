@@ -71,11 +71,19 @@ if [ "$1" = node ]; then
   python -c 'from transformers import Gemma3ForCausalLM; import torch'
   weights=/work/lab/models/hf/gemma-3-270m-it
   if [ -f "$weights/model.safetensors" ]; then export N2SF_GEMMA3_DIR="$weights"; fi
+  # 실제 GPT-2 heavy 시험(EV04 순수 탐욕, 결정 7). 가중치가 없으면 그 시험만 건너뛴다
+  for m in gpt2 distilgpt2; do
+    if [ -f "/work/lab/models/hf/$m/model.safetensors" ]; then
+      [ "$m" = gpt2 ] && export N2SF_GPT2_DIR="/work/lab/models/hf/$m"
+      [ "$m" = distilgpt2 ] && export N2SF_DISTILGPT2_DIR="/work/lab/models/hf/$m"
+    fi
+  done
 fi
 python -m pip install --disable-pip-version-check --no-cache-dir --target /tmp/pytest 'pytest>=8,<10'
 export PYTHONPATH=/tmp/pytest:/work
 rc=0
-python -m pytest -vv -rs -p no:cacheprovider --junitxml=/tmp/results.xml "$2" || rc=$?
+# shellcheck disable=SC2086  # 시험 파일 여러 개를 공백으로 나눠 넘긴다
+python -m pytest -vv -rs -p no:cacheprovider --junitxml=/tmp/results.xml $2 || rc=$?
 if [ -f /tmp/results.xml ]; then
   python - <<'PY'
 import xml.etree.ElementTree as ET
@@ -88,6 +96,8 @@ for case in tests.iter("testcase"):
         print(f"=== container_tests skip {case.attrib['classname']}::{case.attrib['name']} ({skip.get('message', '')})")
     if case.find("failure") is not None or case.find("error") is not None:
         failed += 1
+    for prop in case.iter("property"):  # 잰 값(예: EV04 출력 토큰 수)
+        print(f"=== container_tests prop {case.attrib['name']} {prop.get('name')}={prop.get('value')}")
 print(f"=== container_tests failed {failed}")
 PY
 fi
@@ -107,7 +117,7 @@ else
   fail=$((fail + 1))
 fi
 if ensure_image n2sf-node:local -f Dockerfile.node; then
-  run_tests node n2sf-node:local testkit/scenarios/test_gemma3.py
+  run_tests node n2sf-node:local "testkit/scenarios/test_gemma3.py testkit/scenarios/test_serving.py testkit/scenarios/test_prompt_builder.py"
 else
   fail=$((fail + 1))
 fi

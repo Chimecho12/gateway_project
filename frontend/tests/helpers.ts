@@ -6,6 +6,12 @@ import approvals from "./fixtures/approvals.json";
 import conditions from "./fixtures/conditions.json";
 import delivery from "./fixtures/delivery.json";
 import dlpScope from "./fixtures/dlp_scope.json";
+import dpAttachment from "./fixtures/dp_attachment.json";
+import dpBaseline from "./fixtures/dp_baseline.json";
+import dpLedger from "./fixtures/dp_ledger.json";
+import dpProposals from "./fixtures/dp_proposals.json";
+import dpRegistry from "./fixtures/dp_registry.json";
+import dpSamples from "./fixtures/dp_samples.json";
 import experiments from "./fixtures/experiments.json";
 import flow from "./fixtures/flow.json";
 import observations from "./fixtures/observations.json";
@@ -28,6 +34,12 @@ export const FIXTURES = {
   conditions,
   delivery,
   dlpScope,
+  dpAttachment,
+  dpBaseline,
+  dpLedger,
+  dpProposals,
+  dpRegistry,
+  dpSamples,
   experiments,
   flow,
   observations,
@@ -86,6 +98,11 @@ export function mockFetch(extra?: Handler): Call[] {
     "/v1/experiments": experiments,
     "/v1/terminals": terminals,
     "/admin/terminal-drafts": terminalDrafts,
+    "/admin/dp-audit/samples": dpSamples,
+    "/admin/dp-audit/registry": dpRegistry,
+    "/admin/dp-audit/baseline": dpBaseline,
+    "/admin/dp-audit/ledger": dpLedger,
+    "/admin/dp-audit/proposals": dpProposals,
     [`/v1/pathmon/requests/${trace.request_ref}`]: trace,
     [`/v1/verdicts/${verdict.request_ref}`]: verdict,
   };

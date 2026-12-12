@@ -1,0 +1,19 @@
+{
+  "dp_reg_id": "dp-gpt2",
+  "version": 1,
+  "model_id": "gpt2",
+  "model_hash": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+  "revision": "607a30d783dfa663caf39e06633721c8d4cfcd7e",
+  "capacity": 512,
+  "prompt_rule": "gpt2",
+  "prompt_limit": 256,
+  "tokenizer": "hf",
+  "tokenizer_sha256": "8414cab924d8b9b33013f0d221c5862f365ee9be39c5c2bfae8a5a9e970478a6",
+  "stop_ids": [50256],
+  "trailing": "none",
+  "status": "pending",
+  "vk_sha256": null,
+  "registered_at": null,
+  "note": "GPT-2 124M 고정 리비전. 팀 PC 등록(setup, 용량 512) 뒤 vk_sha256 을 채우고 active 로 바꾼다. 기준선 20건은 팀 PC 에서 잰다.",
+  "baseline": null
+}

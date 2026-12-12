@@ -15,3 +15,14 @@ lab/models/hf
 **/__pycache__
 .pytest_cache
 *.log
+# DeepProve 실행 파일·키·증명, 감사 표본·묶음·결과(이미지에 넣지 않는다)
+**/*.pk
+**/*.vk
+**/*.age
+**/llm-proof-*
+**/deep-prove*
+**/extract-logits*
+**/bench-llm*
+**/dp-outbox
+**/dp-inbox
+**/dp-samples

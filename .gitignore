@@ -22,3 +22,14 @@ lab/models/hf/
 *.bin
 # VM 별 실제 환경 변수(예시는 deploy/**/.env.example)
 .env
+# DeepProve(사후 표본 감사) 실행 파일·키·증명과 감사 표본·묶음·결과(저장소에 넣지 않는다. 팀 PC 와 core 상태 폴더에만)
+*.pk
+*.vk
+*.age
+llm-proof-*
+deep-prove*
+extract-logits*
+bench-llm*
+dp-outbox/
+dp-inbox/
+dp-samples/

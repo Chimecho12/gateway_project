@@ -175,10 +175,12 @@ def _prov(source: str) -> dict:
 
 
 def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False,
-                  api_key_in_capsule: bool = False) -> dict:
-    """시험 정책 묶음 원본(판 7 기준 판: 승인 노드·모델 근거는 provision, 승인서 없음, 단말 상태 강제 켬)."""
+                  api_key_in_capsule: bool = False, extra_models: tuple[tuple[str, str], ...] = ()) -> dict:
+    """시험 정책 묶음 원본(판 7 기준 판: 승인 노드·모델 근거는 provision, 승인서 없음, 단말 상태 강제 켬).
+    extra_models: 더 승인할 (model_id, 가중치 해시)(사후 표본 감사 시험의 감사용 모의 모델)."""
     def model() -> list[dict]:
-        return [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None, "provenance": _prov("시험 모의 모델")}]
+        return [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None, "provenance": _prov("시험 모의 모델")}] + [
+            {"model_id": mid, "file_sha256": sha, "deepprove_commitment": None, "provenance": _prov("시험 감사용 모의 모델")} for mid, sha in extra_models]
 
     return {
         "typ": "n2sf-policy-bundle",
@@ -255,6 +257,7 @@ def build_world(
     posture: PostureSource | None = None,
     status_path: Path | None = None,
     telemetry=None,
+    extra_models: tuple[tuple[str, str], ...] = (),
 ) -> World:
     """extra_documents는 등록부에만 넣고 O 확정 코퍼스에는 넣지 않는다(오분류 자료 시험용)."""
     admin = SigningKey.generate("CAT-ADMIN-01")
@@ -303,7 +306,7 @@ def build_world(
     ledger = ResponseLedger()
     user_ring = KeyRing([k.verify_key() for k in users.values()])
     policy_ring = KeyRing([policy_key.verify_key()])
-    bundle: PolicyBundle = load_bundle(sign_bundle(policy_key, policy_source(ohttp_only=ohttp_only, current_certificate=current_certificate)), policy_ring)
+    bundle: PolicyBundle = load_bundle(sign_bundle(policy_key, policy_source(ohttp_only=ohttp_only, current_certificate=current_certificate, extra_models=extra_models)), policy_ring)
     policy = PolicyStore(bundle, KeyRing([resume_key.verify_key()]), status_path)  # 상태 재개는 재개 전용 링으로만
     store = VerdictStore(audit_dir, StoreKey.generate() if audit_dir is not None else None)  # 디스크는 저장 시 암호화(R1-M13)
     verifier = TokenVerifier(OidcConfig(issuer=test_issuer.ISSUER, audience=test_issuer.AUDIENCE, algorithms=(test_issuer.ALGORITHM,), jwks=issuer_jwks))

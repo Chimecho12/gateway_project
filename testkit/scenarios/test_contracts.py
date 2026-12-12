@@ -254,8 +254,10 @@ def _private_ids(directory: Path) -> set[str]:
 
 
 def test_ks01_each_service_directory_holds_only_its_own_keys(state):
-    assert _private_ids(state / "core") == {"INST-CERT-01", config.SHARED_BOUNDARY_KID}
-    assert (state / "core" / "keys" / "hmac_key.json").exists()
+    # 사후 표본 감사 묶음 서명 열쇠(AUDIT-EXPORT-01)도 core 에만(D7). 표본 봉인 열쇠(DP-STORE-01)는 대칭 열쇠라 따로 본다
+    assert _private_ids(state / "core") == {"INST-CERT-01", config.SHARED_BOUNDARY_KID, "AUDIT-EXPORT-01"}
+    assert (state / "core" / "keys" / "hmac_key.json").exists() and (state / "core" / "keys" / "dp_store_key.json").exists()
+    assert not any((state / svc / "keys" / "dp_store_key.json").exists() for svc in ("dlp", "egress", "node", "node_int", "control"))
     assert _private_ids(state / "dlp") == set() and not (state / "dlp" / "keys" / "hmac_key.json").exists()
     assert _private_ids(state / "egress") == set()
     assert _private_ids(state / "node") == {"NODE-EXT-01", "ohttp_private"}

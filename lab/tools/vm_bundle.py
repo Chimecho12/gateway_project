@@ -33,6 +33,7 @@ import gzip
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tarfile
@@ -67,6 +68,8 @@ CODE_DIRS = ("backend", "config", "deploy", "lab", "scripts", "testkit")
 CODE_SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".run", "state", "secure", "dist", ".cache"}
 CODE_SKIP_PREFIX = ("lab/models/hf",)
 CODE_SKIP_SUFFIX = (".pyc", ".pyo", ".safetensors", ".bin", ".log")
+# DeepProve 실행 파일·키·증명과 감사 묶음·표본(팀 PC 와 core 상태 폴더에만. VM 묶음에 넣지 않고, 들어 있으면 check 가 위반으로 본다)
+DP_DENY = re.compile(r"(^|/)(llm-proof-[^/]*|deep-prove[^/]*|extract-logits[^/]*|bench-llm[^/]*|[^/]+\.(pk|vk|age)|dp/samples/[^/]+)$")
 FRONTEND_DIST = Path("frontend/dist")  # gw 의 pathmon·control 이 /ui 로 붙인다(gw 묶음에만)
 
 
@@ -126,7 +129,8 @@ def _code_members(include_frontend: bool) -> list[Path]:
                                  and not str((rel_dir / d).as_posix()).startswith(CODE_SKIP_PREFIX))
             for name in sorted(filenames):
                 rel = rel_dir / name
-                if name == ".env" or name.endswith(CODE_SKIP_SUFFIX) or rel.as_posix().startswith(CODE_SKIP_PREFIX):
+                if (name == ".env" or name.endswith(CODE_SKIP_SUFFIX) or rel.as_posix().startswith(CODE_SKIP_PREFIX)
+                        or DP_DENY.search(rel.as_posix())):
                     continue
                 files.append(rel)
     return files
@@ -372,6 +376,13 @@ def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
     return rc
 
 
+def code_names(path: Path) -> list[str]:
+    if not path.is_file():
+        return []
+    with tarfile.open(path, "r:gz") as tar:
+        return tar.getnames()
+
+
 def check(dist: Path, hashes: bool = True) -> int:
     bundles, pc = dist / "vm-bundles", dist / "pc-state"
     fail = 0
@@ -386,6 +397,7 @@ def check(dist: Path, hashes: bool = True) -> int:
         found = secrets_in(names)
         foreign = [rel for vm, rels in found.items() if vm != role for rel in rels]
         pc_dirs = [n for n in names if n.split("/")[0] in PC_KEEP]
+        pc_dirs += [n for n in names + code_names(folder / "code.tar.gz") if DP_DENY.search(n)]  # DeepProve 산출물·감사 묶음
         own_need = [r for r in vm_state.secrets_by_vm()[role] if not r.startswith("iam/")]
         own_missing = [r for r in own_need if r not in found[role]]
         ok = not bad and not foreign and not pc_dirs and not own_missing

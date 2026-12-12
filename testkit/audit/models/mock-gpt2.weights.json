@@ -1,0 +1,1 @@
+{"model_id": "mock-gpt2", "kind": "mock", "flavor": "gpt2", "note": "사후 표본 감사 시험용 모의 GPT-2(공용 모델 입력 규칙, 모의 토크나이저). 응답 글은 모델 입력만의 함수다.", "template": "[모의 GPT-2] 입력 {chars}자, 자료 {docs}건. 끝: {first_line}", "first_line_max": 24}

@@ -8,6 +8,9 @@ JSON Lines 로 덧붙이고, 발급한 내부 확인서도 같은 곳에 둔다.
 등급 이력 원장(grade_history.jsonl, FR-VER-09, N2SF-ORG1-2): 전달한 턴마다 반입 라벨 등급·세션 하한 전후·턴 참조값을
 봉인해 남긴다(응답 원문·해시 없음, NFR-SEC-02). 하향 시도(세션 하한보다 낮은 갱신)도 event=downgrade_refused 로 남긴다.
 판 1·2 판정 기록은 그대로 읽는다(판이 달라도 봉인 사슬은 저장소 판 3 하나다).
+사후 표본 감사(FR-LOG-09, FR-DPL·DPC): 감사 결과 첨부(audit_results.jsonl, 봉인 종류 audit-result)와 감사 대장
+(dp_ledger.jsonl, 봉인 종류 dp-ledger)을 같은 사슬 규칙으로 덧붙인다. 둘 다 해시·코드·상태·참조값만 담고 표본 원문·토큰 열은
+담지 않는다(표본 자체는 사슬 밖 표본 저장소 backend.audit.store). 판정 기록 행은 바꾸지 않고, 읽기 API 가 audit 칸에 최근 첨부를 붙인다.
 증적 집계(evidence, FR-LOG-07): 색인만으로 통제 ID 별 건수·처리별 건수·최근 사례·기록 위치(조각 파일과 위치)를 만든다.
 
 저장 형식(저장소 판 3)
@@ -48,7 +51,15 @@ VERDICTS_FILE = "audit.jsonl"  # 이전 판과 같은 활성 파일 이름(가�
 CERTIFICATES_FILE = "certificates.jsonl"
 COMMITMENT_SALTS_FILE = "commitment_salts.jsonl"
 GRADES_FILE = "grade_history.jsonl"
-KINDS = {VERDICTS_FILE: "verdict", CERTIFICATES_FILE: "certificate", COMMITMENT_SALTS_FILE: "commitment-salt", GRADES_FILE: "grade-history"}
+AUDIT_RESULTS_FILE = "audit_results.jsonl"  # 사후 표본 감사 결과 첨부(FR-LOG-09)
+DP_LEDGER_FILE = "dp_ledger.jsonl"  # 사후 표본 감사 대장(상태·해시만, FR-DPL-02)
+AUDIT_ATTACH_KEYS = frozenset({"request_ref", "sample_id", "dp_reg_id", "dest_id", "code", "trust_mode", "proof_sha256", "vk_sha256",
+                               "verify_exit", "prove_sec", "verify_sec", "first_divergence", "match_len", "baseline_id", "aggregate",
+                               "aux_check", "attached_at", "result_sha256"})
+DP_LEDGER_KEYS = frozenset({"ts", "event", "sample_id", "request_ref", "dest_id", "dp_reg_id", "reason", "code", "bundle_sha256",
+                            "result_sha256", "proposal_id", "proposal", "expires_at", "window", "policy_version"})
+KINDS = {VERDICTS_FILE: "verdict", CERTIFICATES_FILE: "certificate", COMMITMENT_SALTS_FILE: "commitment-salt", GRADES_FILE: "grade-history",
+         AUDIT_RESULTS_FILE: "audit-result", DP_LEDGER_FILE: "dp-ledger"}
 LABEL_CONTROL = "N2SF-ORG1-1"  # 반입 라벨(요청 등급 상속)
 LEDGER_CONTROL = "N2SF-ORG1-2"  # 응답 반입 이력(등급 이력 원장)
 MAX_RECENT = 20
@@ -115,6 +126,9 @@ class VerdictStore:
         self._certs: deque[dict] = deque(maxlen=keep_in_memory)
         self._grades: list[float] = []  # 등급 이력 행의 시각(증적 집계용, 값은 봉인 파일에만)
         self._grade_memory: deque[dict] = deque(maxlen=keep_in_memory)
+        self._audits: dict[str, dict] = {}  # request_ref → 최근 감사 첨부(작은 요약 행, 원문 없음)
+        self._audit_rows: list[dict] = []
+        self._dp_rows: list[dict] = []  # 감사 대장(상태·해시만)
         self._index: list[IndexEntry] = []
         self._by_ref: dict[str, IndexEntry] = {}
         self._heads = {name: (0, GENESIS) for name in KINDS}
@@ -190,6 +204,11 @@ class VerdictStore:
             self._by_ref = {entry.request_ref: entry for entry in rows if entry.request_ref}
         elif name == GRADES_FILE:
             self._grades = [float(obj.get("ts", 0)) for obj, _ in self._scan(name, recover=recover)]
+        elif name == AUDIT_RESULTS_FILE:
+            self._audit_rows = [obj for obj, _ in self._scan(name, recover=recover)]
+            self._audits = {r["request_ref"]: r for r in self._audit_rows if r.get("request_ref")}
+        elif name == DP_LEDGER_FILE:
+            self._dp_rows = [obj for obj, _ in self._scan(name, recover=recover)]
         else:
             for _ in self._scan(name, recover=recover):
                 pass
@@ -388,6 +407,38 @@ class VerdictStore:
                 return
             self._append(GRADES_FILE, row)
             self._grades.append(float(row["ts"]))
+
+    def append_audit(self, row: dict) -> None:
+        """감사 결과 첨부 한 행(FR-LOG-09). 정한 칸만 받는다(원문·토큰 열 없음). 실패하면 예외."""
+        if set(row) - AUDIT_ATTACH_KEYS or not isinstance(row.get("request_ref"), str):
+            raise ValueError("감사 첨부에 둘 수 없는 칸")
+        with self._lock:
+            self._append(AUDIT_RESULTS_FILE, row)
+            self._audit_rows.append(dict(row))
+            self._audits[row["request_ref"]] = dict(row)
+
+    def audit_of(self, request_ref: str) -> dict | None:
+        with self._lock:
+            row = self._audits.get(request_ref)
+            return dict(row) if row else None
+
+    def audit_rows(self, limit: int | None = None) -> list[dict]:
+        with self._lock:
+            rows = [dict(r) for r in self._audit_rows]
+        return rows[-limit:] if limit else rows
+
+    def append_dp(self, row: dict) -> None:
+        """감사 대장 한 행(상태·해시·참조값만, FR-DPL-02). 정한 칸만 받는다."""
+        if set(row) - DP_LEDGER_KEYS or not isinstance(row.get("event"), str):
+            raise ValueError("감사 대장에 둘 수 없는 칸")
+        with self._lock:
+            self._append(DP_LEDGER_FILE, row)
+            self._dp_rows.append(dict(row))
+
+    def dp_rows(self, *, events: tuple[str, ...] | None = None, limit: int | None = None) -> list[dict]:
+        with self._lock:
+            rows = [dict(r) for r in self._dp_rows if events is None or r.get("event") in events]
+        return rows[-limit:] if limit else rows
 
     def store_certificate(self, cert: dict, c_salt_hex: str | None = None, *, pending: bool = False) -> None:
         with self._lock:

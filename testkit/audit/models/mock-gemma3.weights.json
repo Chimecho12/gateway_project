@@ -1,0 +1,1 @@
+{"model_id": "mock-gemma3", "kind": "mock", "flavor": "gemma3", "note": "사후 표본 감사 시험용 모의 Gemma 3(대화 형식, <end_of_turn> 106 에서 멈춤).", "template": "[모의 Gemma] 입력 {chars}자, 자료 {docs}건. 끝: {first_line}", "first_line_max": 24}

@@ -1,0 +1,27 @@
+{
+  "enabled": true,
+  "view": "proposals",
+  "settings": {
+    "rate": 0.05,
+    "daily_cap": 5,
+    "retention_days": 7,
+    "window_n": 20,
+    "force": true
+  },
+  "rows": [
+    {
+      "ts": 1800000000.0,
+      "event": "proposal",
+      "proposal_id": "dpp-0001",
+      "proposal": "suspend_destination",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "code": "A-MDL",
+      "decision": null,
+      "decided_by": null,
+      "decided_at": null
+    }
+  ]
+}

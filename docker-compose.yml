@@ -277,7 +277,8 @@ services:
   node:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.node_app:app", "--host", "0.0.0.0", "--port", "8083", "--log-level", "warning"]
-    environment: {N2SF_NODE_ROLE: "ext", N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: node-ext, N2SF_RUNTIME_DIR: /data/runtime}
+    # N2SF_NODE_GEN_META: 응답 n2sf_gen(사후 표본 감사 재료, 노드 서명 범위 안). 모의 모델(mock-llm-1)은 메타가 없어 그대로다
+    environment: {N2SF_NODE_ROLE: "ext", N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: node-ext, N2SF_RUNTIME_DIR: /data/runtime, N2SF_NODE_GEN_META: "1"}
     volumes: ["${N2SF_STATE_ROOT:-./state}/node:/state:ro", "${N2SF_STATE_ROOT:-./state}/obs:/obs", "${N2SF_STATE_ROOT:-./state}/runtime/node:/data/runtime"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8083"]}
     networks: [zone_c]
@@ -287,12 +288,12 @@ services:
     image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
     profiles: [iam]
     # 렐름 파일의 lab 계정 비밀번호는 ${N2SF_KC_PW_*} 자리표시자다(R1-L3). provision 이 무작위로 만든 state/iam/keycloak.env 에서만 받는다.
-    # 값이 비면 Keycloak 은 자리표시자 글자 그대로를 비밀번호로 가져오므로(실측) 네 값이 모두 16자 이상이 아니면 기동하지 않는다.
+    # 값이 비면 Keycloak 은 자리표시자 글자 그대로를 비밀번호로 가져오므로(실측) 다섯 값(감사자 lab-auditor 포함)이 모두 16자 이상이 아니면 기동하지 않는다.
     entrypoint:
       - /bin/sh
       - -c
       - >-
-        for v in "$${N2SF_KC_PW_LAB_USER:-}" "$${N2SF_KC_PW_LAB_EXPERIMENTER:-}" "$${N2SF_KC_PW_LAB_ADMIN:-}" "$${N2SF_KC_PW_LAB_ADMIN2:-}";
+        for v in "$${N2SF_KC_PW_LAB_USER:-}" "$${N2SF_KC_PW_LAB_EXPERIMENTER:-}" "$${N2SF_KC_PW_LAB_ADMIN:-}" "$${N2SF_KC_PW_LAB_ADMIN2:-}" "$${N2SF_KC_PW_LAB_AUDITOR:-}";
         do [ "$${#v}" -ge 16 ] || { echo "lab 계정 비밀번호 주입 없음(state/iam/keycloak.env): 가져오기를 거부한다" >&2; exit 64; }; done;
         exec /opt/keycloak/bin/kc.sh "$$@"
       - kc

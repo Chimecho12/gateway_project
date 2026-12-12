@@ -23,6 +23,8 @@ DLP_SCOPE = os.environ.get("N2SF_DLP_SCOPE", "")  # 비우면 config/dlp_scope/s
 PATHMON_URL = os.environ.get("N2SF_PATHMON_URL", "")  # 비우면 텔레메트리를 보내지 않는다(8086, w2-dev-b)
 NODE_ROLE = os.environ.get("N2SF_NODE_ROLE", "ext")  # ext(외부 O등급 AI) | int(기관 내부 S등급 AI)
 NODE_ACCEPT_UNCERTIFIED = os.environ.get("N2SF_NODE_ACCEPT_UNCERTIFIED", "0") == "1"  # 경로 ② 실험 때만 1
+DP_POLL_SECONDS = float(os.environ.get("N2SF_DP_POLL_SECONDS", "30"))  # 사후 표본 감사 결과 반입·만료 주기(core)
+NODE_GEN_META = os.environ.get("N2SF_NODE_GEN_META", "0") == "1"  # 응답 최상위 n2sf_gen(사후 표본 감사 재료, IF-DP-09). compose 는 켠다
 SELF_URL = os.environ.get("N2SF_SELF_URL", "http://127.0.0.1:8080")
 HTTP_TIMEOUT = float(os.environ.get("N2SF_HTTP_TIMEOUT", "20"))
 OBS_DIR = os.environ.get("N2SF_OBS_DIR", "")  # 시험 관측 기록(JSONL) 폴더. 비우면 메모리에만(FR-PTH-10, 실제 운영에서는 볼 수 없음)
@@ -78,7 +80,7 @@ OIDC_JWKS_PINS = os.environ.get("N2SF_OIDC_JWKS_PINS", "")  # RFC 7638 JWK 지�
 # 실행 때 환경 변수로만 넘긴다. 역할별: 사용자, 사용자+실험자, 관리자, 같은 계정 관리자(승인자=작성자 거부 확인용).
 # 값은 쓸 때 읽는다(lab.terminal.client.access_token).
 TOKEN_ENV = {"user": "N2SF_TOKEN", "experimenter": "N2SF_TOKEN_EXPERIMENTER", "admin": "N2SF_TOKEN_ADMIN", "admin-author": "N2SF_TOKEN_ADMIN_AUTHOR",
-             "user-noagent": "N2SF_TOKEN_NOAGENT"}
+             "user-noagent": "N2SF_TOKEN_NOAGENT", "auditor": "N2SF_TOKEN_AUDITOR"}
 TOKEN_FILE = os.environ.get("N2SF_TOKEN_FILE", "")  # {역할: 토큰} JSON 파일(마운트한 토큰 파일). 환경 변수가 우선
 # 재전송 장부(텔레메트리 서명, 반입·노드 nonce, core→egress 봉투, control 위임)를 두는 쓰기 폴더(R2-L1).
 # 비우면 재시작 울타리: 기동 전에 발급·전송한 값은 받지 않는다.

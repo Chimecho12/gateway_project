@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
 import { rowDetail } from "../admin/src/pages/AuditPage";
 import { exportPath } from "../admin/src/pages/EvidencePage";
+import { proposalText } from "../admin/src/pages/DpAuditPage";
 import { allowedActions, stateText, terminalSignCommands } from "../admin/src/pages/TerminalsPage";
 import { otherCodes, v3Rows } from "../admin/src/pages/VerdictDetail";
 import { App } from "../pathctl/src/App";
@@ -18,6 +19,7 @@ import type {
   AuditView,
   ConditionsView,
   ControlProposal,
+  DpProposalRow,
   EvidenceExport,
   FlowView,
   OhttpView,
@@ -457,5 +459,75 @@ describe("증적 내보내기·조작 기록", () => {
     expect(screen.getByText("ab12ab12ab12ab12")).toBeTruthy();
     expect(rowDetail(rows[1]!)).toBe("dest_id ext-ai");
     expect(rowDetail(rows[0]!)).toBe("format csv · records 3");
+  });
+});
+
+describe("사후 감사(D7)", () => {
+  it("사후 감사 화면은 표본 상태·결과 코드·등록부·기준선 집계·제안을 보이고 원문·토큰 열은 없다", async () => {
+    login();
+    const calls = mockFetch();
+    window.location.hash = "#/dp-audit";
+    render(<AdminApp />);
+    expect(await screen.findByRole("heading", { name: "사후 감사" })).toBeTruthy();
+    const settings = await screen.findByTestId("dp-settings");
+    expect(settings.textContent).toContain("하루 상한 5건");
+    expect(settings.textContent).toContain("표본 강제 모드");
+    const mdl = await screen.findAllByText(/A-MDL/);
+    expect(mdl.length).toBeGreaterThanOrEqual(1);
+    expect(screen.getAllByText(/A-QNT/).length).toBeGreaterThanOrEqual(1);
+    expect(screen.getByText(/내보냄\(결과 대기\)/)).toBeTruthy();
+    const agg = await screen.findByTestId("dp-agg-dp-mock-gpt2");
+    expect(agg.textContent).toContain("G-OK");
+    expect(agg.textContent).toContain("불일치 2/3");
+    const prop = FIXTURES.dpProposals.rows[0] as unknown as DpProposalRow;
+    expect(screen.getByTestId(`dp-prop-${prop.proposal_id}`).textContent).toBe(proposalText(prop));
+    expect(proposalText(prop)).toContain("목적지 정지 제안");
+    for (const v of ["samples", "registry", "baseline", "ledger", "proposals"]) {
+      expect(calls.some((c) => c.path === `/admin/dp-audit/${v}`)).toBe(true);
+    }
+    const trust = screen.getByTestId("dp-trust").textContent ?? "";
+    expect(trust).toContain("기관 자체 증명");
+    for (const n of [1, 2, 3, 4, 5, 6]) expect(trust).toContain(`TC-DP-0${n}`);
+    const text = document.body.textContent ?? "";
+    expect(text).not.toContain("model_input");
+    expect(text).not.toContain("감사표본전용문장");
+  });
+
+  it("정지 제안 수락은 control 결정 API 로 가고 사유를 함께 보낸다(사람이 결정)", async () => {
+    login();
+    const calls = mockFetch((path, method) =>
+      method === "POST" && path.startsWith("/admin/dp-audit/proposals/") ? { body: { proposal_id: "dpp-0001", decision: "accept" } } : undefined,
+    );
+    window.location.hash = "#/dp-audit";
+    render(<AdminApp />);
+    await screen.findByTestId("dp-prop-dpp-0001");
+    fireEvent.change(screen.getByLabelText("결정 사유"), { target: { value: "감사 A-MDL 확인" } });
+    fireEvent.click(screen.getByRole("button", { name: "수락" }));
+    await waitFor(() => expect(calls.some((c) => c.method === "POST")).toBe(true));
+    const post = calls.find((c) => c.method === "POST")!;
+    expect(post.path).toBe("/admin/dp-audit/proposals/dpp-0001/decide");
+    expect(post.body).toEqual({ decision: "accept", reason: "감사 A-MDL 확인" });
+    expect((await screen.findByTestId("dp-message")).textContent).toContain("dpp-0001: 수락");
+  });
+
+  it("판정 상세는 감사 첨부가 있으면 감사 카드(코드 배지·L 문구·첫 불일치·집계)를 보이고, 없으면 카드가 없다", async () => {
+    login();
+    const ref = FIXTURES.verdict.request_ref;
+    mockFetch((path) => (path === `/v1/verdicts/${ref}` ? { body: { ...FIXTURES.verdict, audit: FIXTURES.dpAttachment } } : undefined));
+    window.location.hash = `#/verdicts/${ref}`;
+    const { unmount } = render(<AdminApp />);
+    const card = await screen.findByTestId("audit-card");
+    const t = card.textContent ?? "";
+    expect(t).toContain("A-MDL");
+    expect(within(card).getByTestId("audit-trust").textContent).toBe("L(기관 자체 증명: 악의적 운영자에 대한 암호학적 보장이 아니다)");
+    expect(t).toContain("1번째 토큰");
+    expect(t).toContain(FIXTURES.dpAttachment.sample_id);
+    expect(within(card).getByTestId("audit-aggregate").textContent).toContain("G-OK");
+    unmount();
+    mockFetch();
+    window.location.hash = `#/verdicts/${ref}`;
+    render(<AdminApp />);
+    await screen.findAllByText(/단계 결과/);
+    expect(screen.queryByTestId("audit-card")).toBeNull();
   });
 });

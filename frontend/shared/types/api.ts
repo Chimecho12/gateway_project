@@ -695,3 +695,92 @@ export interface TerminalDraftDetail {
   final: Record<string, unknown> | null;
   approval: TerminalApproval | null;
 }
+
+// 사후 표본 감사(DeepProve) 읽기 응답(control /admin/dp-audit/*, 감사자 역할). 첨부는 생성 타입 AuditAttachment.
+export type { AuditAttachment } from "./generated";
+
+export interface DpSettings {
+  rate: number;
+  daily_cap: number;
+  retention_days: number;
+  window_n: number;
+  force: boolean;
+}
+
+export interface DpSampleRow {
+  sample_id: string;
+  request_ref: string | null;
+  dest_id: string | null;
+  dp_reg_id: string | null;
+  state: "sampled" | "exported" | "resulted" | "expired" | "bind_failed" | "purged" | string;
+  purged: boolean;
+  expires_at: string | null;
+  window: number | null;
+  code: string | null;
+  updated: number | null;
+}
+
+export interface DpRegistryRow {
+  dp_reg_id: string;
+  model_id: string;
+  model_hash: string;
+  capacity: number;
+  status: "pending" | "active" | "retired";
+  trailing: "none" | "gemma";
+  vk_sha256: string | null;
+  prompt_rule: string;
+  baseline: DpBaselineSummary | null;
+}
+
+export interface DpBaselineSummary {
+  baseline_id: string;
+  n: number;
+  k: number;
+  ci95?: number[] | null;
+  u: number;
+  window_n: number;
+  m_star: number;
+  measured_at?: string | null;
+  method?: string | null;
+}
+
+export interface DpAggregate {
+  n: number;
+  mismatches: number;
+  m_star: number | null;
+  verdict: "G-OK" | "G-ALM" | null;
+}
+
+export interface DpBaselineRow {
+  dp_reg_id: string;
+  baseline: DpBaselineSummary | null;
+  aggregate: DpAggregate;
+}
+
+export interface DpLedgerRow {
+  ts: number;
+  event: string;
+  sample_id?: string;
+  request_ref?: string;
+  dest_id?: string;
+  dp_reg_id?: string;
+  reason?: string;
+  code?: string;
+  proposal_id?: string;
+  proposal?: string;
+}
+
+export interface DpProposalRow extends DpLedgerRow {
+  proposal_id: string;
+  proposal: "suspend_destination" | "check_prover" | string;
+  decision: "accept" | "reject" | null;
+  decided_by: string | null;
+  decided_at: number | null;
+}
+
+export interface DpView<T> {
+  enabled: boolean;
+  view: string;
+  settings?: DpSettings;
+  rows: T[];
+}

@@ -9,6 +9,7 @@ import base64
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.audit.service import AuditService
 from backend.catalog.store import CatalogStore
 from backend.common import xcert
 from backend.common.delegation import RING_FILE as DELEGATION_RING_FILE
@@ -47,6 +48,7 @@ class CoreRuntime:
     egress_key: bytes
     delegation: DelegationVerifier | None = None
     devices: DeviceVerifier | None = None  # 단말 인증서 확인(mTLS, FR-GW-02). 인증서를 요구하지 않는 조립이면 None
+    audit: AuditService | None = None  # 사후 표본 감사(DeepProve, 열쇠가 없는 옛 상태 폴더면 None)
 
 
 def load_catalog(state: Path) -> CatalogStore:
@@ -177,10 +179,11 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             device_required=config.DEVICE_MTLS,
         )
         devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None
+        audit = AuditService.build(state, audit_dir if audit_dir is not None else config.AUDIT_DIR, store, pipeline.importer.node_keys)
     except BaseException:
         store.close()
         raise
-    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation, devices)
+    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation, devices, audit)
 
 
 def build_dlp(state: Path, scope_path: str = ""):

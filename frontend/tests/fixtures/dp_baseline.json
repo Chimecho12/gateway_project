@@ -1,0 +1,46 @@
+{
+  "enabled": true,
+  "view": "baseline",
+  "settings": {
+    "rate": 0.05,
+    "daily_cap": 5,
+    "retention_days": 7,
+    "window_n": 20,
+    "force": true
+  },
+  "rows": [
+    {
+      "dp_reg_id": "dp-mock-gemma3",
+      "baseline": null,
+      "aggregate": {
+        "n": 0,
+        "mismatches": 0,
+        "m_star": null,
+        "verdict": null
+      }
+    },
+    {
+      "dp_reg_id": "dp-mock-gpt2",
+      "baseline": {
+        "baseline_id": "bl-mock-gpt2-1",
+        "n": 20,
+        "k": 20,
+        "ci95": [
+          0.8316,
+          1.0
+        ],
+        "u": 0.1391,
+        "window_n": 20,
+        "m_star": 6,
+        "measured_at": "2026-12-12",
+        "method": "mock"
+      },
+      "aggregate": {
+        "n": 3,
+        "mismatches": 2,
+        "m_star": 6,
+        "verdict": "G-OK"
+      }
+    }
+  ]
+}

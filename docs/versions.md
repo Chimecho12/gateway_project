@@ -20,7 +20,8 @@
 | 화면 실행 의존성: react / react-dom / @xyflow/react | 19.3.1 / 19.3.1 / 13.0.3 | `frontend/package.json`, `frontend/package-lock.json` | MIT / MIT / MIT | 관리·관제 대시보드(IF-UI-02·03), 흐름도. 빌드 산출물에 들어가는 것은 이 셋뿐이다 |
 | 화면 개발 의존성: vite / @vitejs/plugin-react / typescript / vitest / jsdom / @testing-library/react·dom / json-schema-to-typescript | 8.4.1 / 6.3.1 / 7.0.2 / 5.1.2 / 31.0.1 / 16.3.3·10.4.2 / 16.0.0 | 같은 곳 | MIT / MIT / Apache-2.0 / MIT / MIT / MIT / MIT | 빌드, 타입 검사, 화면 시험, 스키마 → 타입 생성. 간접 의존성 중 lightningcss(MPL-2.0, 빌드 때만), argparse(PSF-2.0), lru-cache(BlueOak-1.0.0)는 개발 전용이며 산출물에 들어가지 않는다. `npm audit` 0건(2026-12-04) |
 | Node.js / npm | 22.12 이상(검증 24.21.0) / 검증 11.19.0 | `frontend/package.json` `engines`(node 하한) | MIT / Artistic-2.0 | 화면 빌드·시험(서비스 실행에는 필요 없음) |
-| DeepProve | 미사용 | - | 미사용, 조건 확인 필요 | 노드 증명 후보. 이번 범위에서 쓰지 않음 |
+| DeepProve | 게이트웨이·노드는 실행하지 않음(팀 PC 판 고정은 D8) | - | 조건 확인 필요 | 사후 표본 감사(D7): core 는 표본 묶음만 만들어 내보내고 결과를 받는다. 실행 파일·키·증명은 저장소·이미지·VM 묶음에 넣지 않는다(`.gitignore`, `.dockerignore`, `lab/tools/vm_bundle.py` DP_DENY) |
+| pyrage(age 형식) | 1.4.0 | `requirements.txt` | Apache-2.0 | 감사 묶음 암호화(X25519 수신자, age v1 형식). rage 바인딩이며 자체 암호를 만들지 않는다 |
 | osquery | 미사용(결과 형식만 모사) | `lab/agent/collector.py`(collector `osquery-sim`), `backend/common/schemas/terminal_report.schema.json` | 미사용, 조건 확인 필요 | 모의 단말 에이전트(FR-LAB-02)가 osquery 데몬 결과와 같은 모양(name·action snapshot·unixTime·문자열 행)으로 보고한다. osquery 실행 파일은 받지도 넣지도 않는다 |
 | nftables | 기반 이미지(Debian)의 배포판 패키지, 이미지 만들 때 `apt-get`(판 고정 없음, `deploy/vm/sim/Dockerfile.nettools` 와 같음). 실제 VM 은 호스트에 이미 있는 nft | `Dockerfile`(대상 terminal-fw), VM 호스트 | GPL-2.0 | 단말 방화벽 적용기(D5, `lab/agent/applier.py`): 단말 컨테이너 망에 기준·격리 프로필(`inet n2sf_term`)을 한 트랜잭션으로 건다. Docker·다중 VM 모의는 `terminal_fw` 컨테이너(NET_ADMIN 하나), 실제 VM·리허설 모의는 호스트 서비스 `n2sf-term-fw` |
 
@@ -41,11 +42,13 @@ python -m backend.node.serving.fetch gemma3 --out lab/models/hf/gemma-3-270m-it
 
 Windows PC 에서는 `deploy/virtualbox/n2sf.ps1 build` 가 같은 도구를 노드 이미지 안에서 부른다(토큰은 환경 변수 이름이나 읽기 전용 파일 마운트로만 넘긴다). Gemma 3 는 `tokenizer.json`, `tokenizer_config.json`, `tokenizer.model`, `special_tokens_map.json`, `added_tokens.json`, `generation_config.json`, `chat_template.jinja` 를 함께 받는다(`PINS["gemma3"].files`). 401·403 이면 모델 페이지에서 약관에 동의하고 Read 토큰을 저장하라고 알린다.
 
-받은 뒤 `model.safetensors` 의 SHA-256 이 위 값과 다르면 도구가 파일을 지우고 실패한다. 서빙은 `trust_remote_code` 를 쓰지 않고 safetensors 만 읽으며(`use_safetensors=True`, `local_files_only=True`), 출력은 greedy 다. GPT-2 는 요청에 상한(`max_tokens`)이 없으면 32~48 토큰이고 입력은 앞쪽을 잘라 256 토큰 이하로 맞춘다. Gemma 3 는 64 토큰 이하이고, chat template 을 적용한 프롬프트와 출력을 합해 256 토큰 이하로 맞춘다(넘으면 프롬프트 앞쪽을 자른다). `lab/models/hf/`, `*.safetensors`, `*.bin` 은 `.gitignore` 에 있다.
+받은 뒤 `model.safetensors` 의 SHA-256 이 위 값과 다르면 도구가 파일을 지우고 실패한다. 서빙은 `trust_remote_code` 를 쓰지 않고 safetensors 만 읽으며(`use_safetensors=True`, `local_files_only=True`), 출력은 순수 탐욕(결정 7: do_sample=False, num_beams=1, 최소 길이 강제 없음)이며 멈춤 토큰에서 멈춘다. GPT-2 는 max_new_tokens 가 요청 값을 32~64 로 맞춘 고정값(없으면 48)이고 EOS(50256)가 먼저 나오면 그 전에 멈춘다. 입력은 앞쪽을 잘라 256 토큰 이하로 맞춘다(공용 규칙 `backend/common/prompt_builder.py`). Gemma 3 는 64 토큰 이하이고, chat template 을 적용한 프롬프트와 출력을 합해 256 토큰 이하로 맞춘다(넘으면 프롬프트 앞쪽을 자른다). `lab/models/hf/`, `*.safetensors`, `*.bin` 은 `.gitignore` 에 있다.
 
 ## 같은 입력 10회 같은 출력(EV04)
 
 `N2SF_GPT2_DIR=lab/models/hf/gpt2 pytest -m heavy testkit/scenarios/test_serving.py` 로 확인한다. 2026-12-04 에 위 판으로 2건 통과(gpt2 10회 같은 출력, distilgpt2 해시가 승인 해시와 다름).
+
+순수 탐욕으로 바꾼 뒤(결정 7) EV04 의 기대는 '10회 출력 글과 출력 토큰 ID 가 같다'이다(옛 기대 '디코드 뒤 16~64 토큰'은 min_new_tokens=32 를 전제했다). `bash scripts/container_tests.sh` 가 노드 이미지 안에서 GPT-2 heavy 시험을 돌리고 잰 값(출력 토큰 수·멈춤 이유)을 `=== container_tests prop` 줄로 남긴다. 바뀐 값과 FR-LAB-07 하한(32 토큰) 충돌은 `docs/requirements_change_requests.md` CR-D7-01 에 적었다.
 
 Gemma 3 는 `N2SF_GEMMA3_DIR=lab/models/hf/gemma-3-270m-it pytest -m heavy testkit/scenarios/test_gemma3.py` 로 확인한다(노드 이미지 안, CPU 1개 할당량). 2026-12-06 에 위 판으로 통과(템플릿을 적용한 같은 입력 10회 같은 출력, 가중치 해시 = 승인 해시). 같은 실행에서 GPT-2 의 heavy 2건도 다시 통과했다.
 

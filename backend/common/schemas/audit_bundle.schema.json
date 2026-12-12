@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:audit:bundle:1",
+  "title": "감사 묶음 1판(IF-DP-02)",
+  "description": "게이트웨이가 결속을 확인한 뒤 만들어 AUDIT-EXPORT-01 로 서명하고(봉투 {bundle, sig}) age 로 암호화해 팀 PC 로 보낸다. request_id 원값 대신 request_ref. window = len(input_ids) + gen.max_new_tokens(EOS 로 일찍 멈춰도 같다). recipient_fps 는 서명 범위 안의 수신자 문맥(age 공개키마다 SHA-256)이라, 받은 팀 PC 는 자기 공개키가 있는지 보고 다른 곳으로 다시 암호화해 넘긴 묶음을 거부한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["bundle_version", "sample_id", "request_ref", "dp_reg_id", "vk_sha256", "capacity", "trailing", "evidence", "model_input",
+               "input_ids", "output_ids", "gen", "window", "expires_at", "exported_at", "recipient_fps"],
+  "properties": {
+    "bundle_version": {"const": "1"},
+    "recipient_fps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/hex64"}},
+    "sample_id": {"type": "string", "pattern": "^smp-[0-9]{8}-[0-9]{4}$"},
+    "request_ref": {"$ref": "#/$defs/hex64"},
+    "dp_reg_id": {"type": "string", "pattern": "^dp-[a-z0-9-]{1,60}$"},
+    "vk_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "capacity": {"type": "integer", "minimum": 1},
+    "trailing": {"enum": ["none", "gemma"]},
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["xcert_hash", "request_digest", "response_digest", "model_id", "model_hash", "node_kid", "processed_at", "evidence_hash"],
+      "properties": {
+        "xcert_hash": {"$ref": "#/$defs/hex64"},
+        "request_digest": {"$ref": "#/$defs/hex64"},
+        "response_digest": {"$ref": "#/$defs/hex64"},
+        "model_id": {"type": "string", "minLength": 1, "maxLength": 128},
+        "model_hash": {"$ref": "#/$defs/hex64"},
+        "node_kid": {"type": "string", "maxLength": 64},
+        "processed_at": {"type": "integer"},
+        "evidence_hash": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "model_input": {"type": "string", "minLength": 1},
+    "input_ids": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 0}},
+    "output_ids": {"type": "array", "items": {"type": "integer", "minimum": 0}},
+    "gen": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_new_tokens", "ignore_eos", "finish_reason", "temperature"],
+      "properties": {
+        "max_new_tokens": {"type": "integer", "minimum": 1},
+        "ignore_eos": {"const": false},
+        "finish_reason": {"enum": ["stop", "length"]},
+        "temperature": {"const": 0}
+      }
+    },
+    "window": {"type": "integer", "minimum": 1},
+    "expires_at": {"type": "string", "maxLength": 40},
+    "exported_at": {"type": "number"}
+  },
+  "$defs": {"hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

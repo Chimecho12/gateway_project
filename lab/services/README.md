@@ -4,7 +4,7 @@
 
 | 파일 | 서비스 | 포트 | 영역(망) | 설명 |
 |---|---|---|---|---|
-| `core_app.py` | gateway-core | 8080, 8088(mTLS) | 경계 VM(zone_a·zone_b) | `backend/gateway/README.md`. 단말 요청은 8088(단말 인증서 필수)로만 받는다. 8080 은 경계 안 읽기·건강 확인(단말 요청이 오면 B-AUT) |
+| `core_app.py` | gateway-core | 8080, 8088(mTLS) | 경계 VM(zone_a·zone_b) | `backend/gateway/README.md`, 사후 표본 감사 `backend/audit/README.md`. 단말 요청은 8088(단말 인증서 필수)로만 받는다. 8080 은 경계 안 읽기·건강 확인(단말 요청이 오면 B-AUT) |
 | `agent_app.py` | control-agent | 8089(mTLS), 8189(루프백 평문, 건강 확인) | 경계 VM zone_a(업무망)만 | 업무망 에이전트 수신: `POST /agent/report`(단말 상태 보고) 하나. 관리 API 는 없다(관리 API 는 관리망 control 8087). `backend/control/README.md` |
 | `serve.py` | 평문·mTLS 두 수신 실행기 | - | - | `python -m lab.services.serve <앱> --port P --tls-port T --tls-dir D`. 확인한 단말 인증서를 ASGI TLS 확장으로 넘기고 폐기 확인은 앱이 한다 |
 | `egress_app.py` | gateway-egress | 8081 | 경계 VM(zone_b·사업자 구간) | 같은 README |

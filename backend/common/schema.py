@@ -34,6 +34,11 @@ FILES = {
     "terminal_policy": "terminal_policy.schema.json",  # FR-OPS-05 서명 단말 정책
     "terminal_approval": "terminal_approval.schema.json",  # FR-OPS-05, GOV-POL-01 단말 제어 승인서
     "terminal_draft": "terminal_draft.schema.json",  # FR-OPS-05 단말 제어 초안 요약
+    "node_gen": "node_gen.schema.json",  # IF-DP-09 노드 생성 메타데이터
+    "dp_registry": "dp_registry.schema.json",  # IF-DP-01 DeepProve 등록 항목
+    "audit_bundle": "audit_bundle.schema.json",  # IF-DP-02 감사 묶음
+    "audit_result": "audit_result.schema.json",  # IF-DP-08 감사 결과
+    "audit_attachment": "audit_attachment.schema.json",  # FR-LOG-09 판정 기록 감사 첨부
 }
 
 

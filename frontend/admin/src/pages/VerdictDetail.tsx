@@ -1,7 +1,7 @@
 // 판정 기록 상세. 9단계 결과를 줄로 보이고, 단계를 고르면 그 단계의 근거(해시·규칙 ID·버전)를 연다. 원문 없음.
 import { type ReactNode, useState } from "react";
 import { ErrorBanner, ExperimentBanner, experimentReasons } from "../../../shared/components/Banner";
-import { ActionBadge, CodeExplain, CodeList } from "../../../shared/components/CodeBadge";
+import { ActionBadge, AuditCodeBadge, CodeExplain, CodeList, TRUST_MODE_TEXT } from "../../../shared/components/CodeBadge";
 import { GradeMark } from "../../../shared/components/GradeMark";
 import { PageHead } from "../../../shared/components/Shell";
 import { StageTrail } from "../../../shared/components/StageTrail";
@@ -10,7 +10,7 @@ import { STAGE_NAMES, stageEvidence } from "../../../shared/components/VerdictEv
 import { CLAIMS } from "../../../shared/claims";
 import { fmtTime, shortRef } from "../../../shared/format";
 import { href } from "../../../shared/router";
-import type { VerdictRecord } from "../../../shared/types/api";
+import type { AuditAttachment, VerdictRecord } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
 
 export const HEX64 = /^[0-9a-f]{64}$/;
@@ -44,6 +44,31 @@ export function v3Rows(r: VerdictRecord): [string, ReactNode][] {
     [
       "반입 검사(CDS·백신)",
       scan ? `${SCAN_LABEL[scan.status] ?? scan.status}${scan.source ? ` · ${scan.source}` : ""}${scan.detail ? ` (${scan.detail})` : ""}` : "-",
+    ],
+  ];
+}
+
+/** 사후 표본 감사 첨부(FR-LOG-09). 판정 기록 행은 그대로이고 읽기 API 가 붙인다. trust_mode L = 기관 자체 증명(NFR-DPS-04). */
+export function auditRows(a: AuditAttachment): [string, ReactNode][] {
+  const agg = a.aggregate;
+  const secs = (v: number | null | undefined) => (v == null ? "-" : `${v}초`);
+  return [
+    ["감사 결과", <AuditCodeBadge code={a.code} />],
+    ["신뢰 모드", <span data-testid="audit-trust">{TRUST_MODE_TEXT[a.trust_mode] ?? a.trust_mode}</span>],
+    ["표본", <span className="mono">{a.sample_id}</span>],
+    ["등록 ID", <span className="mono">{a.dp_reg_id}</span>],
+    ["증명 해시", <span className="mono">{shortRef(a.proof_sha256 ?? null, 16)}</span>],
+    ["검증 키 해시", <span className="mono">{shortRef(a.vk_sha256 ?? null, 16)}</span>],
+    ["검증 종료 코드", a.verify_exit == null ? "-" : String(a.verify_exit)],
+    ["증명·검증 시간", `${secs(a.prove_sec)} · ${secs(a.verify_sec)}`],
+    ["첫 불일치 위치", a.first_divergence == null ? "없음" : `${a.first_divergence}번째 토큰`],
+    ["기준선", <span className="mono">{a.baseline_id ?? "-"}</span>],
+    [
+      "최근 n건 집계",
+      <span data-testid="audit-aggregate">
+        {agg.verdict ? <AuditCodeBadge code={agg.verdict} /> : "기준선 없음"} 불일치 {agg.mismatches}/{agg.n}
+        {agg.m_star != null ? ` (경보 임계 m* ${agg.m_star})` : ""}
+      </span>,
     ],
   ];
 }
@@ -93,6 +118,13 @@ export function VerdictDetail({ requestRef }: { requestRef: string }) {
                     />
                   </div>
                 </div>
+                {r.audit ? (
+                  <div className="card" data-testid="audit-card">
+                    <h2>사후 표본 감사</h2>
+                    <KeyValues items={auditRows(r.audit as unknown as AuditAttachment)} />
+                    <p className="small muted">실시간 판정과 따로 정하는 감사 결과다(판정 코드는 바뀌지 않는다). 정지는 제안만 하고 사람이 결정한다.</p>
+                  </div>
+                ) : null}
                 <div className="card">
                   <h2>단계 결과</h2>
                   <StageTrail

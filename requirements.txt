@@ -11,3 +11,5 @@ pydantic==2.14.4
 uvicorn==0.55.0
 httpx==0.29.0
 pytest==9.2.0
+# 사후 표본 감사 묶음 암호화(age 형식, rage 바인딩). core 가 쓴다
+pyrage==1.4.0

@@ -40,7 +40,7 @@ python -m lab.tools.issuer token --sub admin-002 --role n2sf-admin --ttl 3600   
 
 ### Keycloak 계정(--profile iam, R2-M1·R1-L3)
 
-렐름 `n2sf`(config/iam/n2sf-realm.json)에 네 계정이 있다. 비밀번호는 저장소에 없고, provision 이 무작위로 만든 `state/iam/keycloak.env`(커밋하지 않음)가 가져오기 때 주입한다. 이 값을 화면·로그·보고서에 옮기지 않는다.
+렐름 `n2sf`(config/iam/n2sf-realm.json)에 다섯 계정이 있다. 비밀번호는 저장소에 없고, provision 이 무작위로 만든 `state/iam/keycloak.env`(커밋하지 않음)가 가져오기 때 주입한다. 이 값을 화면·로그·보고서에 옮기지 않는다.
 
 | 계정 | 역할 | 단말 클레임 `n2sf_tid` | 쓰임 |
 |---|---|---|---|
@@ -48,6 +48,7 @@ python -m lab.tools.issuer token --sub admin-002 --role n2sf-admin --ttl 3600   
 | lab-experimenter | n2sf-user, n2sf-experimenter | TERM-LAB-001 | 서명된 실험 정책 구간의 평문 경로(C02·C06) |
 | lab-admin | n2sf-admin, n2sf-user | 없음 | 관리 대시보드, 재개 요청 작성(GOV-POL-01 작성자) |
 | lab-admin2 | n2sf-admin, n2sf-user | 없음 | 재개 승인(작성자와 다른 관리자) |
+| lab-auditor | n2sf-auditor | 없음 | 사후 표본 감사 화면·`/admin/dp-audit/*` 읽기(D7). 관리 조작 권한은 없고, 정지 제안의 수락·거절은 관리자가 한다 |
 
 토큰은 공개 클라이언트 `n2sf-terminal`(비밀번호 grant)로 받고, 대상(aud)은 `n2sf-gateway`, 역할은 `realm_access.roles` 다. Keycloak 은 단말 망(zone_a)에서만 닿으므로 terminal 컨테이너 안에서 받는다. 비밀번호는 표준 입력으로만 넘기고 토큰은 셸 변수로만 둔다.
 

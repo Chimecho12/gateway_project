@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:audit:attachment:1",
+  "title": "판정 기록 감사 첨부(FR-LOG-09)",
+  "description": "게이트웨이 봉인 종류 audit-result. 판정 기록 행은 바꾸지 않고 읽기 API 가 audit 칸에 최근 첨부를 붙인다. trust_mode L(기관 자체 증명, 악의적 운영자에 대한 암호학적 보장이 아니다). aggregate 는 같은 등록 항목의 최근 window_n 건(대조한 표본)으로 게이트웨이가 셈한다. 원문·토큰 열·request_id 원값 없음.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["request_ref", "sample_id", "dp_reg_id", "dest_id", "code", "trust_mode", "aggregate", "attached_at"],
+  "properties": {
+    "request_ref": {"$ref": "#/$defs/hex64"},
+    "sample_id": {"type": "string", "pattern": "^smp-[0-9]{8}-[0-9]{4}$"},
+    "dp_reg_id": {"type": "string", "pattern": "^dp-[a-z0-9-]{1,60}$"},
+    "dest_id": {"type": "string", "maxLength": 128},
+    "code": {"enum": ["A-OK", "A-QNT", "A-MDL", "A-UNK", "A-VRF", "A-BND", "A-ERR", "A-EXP"]},
+    "trust_mode": {"const": "L"},
+    "proof_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "vk_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "verify_exit": {"type": ["integer", "null"]},
+    "prove_sec": {"type": ["number", "null"]},
+    "verify_sec": {"type": ["number", "null"]},
+    "first_divergence": {"type": ["integer", "null"]},
+    "match_len": {"type": ["integer", "null"]},
+    "baseline_id": {"type": ["string", "null"], "maxLength": 80},
+    "aux_check": {"oneOf": [{"type": "null"}, {"type": "object", "additionalProperties": false, "required": ["label", "equal", "settings_sha256"],
+      "properties": {"label": {"const": "보조"}, "equal": {"type": "boolean"}, "settings_sha256": {"$ref": "#/$defs/hex64"}}}]},
+    "aggregate": {
+      "type": "object", "additionalProperties": false, "required": ["n", "mismatches", "m_star", "verdict"],
+      "properties": {
+        "n": {"type": "integer", "minimum": 0},
+        "mismatches": {"type": "integer", "minimum": 0},
+        "m_star": {"type": ["integer", "null"], "minimum": 0},
+        "verdict": {"enum": ["G-OK", "G-ALM", null]}
+      }
+    },
+    "attached_at": {"type": "number"},
+    "result_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]}
+  },
+  "$defs": {"hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

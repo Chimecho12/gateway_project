@@ -1,0 +1,1 @@
+{"model_id": "mock-gpt2-swap", "kind": "mock", "flavor": "gpt2", "note": "은밀 바꿔치기(model_swap_signed) 시험용 승인되지 않은 모의 가중치.", "template": "[다른 모델] 입력 {chars}자. 끝: {first_line}", "first_line_max": 16}

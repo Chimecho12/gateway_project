@@ -109,6 +109,7 @@ class ImportResult:
     evidence_hash: str | None = None
     model_id: str | None = None
     node_kid: str | None = None
+    model_hash: str | None = None  # 사후 표본 감사가 등록 항목을 찾는 값(record 에는 넣지 않는다: 판정 기록 형식 그대로)
 
     def record(self) -> dict:
         return {"ok": self.ok, "code": self.code, "step": self.step, "detail": self.detail, "latency_ms": round(self.latency_ms, 3), "node_kid": self.node_kid, "model_id": self.model_id}
@@ -126,7 +127,8 @@ class ImportJudge:
         step, evidence = self._check(sent, destination, payload)
         elapsed = (time.perf_counter() - started) * 1000
         ev_hash = hash_obj(evidence) if isinstance(evidence, dict) else None
-        meta = {"model_id": evidence.get("model_id"), "node_kid": evidence.get("node_kid")} if isinstance(evidence, dict) and step != 1 else {}
+        meta = ({"model_id": evidence.get("model_id"), "node_kid": evidence.get("node_kid"), "model_hash": evidence.get("model_hash")}
+                if isinstance(evidence, dict) and step != 1 else {})
         if step == 0:
             return ImportResult(True, None, 0, "일치", elapsed, ev_hash, **meta)
         code, detail = STEPS[step]

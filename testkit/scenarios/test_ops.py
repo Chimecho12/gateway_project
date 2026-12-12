@@ -371,7 +371,7 @@ def test_op10b_provision_writes_random_passwords_only_to_the_iam_folder(tmp_path
     provision_mod.provision(ROOT / "lab" / "datasets", out)
     env = dict(line.split("=", 1) for line in (out / "iam" / "keycloak.env").read_text(encoding="utf-8").splitlines() if "=" in line)
     assert set(env) == set(provision_mod.KEYCLOAK_PASSWORD_ENV.values())
-    assert all(len(v) >= 16 for v in env.values()) and len(set(env.values())) == 4
+    assert all(len(v) >= 16 for v in env.values()) and len(set(env.values())) == len(env) == 5  # 감사자(lab-auditor, D7) 포함
     for p in out.rglob("*"):
         if p.is_file() and p.parent.name != "iam":
             text = p.read_text(encoding="utf-8", errors="replace")

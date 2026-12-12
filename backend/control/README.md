@@ -36,6 +36,8 @@
 | POST | `/v1/observations` | admin | 시험 관측 올리기 `{"records": [...]}`(호스트 수집기) |
 | GET | `/v1/observations?observer=relay` | admin | 시험 관측 보기(배너, resource `test-observations`) |
 | GET | `/admin/terminals`(`/v1/terminals`) | admin | 단말 상태 목록(FR-OPS-01, FR-ICN-01): 등록부의 단말마다 core 와 같은 판단(허용·미확인·시한 초과·격리)과 이유, 마지막 보고, 규칙 해시 일치, 자체 점검, 서명 정책 terminals 칸. 단말 참조값만(원값·인증서 지문 없음). 열람은 조작 기록 `terminal_view` |
+| GET | `/admin/dp-audit/{samples\|registry\|baseline\|ledger\|proposals\|stats\|weekly}`(`/v1/dp-audit/...`) | auditor(`n2sf-auditor`) | 사후 표본 감사 읽기(D7, `backend/audit/README.md`): 표본 상태·등록부·기준선과 최근 n건 집계·감사 대장·정지 제안·주간 대장(코드별 수, 증명 시간 중앙값, 선정 → 첨부 시간). core `/v1/dp-audit/*` 위임 조회. 참조값·상태·해시·수치만(원문·토큰 열 없음). 열람은 조작 기록 `dp_audit_view`, 역할이 없으면 403·`access_denied` |
+| POST | `/admin/dp-audit/proposals/{id}/decide` | admin | 정지·점검 제안 결정 `{"decision": "accept"\|"reject", "reason"}`(한 번만, 이미 결정하면 409). 수락한 목적지 정지 제안은 목적지 보류(MANUAL)로 이어진다. 조작 기록 `dp_proposal_decision` |
 | GET | `/v1/experiments` | admin | 실험 결과(O01, O01+, FR-TST-05 축소판, 경로 비교표). `docs/observation/*.json`(또는 `N2SF_EXPERIMENTS_DIR`)을 읽기만 한다. 배너, resource `test-experiments` |
 | GET | `/ui/admin/`, `/ui/pathctl/` | 없음(화면 안 API 가 토큰 요구) | 관리 대시보드·경로 관제 화면(`frontend/dist`, `N2SF_UI_DIR`). CSP·nosniff·frame-ancestors none |
 

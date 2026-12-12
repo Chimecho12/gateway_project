@@ -48,6 +48,11 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
   GET  /admin/evidence/export                  증적 내보내기(FR-LOG-07). format=json|csv, since, until, recent.
                                                통제 ID 별 건수·확인 상태·최근 사례·기록 위치, 묶음 해시(digest). 내려받기(attachment)
   GET  /admin/audit                            조작·조회 기록(최근 limit 건, kind 로 거르기)과 사슬 검증 결과
+  GET  /admin/dp-audit/{samples|registry|baseline|ledger|proposals|stats|weekly}
+                                               사후 표본 감사(DeepProve) 열람: 감사자 역할(n2sf-auditor)만(NFR-DPS-02, IF-DP-10).
+                                               core 읽기 위임 중계, 열람은 조회 기록(dp_audit_view)에 남는다. 원문·토큰 열 없음
+  POST /admin/dp-audit/proposals/{proposal_id}/decide  {"decision": "accept"|"reject", "reason"} 감사 제안 결정(관리자, FR-DPC-05).
+                                               목적지 정지 제안을 수락하면 그 목적지를 정지한다(재개는 기존 2인 승인 절차). 결정·사유는 조작 기록
   GET  /admin/terminals                        단말 상태 목록(IF-API-03·FR-OPS-01): 단말 참조값, 상태(허용·미확인·시한 초과·격리)와 이유,
                                                마지막 보고 시각·경과, 규칙 해시 일치, 자체 점검, 에이전트 판. 서명 정책 terminals 칸.
                                                단말 ID 원값·인증서 지문은 내지 않는다. 열람은 조회 기록(terminal_view)에 남는다
@@ -80,7 +85,7 @@ from backend.common.canonical import canonical_json, sha256_hex
 from backend.common.codes import CONFIRMED_CONTROLS, CONTROL_TBD, DICTIONARY_VERSION
 from backend.common.conditional import conditional_json
 from backend.common.observation import BANNER
-from backend.common.oidc import ADMIN_ROLE, AuthError, TokenVerifier
+from backend.common.oidc import ADMIN_ROLE, AUDITOR_ROLE, AuthError, TokenVerifier
 from backend.common.policy import SCOPE_FILE, PolicyBundle, draft_content, load_bundle, scope_digest
 from backend.common.policy_draft import APPROVAL_TTL_SECONDS, DraftError
 from backend.common.schema import check as schema_check
@@ -649,6 +654,91 @@ async def verdict(request_ref: str, request: Request):
     if (failed := log_query(actor, "verdict_read", request_ref=request_ref)) is not None:
         return failed
     return await _core(actor, f"/v1/verdicts/{request_ref}")
+
+
+def _auditor_actor(request: Request) -> tuple[Actor | None, JSONResponse | None]:
+    """사후 표본 감사 열람은 감사자 역할 토큰만(NFR-DPS-02). 역할이 없으면 access_denied 로 남긴다."""
+    try:
+        actor = _actor(request)
+        if AUDITOR_ROLE not in actor.roles:
+            try:
+                _trail().append("access_denied", actor_ref=actor.ref, path=request.url.path[:120], reason="role")
+            except (TrailError, OSError, ValueError, KeyError):
+                pass
+            raise ApprovalError("role", "감사자 역할이 필요하다", 403)
+    except (AuthError, ApprovalError) as exc:
+        return None, _err(exc)
+    return actor, None
+
+
+DP_VIEWS = ("samples", "registry", "baseline", "ledger", "proposals", "stats", "weekly")
+
+
+def _with_decisions(data: dict) -> dict:
+    """제안 목록에 control 조작 기록의 결정(수락·거절, 결정자 참조값, 시각)을 붙인다."""
+    decided = {r.get("proposal_id"): r for r in _trail().rows(kinds=("dp_proposal_decision",))}
+    rows = []
+    for row in data.get("rows", []):
+        d = decided.get(row.get("proposal_id"))
+        rows.append({**row, "decision": d.get("decision") if d else None, "decided_by": d.get("actor_ref") if d else None,
+                     "decided_at": d.get("ts") if d else None})
+    return {**data, "rows": rows}
+
+
+@app.get("/admin/dp-audit/{view}")
+@app.get("/v1/dp-audit/{view}")
+async def dp_audit_view(view: str, request: Request):
+    actor, denied = _auditor_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    if view not in DP_VIEWS:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    if (failed := log_query(actor, "dp_audit_view", view=view)) is not None:
+        return failed
+    status, data = await _core_data(actor, f"/v1/dp-audit/{view}", {})
+    if status != 200 or data is None:
+        return JSONResponse({"error": "upstream_unavailable"}, status_code=502)
+    return _with_decisions(data) if view == "proposals" else data
+
+
+@app.post("/admin/dp-audit/proposals/{proposal_id}/decide")
+@app.post("/v1/dp-audit/proposals/{proposal_id}/decide")
+async def dp_audit_decide(proposal_id: str, request: Request):
+    """감사 제안 결정(사람). 목적지 정지 제안 수락은 그 목적지를 바로 정지한다(닫는 방향). 증명자 점검 제안은 기록만."""
+    actor, denied = _admin_actor(request)
+    if denied is not None:
+        return denied
+    assert actor is not None
+    try:
+        body = await _json_object(request)
+    except ValueError:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    decision = body.get("decision")
+    if decision not in ("accept", "reject") or not isinstance(proposal_id, str) or len(proposal_id) > 16:
+        return JSONResponse({"error": "bad_request"}, status_code=400)
+    status, data = await _core_data(actor, "/v1/dp-audit/proposals", {})
+    if status != 200 or data is None:
+        return JSONResponse({"error": "upstream_unavailable"}, status_code=502)
+    prop = next((r for r in data.get("rows", []) if r.get("proposal_id") == proposal_id), None)
+    if prop is None:
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    if any(r.get("proposal_id") == proposal_id for r in _trail().rows(kinds=("dp_proposal_decision",))):
+        return JSONResponse({"error": {"code": "state", "message": "이미 결정한 제안"}}, status_code=409)
+    reason = str(body.get("reason", ""))[:120]
+    try:
+        _trail().append("dp_proposal_decision", actor_ref=actor.ref, proposal_id=proposal_id, decision=decision, proposal=prop.get("proposal"),
+                        code=prop.get("code"), dest_id=prop.get("dest_id"), reason=reason)
+    except (TrailError, OSError, ValueError, KeyError):
+        return JSONResponse({"error": {"code": "audit_trail", "message": "조작 기록을 남기지 못해 처리하지 않는다"}}, status_code=503)
+    out = {"proposal_id": proposal_id, "decision": decision, "suspended": None}
+    if decision == "accept" and prop.get("proposal") == "suspend_destination":
+        try:
+            note_policy()
+            out["suspended"] = parts()["book"].suspend(actor, str(prop.get("dest_id")), "MANUAL")
+        except ApprovalError as exc:
+            return _err(exc)
+    return out
 
 
 async def _core_data(actor: Actor, path: str, params: dict) -> tuple[int, dict | None]:
