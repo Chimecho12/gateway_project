@@ -2,7 +2,9 @@
 # Docker 없이 한 컴퓨터에서 여덟 서비스와 업무 단말 화면, 단말 에이전트 사슬을 바로 띄운다(기능 확인용, 영역 격리는 없음).
 #   8080 core(평문: 경계 안 읽기·건강), 8088 core 단말 수신(mTLS, 단말 인증서 필수), 8081 egress, 8082 relay, 8083 node,
 #   8084 node_int, 8085 dlp, 8086 pathmon, 8087 control, 8089 에이전트 수신(mTLS, /agent/* 만, 8189 는 루프백 건강 확인),
-#   8090 termui(업무 단말 화면), 모의 단말 에이전트(UEM 모사, 포트 없음, 8089 로 상태 보고)
+#   8090 termui(업무 단말 화면), 8091 relay B(예비 릴레이, FR-LAB-08), 모의 단말 에이전트(UEM 모사, 포트 없음, 8089 로 상태 보고)
+# egress 는 정책의 주 릴레이 주소를 N2SF_RELAY_URLS(relay-a=8082, relay-b=8091)에서 찾는다. 릴레이 B 제어는 N2SF_RELAY_PORT=8091 로
+# (python -m lab.tools.ctl relay mode drop). 관측 기록은 .run/obs/relay-a.jsonl·relay-b.jsonl
 # 단말 상태 등록부는 state/terminals(에이전트 수신만 씀), 모의 에이전트의 모드·상태 파일은 state/runtime/agent 에 둔다.
 # core·egress 는 텔레메트리를 pathmon 으로 보낸다. 실험 정책 판은 state/policy_live, 정지·재개는 state/policy_status,
 # relay·node 의 시험 관측 기록은 .run/obs, control 의 승인 이력·시험 관측 보관은 .run/control 에 둔다.
@@ -29,6 +31,7 @@ fi
 mkdir -p "$ROOT/state/policy_live" "$ROOT/state/policy_status" "$RUN/control" "$ROOT/state/terminals" "$ROOT/state/runtime/agent" "$RUN/runtime/control_agent" "$ROOT/state/terminal_policy_live"
 rm -f "$ROOT/state/runtime/agent/mode.json" "$ROOT/state/runtime/agent/status.json"  # 모의 에이전트는 normal 로 시작
 export N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_EGRESS_URL=http://127.0.0.1:8081 N2SF_RELAY_URL=http://127.0.0.1:8082
+export N2SF_RELAY_URLS="relay-a=http://127.0.0.1:8082,relay-b=http://127.0.0.1:8091"
 export N2SF_NODE_URL=http://127.0.0.1:8083 N2SF_INTERNAL_NODE_URL=http://127.0.0.1:8084 N2SF_DLP_URL=http://127.0.0.1:8085
 export N2SF_AUDIT_DIR="$RUN/audit" N2SF_PATHMON_URL="${N2SF_PATHMON_URL:-http://127.0.0.1:8086}"
 export N2SF_POLICY_LIVE_DIR="$ROOT/state/policy_live" N2SF_POLICY_STATUS_DIR="$ROOT/state/policy_status" \
@@ -56,7 +59,8 @@ echo $! >"$RUN/control_agent.pid"
 N2SF_STATE="$ROOT/state/agent" N2SF_AGENT_RUNTIME="$ROOT/state/runtime/agent" nohup "$PY" -m lab.agent run >"$RUN/agent.log" 2>&1 &
 echo $! >"$RUN/agent.pid"
 start egress egress lab.services.egress_app:app 8081
-start relay relay lab.services.relay_app:app 8082
+N2SF_OBSERVER_ID=relay-a N2SF_RELAY_OPERATOR=relay-co-a start relay relay lab.services.relay_app:app 8082
+N2SF_OBSERVER_ID=relay-b N2SF_RELAY_OPERATOR=relay-co-b start relay_b relay lab.services.relay_app:app 8091
 start node node lab.services.node_app:app 8083 ext
 start node_int node_int lab.services.node_app:app 8084 int
 # 업무 단말 화면(termui, 127.0.0.1:8090). 단말 상태(state/terminal)로 질문을 만들어 단말 인증서로 core(8088)에만 보낸다.
@@ -71,11 +75,11 @@ ready() {
     8088) "$PY" -m lab.tools.healthcheck "$1" --tls "$ROOT/state/terminal/tls" >/dev/null 2>&1 ;;  # 단말 인증서로
     8189) "$PY" -m lab.tools.healthcheck "$1" >/dev/null 2>&1 ;;
     agent) N2SF_AGENT_RUNTIME="$ROOT/state/runtime/agent" "$PY" -m lab.agent check >/dev/null 2>&1 ;;  # 에이전트 보고 성공
-    8082) curl -fs "http://127.0.0.1:$1/admin/state" >/dev/null 2>&1 ;;
+    8082|8091) curl -fs "http://127.0.0.1:$1/admin/state" >/dev/null 2>&1 ;;
     *) curl -fs "http://127.0.0.1:$1/healthz" >/dev/null 2>&1 ;;
   esac
 }
-for port in 8086 8087 8085 8080 8088 8189 agent 8081 8082 8083 8084 8090; do
+for port in 8086 8087 8085 8080 8088 8189 agent 8081 8082 8091 8083 8084 8090; do
   healthy=0
   for _ in $(seq 1 75); do
     if ready "$port"; then healthy=1; break; fi

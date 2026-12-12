@@ -198,7 +198,7 @@ export N2SF_STATE="$PWD/state/terminal" N2SF_CORE_URL=http://127.0.0.1:8080 N2SF
 | 0:00 | 로그인 | `python -m lab.terminal.run A01` (단말이 OIDC 토큰으로 core 에 인증) | 관리 대시보드 판정 기록 맨 위 행: PASS, 인증 단계 통과, 역할 n2sf-user |
 | 0:20 | S 라벨 첨부 | `python -m lab.terminal.run B02` (민감 문서를 외부 AI 로) | 판정 기록 새 행: BLOCK, B-GRD |
 | 0:40 | DLP B-GRD 와 기본값 칸 | 그 행을 눌러 상세 → 단계 줄의 DLP | B-GRD 의 의미·통제 ID(IF-14)·근거, policy_version·scope_version, "기본값으로 판정된 칸(defaults_used)" 목록 |
-| 1:10 | O 자료 요청과 흐름도의 OHTTP | `python -m lab.terminal.run A01` → 경로 관제 흐름도 | egress → 릴레이 A 선: "message/ohttp-req N건 · key_id 1", 릴레이 relay-lab-1. 선을 누르면 '누가 무엇을 보는가'(릴레이: 출발 주소·캡슐 크기·시각). OHTTP 상태 탭: KEM 0x0020(X25519), KDF 0x0001, AEAD 0x0001, 핀 일치 |
+| 1:10 | O 자료 요청과 흐름도의 OHTTP | `python -m lab.terminal.run A01` → 경로 관제 흐름도 | egress → 주 릴레이 선: "message/ohttp-req N건 · key_id 1", 주 릴레이 relay-a(예비 relay-b 는 점선). 선을 누르면 '누가 무엇을 보는가'(릴레이: 출발 주소·캡슐 크기·시각). OHTTP 상태 탭: KEM 0x0020(X25519), KDF 0x0001, AEAD 0x0001, 핀 일치 |
 | 1:40 | 시험 관측 탭 | 경로 관제 → 시험 관측 | "실제 운영에서는 볼 수 없음" 배너, 릴레이·노드가 본 것 나란히, 릴레이 바이트 비교(① 평문 대 ②③ 캡슐), 2×2 결과판(H a≈1, O0 1/N 근처), AN01, 경로 전환 표 |
 | 2:10 | 실험자 콘솔로 R01 | `python -m lab.tools.ctl node mode model_swap` → `python -m lab.terminal.attack send R01` → `python -m lab.tools.ctl node mode normal` | 판정 BLOCK D-DRF. 흐름도 릴레이 → 노드 선 빨강, 요청 추적에서 반입 판정 단계 D-DRF |
 | 2:30 | 목적지 자동 정지 | 위험·통제 탭의 정책 변경 이력. 이어서 `python -m lab.terminal.run A01` | PC02 발화, "자동 목적지 정지(PC02)", 상세 "core 가 정지 상태를 기록함 · 적용 주체 core". 다음 요청은 BLOCK B-APV |

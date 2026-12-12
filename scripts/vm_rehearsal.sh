@@ -4,6 +4,8 @@
 #   모의 호스트 이미지 → 5대 기동(옛 실습 자리표시 포함) → doctor → build → push → gw 교체·복구 → up → check → regress(22 일치) → token
 #   → [단말 화면 L1·L2: termui 가 커밋돼 있을 때만] → attack R01 → send R01(D-DRF) → wait suspended → send APV(B-APV)
 #   → resume(관리자 A 요청 → 관리자 B 승인) → send OK(PASS) → observe relay(암호문만) → attack off
+#   → 릴레이 A·B(PC05, FR-PTH-08): relay stop a → send NET(T-NET, 예비로 스스로 바꾸지 않음) → relay status(경보 PC05·전환 제안 대기)
+#     → relay switch b(관리자 A 초안 → 관리자 B 승인 → PC 서명 → gw) → send OK(릴레이 B 경유 PASS) → observe relay_b → relay start a
 #   → 정책 초안(관리자 A, policy-draft) → 자기 승인 403 → 관리자 B 승인(대시보드 승인 API) → policy-sign(PC 확인·서명 → gw) → 배포됨
 #   → 단말 제어(D5): 두 단말 적용기 기준 프로필(term1 ↔ term2 막힘, check 에 포함) → terminal isolate term2(2인 승인 → PC 서명 → gw)
 #     → term2 격리 프로필(core 막힘)·term1 PASS → terminal release term2 → term2 기준 프로필(core 닿음)
@@ -287,6 +289,23 @@ pc "send OK → PASS(정상 복귀)" send OK
 pc "observe relay" observe relay
 last_has "판단: 암호문만 보였다"; step "중계자가 본 것: 암호문만(내용·기관 식별 필드 없음)" $?
 pc "attack off" attack off
+
+# 5b) 릴레이 A·B(FR-LAB-08·FR-PTH-08, GOV-POL-03): 주 릴레이 A 가 멈추면 요청은 T-NET 이고 경로 관제가 PC05 경보와 예비 B 전환 제안을
+#     낸다(자동 전환 없음). 제안을 관리자 A 초안 → 관리자 B 승인 → PC 서명한 판이 gw 에 실린 뒤에만 B 로 통과한다. 끝나면 A 를 되돌린다
+#     (주 릴레이는 6) 의 새 판이 원본 정책대로 relay-a 로 돌린다)
+pc "observe relay_b clear(릴레이 B 관측 비우기)" observe relay_b clear
+pc "relay stop a(릴레이 A 멈춤, relay VM 실험자 콘솔)" relay stop a
+pc "send NET → BLOCK(T-NET, 예비로 스스로 바꾸지 않음)" send NET
+pc "relay status(PC05 전환 제안 대기)" relay status
+last_has "주 릴레이 relay-a$" && last_has "relay-a 역할 primary .* PC05 bad" && last_has "relay-a → relay-b(운영 주체 relay-co-b) 대기"
+step "PC05: 주 릴레이 A 이상, 예비 B 로의 전환 제안은 대기(주 릴레이 그대로)" $?
+pc "relay switch b(관리자 A 초안 → 관리자 B 승인 → PC 서명 → gw)" relay switch b
+pc "send OK → PASS(릴레이 B 경유)" send OK
+pc "relay status(주 릴레이 B, 제안 반영됨)" relay status
+last_has "주 릴레이 relay-b$" && last_has "relay-a → relay-b(운영 주체 relay-co-b) 반영됨"; step "운영 중 판의 주 릴레이 relay-b, 전환 제안 반영됨" $?
+pc "observe relay_b" observe relay_b
+last_has "판단: 암호문만 보였다"; step "릴레이 B 가 본 것: 암호문만(내용·기관 식별 필드 없음)" $?
+pc "relay start a(릴레이 A 되돌림)" relay start a
 
 # 6) 대시보드 정책 흐름(결정 4, GOV-POL-01): 관리자 A 초안 → 같은 계정 승인 거부 → 관리자 B 승인(화면 승인 버튼과 같은 API)
 #    → PC 에서 승인서 확인·서명(policy-sign) → gw 적재 → control 초안 상태 '배포됨'. 토큰은 token 이 쓴 파일에서 표준 입력 헤더로만

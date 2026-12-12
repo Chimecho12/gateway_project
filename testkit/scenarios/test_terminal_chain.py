@@ -123,7 +123,7 @@ def test_tc01_provision_places_pki_by_area_and_agent_ref_matches_core(state):
     assert agent_ref == refs.terminal_ref(config.TERMINAL_ID) and ref_key["kid"] == refs.kid
     # 정책 묶음의 기준 프로필 해시는 provision 이 채운다
     bundle = read_json(state / "core" / "policy" / "policy_bundle.json")
-    assert bundle["bundle_version"] == "7" and bundle["terminals"]["profile"]["rules_sha256"] == profile_digest() and bundle["terminals"]["enforce"] is True
+    assert bundle["bundle_version"] == "8" and bundle["terminals"]["profile"]["rules_sha256"] == profile_digest() and bundle["terminals"]["enforce"] is True
 
 
 # TC02 단말 인증서 확인 ---------------------------------------------------------------------------------------------
@@ -448,7 +448,7 @@ def test_tc09_admin_terminal_list_states_and_audit(state, ctl):
 def test_tc10_policy_v7_terminals_block_rules():
     w = build_world()
     good = policy_source()
-    assert sign_bundle(w.policy_key, good)["bundle_version"] == "7"
+    assert sign_bundle(w.policy_key, good)["bundle_version"] == "8"
     for change in ({"report_interval_seconds": 60}, {"profile": {"profile_id": "TP-LAB-1", "rules_sha256": "provision"}}):
         src = copy.deepcopy(good)
         src["terminals"].update(change)

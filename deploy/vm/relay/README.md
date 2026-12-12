@@ -2,9 +2,9 @@
 
 | 항목 | 값 |
 |---|---|
-| VM | n2sf-relay(SSH 127.0.0.1:2234). CPU 1, 메모리 1024MB |
+| VM | n2sf-relay(SSH 127.0.0.1:2234). CPU 1, 메모리 768MB(시작값, NFR-ENV-08. 첫 기동 뒤 실측해 조정) |
 | 어댑터 | 1 NAT, 2 n2sf-ext(enp0s8), 3 n2sf-cloud(enp0s9) |
-| 컨테이너 | relay 10.20.1.20(relay_net) / 10.30.1.20(zone_c). uid 10001, 읽기 전용 루트, 모든 능력 제거 |
+| 컨테이너 | 릴레이 A `relay` 10.20.1.20(relay_net) / 10.30.1.20(zone_c), 릴레이 B `relay_b` 10.20.1.21 / 10.30.1.21(같은 이미지, 운영 주체 라벨만 다름, FR-LAB-08). uid 10001, 읽기 전용 루트, 모든 능력 제거 |
 | 파일 | `compose.override.yml`, `.env.example` |
 | 받는 열쇠 | 없음(`state/relay` 는 공개 자료만, `state/obs` 는 빈 쓰기 폴더) |
 
@@ -30,7 +30,8 @@ docker compose config --quiet && echo "relay 정상"
 docker compose config | grep parent                                   # enp0s8, enp0s9 두 줄
 docker compose exec relay python3 -m lab.tools.ctl relay mode normal  # 실험자 콘솔(이 VM 안에서만, FR-OPS-06)
 docker compose exec relay python3 -m lab.tools.ctl relay obs          # 최근 관측(본문 해시·바이트 수·기관 식별 필드 이름만)
-ls state/obs                                                          # relay-lab-1.jsonl
+docker compose exec relay_b python3 -m lab.tools.ctl relay mode drop  # 릴레이 B 도 같은 명령(그 컨테이너 안 8082)
+ls state/obs                                                          # relay-a.jsonl relay-b.jsonl(예전 relay-lab-1.jsonl 은 relay-a 로 읽는다)
 ```
 
 PC 에서 관측 기록을 관리망 control 로 올린다(경계 VM 과 외부 VM 사이에 새 경로를 만들지 않는다):

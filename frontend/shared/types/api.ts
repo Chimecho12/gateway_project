@@ -186,12 +186,35 @@ export interface Segment extends StatBlock {
   sees: Record<string, string>;
 }
 
+/** 릴레이 하나의 최근 창 통계(PC05 판단 근거, 원문 없음) */
+export interface RelayWindow {
+  window_s: number;
+  samples: number;
+  errors: number;
+  error_rate: number | null;
+  p95_ms: number | null;
+  unencapsulated: number;
+}
+
+/** 흐름도의 릴레이 행: 정책의 주·예비 릴레이(운영 주체 라벨)와 정책에 없는데 관측된 릴레이(unlisted) */
+export interface RelayRow extends StatBlock {
+  relay_id: string;
+  role: "primary" | "backup" | "unlisted";
+  operator: string | null;
+  primary: boolean;
+  /** PC05 창 상태: bad 임계 넘음, ok 표본 있고 정상, idle 표본 없음 */
+  pc05: "ok" | "bad" | "idle";
+  window: RelayWindow;
+}
+
 /** GET /v1/pathmon/flow */
 export interface FlowView {
   policy_version: string;
   transport_mode: BundleTransport["mode"];
+  /** 운영 중 판의 주 릴레이(없거나 둘 이상이면 null) */
+  primary_relay: string | null;
   segments: Segment[];
-  relays: (StatBlock & { relay_id: string })[];
+  relays: RelayRow[];
   destinations: (StatBlock & { dest_id: string; status: "active" | "suspended" | "unknown" })[];
 }
 
@@ -331,17 +354,60 @@ export interface ActionsView {
     applied_by?: "core" | "pathmon" | null;
     result: string;
   }[];
-  proposals: {
-    proposal_id: number;
-    rule_id: string;
-    kind: "resume_destination" | "switch_relay" | "update_pin";
-    dest_id: string | null;
-    reason_code: string;
-    ts: number;
-    requires: string;
-    applied: boolean;
-    /** update_pin: 관측한 공개 값(키 설정 key_id·SHA-256) */
-    detail?: { key_id: number; config_sha256: string } | null;
+  proposals: ControlProposal[];
+}
+
+/** update_pin: 관측한 공개 값(키 설정 key_id·SHA-256) */
+export interface PinProposalDetail {
+  key_id: number;
+  config_sha256: string;
+}
+/** switch_relay(PC05): 지금 주 릴레이 → 운영 주체가 다른 예비 릴레이 */
+export interface RelayProposalDetail {
+  from_relay: string;
+  to_relay: string;
+  to_operator: string;
+}
+/** hold_destination(PC07): 창 안 반입 판정 가운데 증거 위반(D-EVI·D-RPL) 비율 */
+export interface HoldProposalDetail {
+  window_s: number;
+  samples: number;
+  violations: number;
+  ratio: number;
+}
+
+/** 경로 관제의 제안(여는 방향 또는 정책 변경, 자동 적용 없음. 초안 → 2인 승인 → 관리 PC 서명으로만 반영) */
+export interface ControlProposal {
+  proposal_id: number;
+  rule_id: string;
+  kind: "resume_destination" | "switch_relay" | "update_pin" | "hold_destination";
+  dest_id: string | null;
+  /** 릴레이 이상 제안은 판정 코드가 없을 수 있다 */
+  reason_code: string | null;
+  ts: number;
+  requires: string;
+  applied: boolean;
+  /** 반영된 운영 중 정책 판(applied 일 때) */
+  applied_in?: string | null;
+  detail?: PinProposalDetail | RelayProposalDetail | HoldProposalDetail | null;
+}
+
+export type ConditionId = "C1" | "C2" | "C3" | "C4";
+export type ConditionState = "met" | "unmet" | "partial" | "enforced" | "unknown";
+
+/** GET /v1/pathmon/conditions: 비식별 조건판 C1~C4(FR-PTH-09, NFR-SEC-07). 라벨·건수·해시만, 원문 없음 */
+export interface ConditionsView {
+  board_version: "1";
+  policy_version: string;
+  conditions: {
+    id: ConditionId;
+    title: string;
+    owner: string;
+    basis: string;
+    rule: string | null;
+    state: ConditionState;
+    note: string;
+    detail: Record<string, unknown>;
   }[];
 }
 
@@ -373,6 +439,10 @@ export interface AlertsView {
     ts: number;
     count: number;
     last_request_ref: string | null;
+    /** PC05·PC06: 릴레이 이름(별칭을 맞춘 값) */
+    relay_id?: string | null;
+    /** PC05~PC07: 창 통계 등 판단 근거(원문 없음) */
+    detail?: Record<string, unknown>;
   }[];
 }
 

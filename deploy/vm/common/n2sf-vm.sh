@@ -2,13 +2,14 @@
 # VM 안 조작 도구. PC 의 deploy/virtualbox/n2sf.ps1 이 SSH 로 부른다(VM 에서 직접 써도 된다). ~/n2sf-lab 에서 돈다.
 #   bash ~/n2sf-lab/deploy/vm/common/n2sf-vm.sh <명령> [인자]
 #   up | down | status | health | logs [서비스] [줄수] | info
-#   ctl <relay|node> <ctl 인자...>       그 VM 컨테이너 안에서 lab.tools.ctl(자기 자신 127.0.0.1 에만 명령, FR-OPS-06)
+#   ctl <relay|relay_b|node> <ctl 인자...>   그 VM 컨테이너 안에서 lab.tools.ctl(자기 자신 127.0.0.1 에만 명령, FR-OPS-06).
+#                                         relay_b 는 릴레이 B(같은 앱, 컨테이너 안 8082)
 #   run <ID...> [--experimenter]          term: 22건 시나리오(lab.terminal.run). 토큰은 표준 입력 'NAME=값' 줄로만 받는다
-#   attack-send <R01|...|OK|APV>          term: 공격·정상 요청 한 건(lab.terminal.attack send). 토큰은 표준 입력으로
+#   attack-send <R01|...|OK|APV|NET>      term: 공격·정상 요청 한 건(lab.terminal.attack send). 토큰은 표준 입력으로
 #   model-test <short|doc>                term: 짧은 질문 또는 공개 자료 첨부 요청 한 건의 판정만 반환
 #   bypass                                relay: C08 우회 시도(lab.tools.bypass)
 #   probe [@서비스] <주소[:포트]...>      도달 확인(deploy/vm/common/probe.py). 기본은 term 의 단말 컨테이너에서
-#   observe <relay|node> [N]              relay·node: 본 것 요약(deploy/vm/common/observe.py)
+#   observe <relay|relay_b|node> [N]      relay·node: 본 것 요약(deploy/vm/common/observe.py)
 #   policy-put [파일]                      gw: 서명된 정책 묶음(파일 또는 표준 입력)을 운영 중 정책 폴더에 원자적으로 바꿔 넣음
 #   terminal-policy-put [파일]             gw: 관리 PC 가 서명한 단말 정책(격리·해제 등)을 운영 중 단말 정책 폴더에 원자적으로 바꿔 넣음
 #   fw                                    term: 단말 방화벽 적용기 상태(프로필·발행 번호·변조 여부, 값만)
@@ -132,9 +133,10 @@ case "$CMD" in
     # shellcheck disable=SC2086
     $DC logs --no-color --tail "$n" $svc ;;
   ctl)
-    svc="${1:?relay|node}"
+    svc="${1:?relay|relay_b|node}"; shift
     id=$(cid "$svc") || exit 3
-    docker exec "$id" python3 -m lab.tools.ctl "$@" ;;
+    target="$svc"; [ "$svc" = relay_b ] && target=relay  # 릴레이 B 도 같은 앱(그 컨테이너 안 127.0.0.1:8082)
+    docker exec "$id" python3 -m lab.tools.ctl "$target" "$@" ;;
   run)
     read_tokens || exit 2
     id=$(cid terminal) || exit 3
@@ -175,7 +177,7 @@ PY
     id=$(cid "$svc") || exit 3
     docker exec -i "$id" python3 - "$@" < deploy/vm/common/probe.py ;;
   observe)
-    who="${1:?relay|node}"; port=8082; [ "$who" = node ] && port=8083
+    who="${1:?relay|relay_b|node}"; port=8082; [ "$who" = node ] && port=8083
     id=$(cid "$who") || exit 3
     docker exec -i "$id" python3 - "$who" "$port" "${2:-20}" < deploy/vm/common/observe.py ;;
   policy-put)

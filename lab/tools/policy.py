@@ -29,6 +29,9 @@ N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN(scripts/tokens.sh, Keycloak 이면 lab
   python -m lab.tools.policy pin-proposal --dest ext-ai [--expect ext-ai:2:<sha256>]
                                                          PC03 핀 갱신: 경로 관제(pathmon)의 update_pin 제안 → control 초안(작성자) →
                                                          2인 승인(승인자) → 서명. --expect 는 노드 콘솔이 출력한 값과 맞대 본다
+  python -m lab.tools.policy relay-proposal [--to relay-b] [--no-approve]
+                                                         PC05 릴레이 전환: 경로 관제의 switch_relay 제안 → control 초안(작성자) →
+                                                         2인 승인(승인자) → 서명(GOV-POL-03, 자동 전환 없음). 되돌리기는 apply default
   python -m lab.tools.policy propose <판> [--pin ...] [--reason R]
                                                          초안만 control 에 낸다(작성자). 승인은 대시보드에서 다른 관리자가 한다
   python -m lab.tools.policy propose <판> --out FILE     초안 요청 본문만 파일로 쓴다(망 없이, n2sf.ps1 이 control 에 보낸다)
@@ -60,6 +63,7 @@ from pathlib import Path
 import httpx
 
 from backend.common import http as safe_http
+from backend.common import relays as relay_rules
 from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
 from backend.common.audit_trail import open_trail
 from backend.common.canonical import hash_obj, hmac_hex, sha256_hex
@@ -383,15 +387,39 @@ def pin_from_proposal(state: Path, live: Path, dest_id: str, *, expect: tuple[st
     return sign_approved(state, live, detail, actor=actor, variants=[], pins=[detail_pin])
 
 
+def relay_from_proposal(state: Path, live: Path, to_relay: str | None = None, *, url: str | None = None, actor: str = DEFAULT_ACTOR,
+                        approve: bool = True, client: ControlClient | None = None) -> dict:
+    """PC05 릴레이 전환: 경로 관제 switch_relay 제안 → control 초안(작성자) → 2인 승인(승인자) → 서명. approve=False 면 초안만.
+    승인된 초안의 주 릴레이가 제안의 전환 대상과 다르면 서명하지 않는다."""
+    client = client or ControlClient(control_url(url), *admin_tokens(state))
+    props = [p for p in client.proposals() if p.get("kind") == "switch_relay" and not p.get("applied")
+             and (to_relay is None or (p.get("detail") or {}).get("to_relay") == to_relay)]
+    if not props:
+        raise PolicyToolError("릴레이 전환 제안(switch_relay)이 경로 관제에 없다(PC05 가 발화했는지 경로 관제 화면에서 본다)")
+    prop = max(props, key=lambda p: p["proposal_id"])
+    target = prop["detail"]["to_relay"]
+    draft = client.create_from_proposal(int(prop["proposal_id"]), f"경로 관제 릴레이 전환 제안 #{prop['proposal_id']}")
+    if not approve:
+        return {"draft": draft}
+    client.approve(draft["draft_id"])
+    detail = client.detail(draft["draft_id"])
+    main = relay_rules.primary(detail["proposed"]["transport"])
+    if main is None or main.relay_id != target:
+        raise PolicyToolError("승인된 초안의 주 릴레이가 경로 관제 제안과 다르다(서명하지 않는다)")
+    return sign_approved(state, live, detail, actor=actor, variants=[f"relay:{target}"])
+
+
 def _summary(b: dict) -> str:
     draft = (b.get("approval") or {}).get("draft_id") or "-"
+    main = relay_rules.primary(b["transport"])
     return (f"{b['policy_version']} 발행 번호 {b['issue']} 초안 {draft} (transport.mode={b['transport']['mode']}, "
+            f"relay={main.relay_id if main else '-'}, "
             f"ohttp_only={b['experiments']['ohttp_only']}, current_certificate={b['experiments']['current_certificate']})")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("cmd", choices=["apply", "propose", "sign", "pin-proposal", "show", "archive"])
+    ap.add_argument("cmd", choices=["apply", "propose", "sign", "pin-proposal", "relay-proposal", "show", "archive"])
     ap.add_argument("args", nargs="*", help="apply·propose: 판 이름들, sign: 초안 번호")
     ap.add_argument("--state", default="state")
     ap.add_argument("--live", default=config.POLICY_LIVE_DIR or "state/policy_live")
@@ -402,7 +430,8 @@ def main() -> None:
     ap.add_argument("--draft-file", default=None, help="sign: control 의 초안 상세 응답 파일(망 없이)")
     ap.add_argument("--dest", default=config.EXT_DEST, help="pin-proposal: 목적지")
     ap.add_argument("--expect", default=None, help="pin-proposal: 노드 콘솔이 출력한 목적지:key_id:sha256 과 맞대 본다")
-    ap.add_argument("--no-approve", action="store_true", help="pin-proposal: 초안만 만든다(승인은 대시보드에서)")
+    ap.add_argument("--no-approve", action="store_true", help="pin-proposal·relay-proposal: 초안만 만든다(승인은 대시보드에서)")
+    ap.add_argument("--to", default=None, help="relay-proposal: 전환 대상 릴레이(예: relay-b). 비우면 가장 최근 제안")
     ap.add_argument("--allow-older-base", action="store_true")
     ap.add_argument("--actor", default=DEFAULT_ACTOR, help="조작 기록의 행위자 이름(HMAC 참조값으로만 남긴다)")
     a = ap.parse_args()
@@ -453,6 +482,12 @@ def main() -> None:
             print(f"초안 {out['draft']['draft_id']}: {out['draft']['policy_version']}(승인 대기)")
         else:
             print("핀 갱신: " + _summary(out))
+    elif a.cmd == "relay-proposal":
+        out = relay_from_proposal(state, live, a.to, url=a.control_url, actor=a.actor, approve=not a.no_approve)
+        if "draft" in out:
+            print(f"초안 {out['draft']['draft_id']}: {out['draft']['policy_version']}(승인 대기)")
+        else:
+            print("릴레이 전환: " + _summary(out))
 
 
 if __name__ == "__main__":

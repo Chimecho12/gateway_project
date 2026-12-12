@@ -34,7 +34,7 @@ from backend.common.canonical import hash_obj
 from backend.common.filelock import atomic_write
 from backend.common.policy import BUNDLE_VERSION, PolicyBundle, draft_content, missing_provenance
 from backend.common.policy_draft import (MAX_CHANGES, DraftError, diff, fill_provenance, proposed_of, sign_approval, validate_proposed,
-                                         with_pins)
+                                         with_hold, with_pins, with_relay)
 from backend.common.schema import check as schema_check
 from backend.common.signing import SigningKey
 
@@ -251,14 +251,28 @@ class DraftBook:
             self.drafts[did] = draft
             return self._view(draft)
 
-    def create_pin_update(self, actor: Actor, dest_id: str, key_id: int, config_sha256: str, *, proposal_id: int | None, reason: str = "") -> dict:
-        """경로 관제 제안(update_pin)을 초안으로 불러온다: 지금 적재된 판에서 그 목적지의 핀만 바꾼다(UC-03 정상 2, FR-PTH-11)."""
+    def _proposal_base(self) -> dict:
         _, base = self.base()
         if not base or base.get("bundle_version") != BUNDLE_VERSION:
-            # 판 4~6 기준 판에서는 근거·단말 상태 칸이 없어 바로 이을 수 없다. 관리 PC 도구로 새 판 초안을 낸다
+            # 판 4~7 기준 판에서는 근거·단말 상태·릴레이 역할·임계 칸이 없어 바로 이을 수 없다. 관리 PC 도구로 새 판 초안을 낸다
             raise DraftError("base", f"지금 적재된 판이 판 {BUNDLE_VERSION} 이 아니다(관리 PC 도구로 판 {BUNDLE_VERSION} 초안을 먼저 낸다)", 409)
-        proposed = with_pins(base, [(dest_id, int(key_id), config_sha256)])
+        return base
+
+    def create_pin_update(self, actor: Actor, dest_id: str, key_id: int, config_sha256: str, *, proposal_id: int | None, reason: str = "") -> dict:
+        """경로 관제 제안(update_pin)을 초안으로 불러온다: 지금 적재된 판에서 그 목적지의 핀만 바꾼다(UC-03 정상 2, FR-PTH-11)."""
+        proposed = with_pins(self._proposal_base(), [(dest_id, int(key_id), config_sha256)])
         return self.create(actor, proposed, reason=reason or f"경로 관제 핀 갱신 제안 #{proposal_id}", origin="proposal", proposal_id=proposal_id)
+
+    def create_relay_switch(self, actor: Actor, to_relay: str, *, proposal_id: int | None, reason: str = "") -> dict:
+        """릴레이 전환 제안(switch_relay, PC05)을 초안으로: 지금 판에서 주 릴레이만 바꾼다. 여는 방향이라 2인 승인·관리 PC 서명을
+        거친 새 판으로만 반영된다(GOV-POL-03). 전환 대상 규칙(IF-NET-05)은 지금 판으로 다시 본다."""
+        proposed = with_relay(self._proposal_base(), to_relay)
+        return self.create(actor, proposed, reason=reason or f"경로 관제 릴레이 전환 제안 #{proposal_id}", origin="proposal", proposal_id=proposal_id)
+
+    def create_hold(self, actor: Actor, dest_id: str, *, proposal_id: int | None, reason: str = "") -> dict:
+        """보류 정책 제안(hold_destination, PC07)을 초안으로: 지금 판에서 그 목적지 status 를 suspended 로."""
+        proposed = with_hold(self._proposal_base(), dest_id)
+        return self.create(actor, proposed, reason=reason or f"경로 관제 보류 정책 제안 #{proposal_id}", origin="proposal", proposal_id=proposal_id)
 
     def approve(self, actor: Actor, draft_id: str) -> dict:
         self._ready(actor)

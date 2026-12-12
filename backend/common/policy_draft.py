@@ -11,6 +11,9 @@ control(초안 보관·차이·2인 승인, backend.control.policy_drafts)과 �
                        최종 내용의 해시다. 관리 PC 도구는 verify_for_signing 을 통과한 승인서만 받아 서명한다.
   차이                 이전 판과의 변경점. 목적지는 dest_id, 승인 모델은 model_id@해시 앞 12자, 핀은 dest_id, 릴레이는 relay_id 로
                        맞춰 비교하고 그 밖의 배열은 통째로 비교한다. 값은 짧게 줄인 JSON 문자열(원문·열쇠는 묶음에 없다).
+  경로 관제 제안       update_pin(PC03 핀 갱신), switch_relay(PC05 주 릴레이 전환, backend.common.relays.with_primary),
+                       hold_destination(PC07 보류 정책: 목적지 status 를 suspended 로 둔 판)을 지금 적재된 판에서 그 부분만 바꾼
+                       초안으로 만든다(FR-PTH-11). 모두 같은 2인 승인·관리 PC 서명을 거친다(GOV-POL-03).
 """
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import time
 from typing import Any
 
 from .canonical import hash_obj
+from . import relays as relay_rules
 from .policy import (APPROVAL_TYP, APPROVAL_VERSION, BUNDLE_TYP, BUNDLE_VERSION, PROVENANCE_FIELDS, PolicyError, draft_content,
                      missing_provenance, verify_approval_signature)
 from .schema import check as schema_check
@@ -61,6 +65,12 @@ def validate_proposed(proposed: dict) -> None:
         raise DraftError("bad_draft", "채우지 않은 자리표시자(provision)가 있다")
     if terminals["report_interval_seconds"] >= terminals["heartbeat_ttl_seconds"]:
         raise DraftError("bad_draft", "단말 보고 주기는 heartbeat 시한보다 짧아야 한다")
+    try:
+        relay_rules.validate_relays(proposed["transport"])
+    except relay_rules.RelayError as exc:
+        raise DraftError("relays", str(exc)) from exc
+    if not isinstance(proposed.get("risk_thresholds"), dict):
+        raise DraftError("bad_draft", "위험 규칙 임계 칸(risk_thresholds)이 없다")
     for d in proposed["destinations"]:
         kids = d.get("approved_node_kids", [])
         if len(set(kids)) != len(kids):
@@ -218,6 +228,35 @@ def with_pins(proposed: dict, pins: list[tuple[str, int, str]]) -> dict:
         out["policy_version"] = f"{version}-pin{int(key_id)}"
     if len(out["policy_version"]) > POLICY_VERSION_MAX:
         raise DraftError("bad_draft", "policy_version 이 너무 길다")
+    return out
+
+
+def _suffix(version: str, tag: str) -> str:
+    """판 이름 끝의 같은 표식(-<tag>)을 한 번만 붙인다."""
+    out = version if version.endswith(f"-{tag}") else f"{version}-{tag}"
+    if len(out) > POLICY_VERSION_MAX:
+        raise DraftError("bad_draft", "policy_version 이 너무 길다")
+    return out
+
+
+def with_relay(proposed: dict, to_relay: str) -> dict:
+    """주 릴레이를 바꾼 새 초안 내용(PC05 전환 제안 switch_relay, FR-PTH-08). 전환 대상 규칙(IF-NET-05)을 어기면 DraftError."""
+    try:
+        return relay_rules.with_primary(proposed, to_relay)
+    except relay_rules.RelayError as exc:
+        raise DraftError("relay", str(exc), 409) from exc
+
+
+def with_hold(proposed: dict, dest_id: str) -> dict:
+    """목적지를 정지(suspended)로 둔 보류 정책 초안(PC07 증거 위반 비율 제안). 다시 여는 것은 재개 절차(GOV-POL-03)."""
+    out = json.loads(json.dumps(proposed))
+    rows = [d for d in out["destinations"] if d["dest_id"] == dest_id]
+    if len(rows) != 1:
+        raise DraftError("hold", f"정책에 없는 목적지: {dest_id}")
+    if rows[0]["status"] == "suspended":
+        raise DraftError("hold", f"{dest_id} 은 이미 정책에서 정지다", 409)
+    rows[0]["status"] = "suspended"
+    out["policy_version"] = _suffix(out["policy_version"], "hold")
     return out
 
 

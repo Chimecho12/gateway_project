@@ -20,7 +20,7 @@
 |---|---|---|---|
 | GET | `/admin/policy`(`/v1/policy`) | admin | 정책 판·발행 번호·묶음 판, 범위표 판·해시, 묶음 해시, 서명 키, 2인 승인서 요약, 전송 정책, 실험 정책, 자동 규칙, 목적지(등급 상한, 상태, 승인 노드 키·모델 해시와 근거), 적재 상태(`loader`: 거부 수, 마지막 거부) |
 | GET | `/admin/policy/draft-template` | admin | 지금 적재된 판의 초안 내용(발행 번호·승인서·서명 뺀 것) |
-| GET·POST | `/admin/policy/drafts` | admin | 초안 목록 / 초안 만들기 `{"proposed", "reason", "origin"}` 또는 경로 관제 핀 갱신 제안에서 `{"from_proposal": N}` → 201 |
+| GET·POST | `/admin/policy/drafts` | admin | 초안 목록 / 초안 만들기 `{"proposed", "reason", "origin"}` 또는 경로 관제 제안(핀 갱신 PC03·릴레이 전환 PC05·목적지 보류 PC07, 반영 안 된 것만)에서 `{"from_proposal": N}` → 201(모르는 종류·반영된 제안 409) |
 | GET | `/admin/policy/drafts/{id}` | admin | 초안 요약·내용·승인서(관리 PC 도구가 받아 서명) |
 | POST | `/admin/policy/drafts/{id}/approve`, `/reject` | admin | 승인(작성자와 다른 계정만, 403 `GOV-POL-01`, 바탕 판이 바뀌면 409 `stale`) / 거절 |
 | GET | `/admin/policy/versions?issue=N\|at=시각\|policy_version=V` | admin | 적재한 판 이력, 그 판의 서명 묶음 그대로(GOV-POL-02) |
@@ -32,7 +32,7 @@
 | POST | `/v1/approvals/{id}/approve` | admin | 승인(작성자와 다른 계정만). 403 `GOV-POL-01`, 409 정책 판 바뀜 |
 | POST | `/v1/approvals/{id}/reject` | admin | 거부 |
 | GET | `/v1/verdicts`, `/v1/verdicts/{request_ref}` | admin | core 판정 기록 중계(원문 없음) |
-| GET | `/v1/pathmon/{flow,requests,ohttp,rules,actions,alerts}`, `/v1/pathmon/requests/{ref}` | admin | pathmon 읽기 중계 |
+| GET | `/v1/pathmon/{flow,requests,ohttp,rules,actions,alerts,conditions}`, `/v1/pathmon/requests/{ref}` | admin | pathmon 읽기 중계 |
 | POST | `/v1/observations` | admin | 시험 관측 올리기 `{"records": [...]}`(호스트 수집기) |
 | GET | `/v1/observations?observer=relay` | admin | 시험 관측 보기(배너, resource `test-observations`) |
 | GET | `/admin/terminals`(`/v1/terminals`) | admin | 단말 상태 목록(FR-OPS-01, FR-ICN-01): 등록부의 단말마다 core 와 같은 판단(허용·미확인·시한 초과·격리)과 이유, 마지막 보고, 규칙 해시 일치, 자체 점검, 서명 정책 terminals 칸. 단말 참조값만(원값·인증서 지문 없음). 열람은 조작 기록 `terminal_view` |

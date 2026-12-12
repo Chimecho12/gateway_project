@@ -2,6 +2,7 @@
 
 호스트 수집기(lab/tools/collect_observations.py)가 relay·node 의 기록을 읽어 올린다. 받을 때 v2 필드만 남기고
 본문·필드 값은 받지 않는다(해시와 이름만). 모든 응답에 "실제 운영에서는 볼 수 없음" 배너를 붙인다.
+릴레이 관측자 이름은 별칭을 맞춘다(예전 relay-lab-1 기록은 relay-a 로, backend.common.relays). 릴레이 A·B 는 따로 센다.
 """
 from __future__ import annotations
 
@@ -10,6 +11,7 @@ import threading
 from collections import Counter, deque
 from pathlib import Path
 
+from backend.common import relays as relay_rules
 from backend.common.observation import BANNER, OBS_VERSION
 
 FIELDS = {
@@ -30,6 +32,8 @@ def clean(rec: object) -> dict | None:
     if len(out["body_sha256"]) != 64 or not all(isinstance(f, str) and len(f) <= 64 for f in out["inst_fields"] + out["inst_fields_prev"]):
         return None
     out["observer_id"] = out["observer_id"][:40]
+    if out["observer"] == "relay":
+        out["observer_id"] = relay_rules.canonical(out["observer_id"])
     out["endpoint"] = out["endpoint"][:40]
     out["content_type"] = out["content_type"][:80] if out["content_type"] else None
     return out

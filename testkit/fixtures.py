@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -17,6 +18,7 @@ from backend.common.grade import Grade
 from backend.common.oidc import EXPERIMENTER_ROLE
 from backend.common.policy import PolicyBundle, load_bundle, scope_digest, sign_bundle
 from backend.common.refs import InstitutionRefs
+from backend.common.relays import DEFAULT_THRESHOLDS
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing, SigningKey, sign_object
 from backend.common.terminal_state import profile_digest
@@ -180,7 +182,7 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
 
     return {
         "typ": "n2sf-policy-bundle",
-        "bundle_version": "7",
+        "bundle_version": "8",
         "issue": 1,
         "policy_version": "p-2026-12-04-test-1",
         "scope_version": SCOPE_VERSION,
@@ -189,7 +191,8 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
                       "profile": {"profile_id": "TP-LAB-1", "rules_sha256": profile_digest()}},
         "transport": {
             "mode": mode,
-            "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
+            "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "primary"},
+                       {"relay_id": "relay-test-2", "operator": "중계 사업자 B(시험)", "role": "backup"}],
             "key_pins": [{"dest_id": "ext-ai", "key_id": 1, "config_sha256": TEST_KEY_CONFIG_SHA256}],
             "padding": {"enabled": False, "bucket_bytes": 1024},
             "unencapsulated_response": "discard",
@@ -207,6 +210,7 @@ def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH
                 "node_provenance": {"NODE-INT-01": _prov("시험 내부 노드 증거 키")},
             },
         ],
+        "risk_thresholds": json.loads(json.dumps(DEFAULT_THRESHOLDS)),
         "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},
         "experiments": {"ohttp_only": ohttp_only, "current_certificate": current_certificate, "api_key_in_capsule": api_key_in_capsule},
     }

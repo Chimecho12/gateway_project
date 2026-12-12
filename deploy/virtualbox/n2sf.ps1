@@ -9,7 +9,8 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
 사용: powershell -ExecutionPolicy Bypass -File deploy\virtualbox\n2sf.ps1 <명령> [인자] [-Config <파일>]
   (-Config 를 주지 않으면 환경 변수 N2SF_CONFIG, 그것도 없으면 deploy\virtualbox\n2sf.config.json)
   doctor            준비물 점검(무엇이 빠졌는지 알려 줌)
-  vm-prepare        실제 VM 만: node 메모리(설정 model 이 gpt2 면 2048MB, gemma3 면 3072MB), gw 관리망(host-only) 어댑터, 다섯 VM 켜기(headless)
+  vm-prepare        실제 VM 만: VM 메모리 시작값(gw 5120·term1 1536·term2 768·relay 768·node 2048MB, gemma3 면 node 3072MB),
+                    gw 관리망(host-only) 어댑터, 다섯 VM 켜기(headless)
   build [-Force]    이미지·가중치·VM 별 묶음(dist\vm-bundles\<역할>\)과 관리 PC 폴더(dist\pc-state\)
   push [VM ...]     묶음을 VM 으로 복사하고 VM 안에서 설치(옛 실습 보존, 이전 배포 한 세대 보관)
   recover <VM> [-Unlock]   미완 설치 폴더 복구(-Unlock: 다른 push 가 끝났음을 확인한 뒤 남은 잠금 해제)
@@ -22,8 +23,11 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   token [-Hours N] [-Clip]   단말 화면 토큰을 term1 에, 관리자 A·B 토큰을 파일로(-Clip: 클립보드에 하나씩)
   ui [-Stop] [-NoBrowser] [-Hidden]   단말 화면 전달(SSH 유닉스 소켓 전달)과 브라우저
   attack <R01|R02|R03|R04|C03|C04|C05|C07|off|status>
-  send <R01|...|OK|APV>   화면 없이 term1 에서 시험 요청 한 건(기대 판정 확인. 화면이 기본, 이것은 예비)
-  observe <relay|node> [clear]
+  send <R01|...|OK|APV|NET>   화면 없이 term1 에서 시험 요청 한 건(기대 판정 확인. 화면이 기본, 이것은 예비)
+  observe <relay|relay_b|node> [clear]   relay 는 릴레이 A, relay_b 는 릴레이 B
+  relay <status|stop|start|switch> [a|b]   릴레이 A·B(FR-LAB-08·FR-PTH-08): status 관제의 릴레이 상태·PC05 전환 제안,
+                    stop·start 는 relay VM 실험자 콘솔로 그 릴레이 멈춤(drop)·되돌림, switch 는 PC05 전환 제안을 관리자 A 초안 →
+                    관리자 B 승인(시험용 자동) → PC 서명 → gw 로(자동 전환 없음, GOV-POL-03)
   path2 <on|off>    경로 ② 실험(OHTTP 단독 정책 + node 확인서 없는 요청 처리)
   policy-draft [판 ...]    관리자 A 로 정책 초안만 만든다(기본 판 + 주어진 판). 승인은 관리 대시보드에서 관리자 B 가 한다
   policy-sign <초안 번호>   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인·서명해 gw 로 보낸다
@@ -40,7 +44,8 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|risk|admin|policy|terminals> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안)
+  open <term|live|flow|risk|conditions|admin|policy|terminals> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
+                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안)
 정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)은
 관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
@@ -490,6 +495,13 @@ function Node-MemoryNeed {
   $cfgMb = [int](Get-Opt $Cfg.vbox "node_memory_mb" 0)
   return [Math]::Max($byModel, $cfgMb)
 }
+function Vm-MemoryNeed([string]$vm) {
+  # VM 메모리 시작값(MB, NFR-ENV-08: 16GB 호스트 합계 10240MB). 설정 vbox.memory_mb 의 값, node 는 모델 기준(Node-MemoryNeed)보다 작지 않게
+  $base = @{ "gw" = 5120; "term1" = 1536; "term2" = 768; "relay" = 768; "node" = 2048 }
+  $mb = [int](Get-Opt $Cfg.vbox.memory_mb $vm $base[$vm])
+  if ($vm -eq "node") { $mb = [Math]::Max($mb, (Node-MemoryNeed)) }
+  return $mb
+}
 function Find-HfToken {
   # Hugging Face 토큰이 어디 있는지만 돌려준다(값은 읽지 않는다): "env" | 파일 경로 | ""
   if ($env:HF_TOKEN) { return "env" }
@@ -562,6 +574,11 @@ function Cmd-Doctor {
         $mem = [int]$Matches[1]
         if ($mem -ge $need) { Ok "node 메모리 ${mem}MB (모델 $Model)" } else { Bad "node 메모리 ${mem}MB (모델 $Model 은 ${need}MB 필요. vm-prepare)" }
       }
+      foreach ($vm in @("gw", "term1", "term2", "relay")) {
+        $info = & $vbm showvminfo $Cfg.vms.$vm.vbox --machinereadable 2>$null | Out-String
+        $want = Vm-MemoryNeed $vm
+        if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -ne $want) { Warn "$vm 메모리 $($Matches[1])MB(시작값 ${want}MB 와 다름. vm-prepare 가 맞춘다)" }
+      }
       $info = & $vbm showvminfo $Cfg.vms.gw.vbox --machinereadable 2>$null | Out-String
       if ($info -match '(?m)^nic4="hostonly"') { Ok "gw 관리망 어댑터(host-only, 4번)" } else { Bad "gw 에 관리망 어댑터가 없다(vm-prepare)" }
     }
@@ -633,15 +650,16 @@ function Cmd-VmPrepare {
     Say "  $name 이 꺼지지 않았다. VM 안에서 sudo poweroff 뒤 다시 실행한다"
     return $false
   }
-  Step "node 메모리(${need}MB, 모델 $Model)"
-  $node = $Cfg.vms.node.vbox
-  $info = & $vbm showvminfo $node --machinereadable 2>$null | Out-String
-  if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -ge $need) { Ok "$node 메모리 $($Matches[1])MB(건너뜀)" }
-  else {
-    if (-not (Power-Off $node)) { return 1 }
-    & $vbm modifyvm $node "--memory=$need" 2>&1 | Out-Host
-    if ($LASTEXITCODE -ne 0) { Die "$node 메모리를 바꾸지 못했다" }
-    Ok "$node 메모리 ${need}MB"
+  Step "VM 메모리 시작값(NFR-ENV-08, 첫 기동 뒤 실측해 설정 vbox.memory_mb 로 조정. node 는 모델 $Model 기준 ${need}MB 이상)"
+  foreach ($vm in $VmOrder) {
+    $name = $Cfg.vms.$vm.vbox
+    $want = Vm-MemoryNeed $vm
+    $info = & $vbm showvminfo $name --machinereadable 2>$null | Out-String
+    if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -eq $want) { Ok "$name 메모리 $($Matches[1])MB(건너뜀)"; continue }
+    if (-not (Power-Off $name)) { return 1 }
+    & $vbm modifyvm $name "--memory=$want" 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) { Die "$name 메모리를 바꾸지 못했다" }
+    Ok "$name 메모리 ${want}MB"
   }
   Step "gw 관리망 어댑터(host-only $hip)"
   $gw = $Cfg.vms.gw.vbox
@@ -896,14 +914,15 @@ function Cmd-Check {
   Step "term1 → core 단말 수신·에이전트 수신, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
   Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
     "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
-    "10.20.1.20" = @("릴레이", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false);
+    "10.20.1.20" = @("릴레이 A", $false); "10.20.1.21" = @("릴레이 B", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false);
     "10.10.1.22" = @("term2 직접 연결(단말 간 차단, E04)", $false) })
   Step "term2 → core 단말 수신·에이전트 수신, 단말 간 차단(term2 의 단말 컨테이너에서)"
   Check-Probe "term2" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
     "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.10.1.21" = @("term1 직접 연결(단말 간 차단, E04)", $false) })
-  Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 → 외부 AI 노드)"
-  Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이", $true) })
-  Check-Probe "relay" "relay" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 → 외부 AI 노드", $true) })
+  Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 A·B → 외부 AI 노드)"
+  Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이 A", $true); "10.20.1.21:8082" = @("gw 송신부 → 릴레이 B", $true) })
+  Check-Probe "relay" "relay" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 A → 외부 AI 노드", $true) })
+  Check-Probe "relay" "relay_b" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 B → 외부 AI 노드", $true) })
   Say ""
   if ($script:Problems -eq 0) { Say "check: 정상"; return 0 }
   Say "check: 문제 $($script:Problems)건"
@@ -1045,7 +1064,8 @@ function Cmd-Attack {
   }
   if ($what -eq "OFF") {
     $a = Set-Mode "relay" "normal"; $b = Set-Mode "node" "normal"
-    Say "공격 훅을 모두 껐다(relay·node normal)"
+    Invoke-Vm "relay" "$VmSh ctl relay_b mode normal" -Quiet | Out-Null
+    Say "공격 훅을 모두 껐다(relay·relay_b·node normal)"
     if ($a -ne 0 -or $b -ne 0) { return 1 }
     return 0
   }
@@ -1063,8 +1083,8 @@ function Cmd-Attack {
 
 function Cmd-Send {
   # 화면 없이 term1 의 단말 컨테이너에서 시험 요청 한 건(lab.terminal.attack send). 기대 판정과 같으면 종료 코드 0
-  $ids = @("R01", "R02", "R03", "R04", "C06", "C07", "APV", "OK")
-  if ($Rest.Count -lt 1 -or $ids -notcontains $Rest[0].ToUpper()) { Die "사용: send <$($ids -join '|')> (OK=정상 요청 PASS 기대, APV=정지된 목적지로 정상 요청 BLOCK 기대)" 2 }
+  $ids = @("R01", "R02", "R03", "R04", "C06", "C07", "APV", "OK", "NET")
+  if ($Rest.Count -lt 1 -or $ids -notcontains $Rest[0].ToUpper()) { Die "사용: send <$($ids -join '|')> (OK=정상 요청 PASS 기대, APV=정지된 목적지로 정상 요청 BLOCK 기대, NET=주 릴레이가 멈춘 동안 T-NET 기대)" 2 }
   Need-Docker; Need-PcState
   $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "600"))
   if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
@@ -1075,12 +1095,13 @@ function Cmd-Send {
 }
 
 function Cmd-Observe {
-  if ($Rest.Count -lt 1 -or @("relay", "node") -notcontains $Rest[0]) { Die "사용: observe <relay|node> [clear]" 2 }
+  if ($Rest.Count -lt 1 -or @("relay", "relay_b", "node") -notcontains $Rest[0]) { Die "사용: observe <relay|relay_b|node> [clear]" 2 }
+  $vm = $Rest[0]; if ($vm -eq "relay_b") { $vm = "relay" }  # 릴레이 B 도 relay VM 에 있다
   if ($Rest.Count -gt 1 -and $Rest[1] -eq "clear") {
-    $rc = Invoke-Vm $Rest[0] "$VmSh ctl $($Rest[0]) clear"
+    $rc = Invoke-Vm $vm "$VmSh ctl $($Rest[0]) clear"
     return $rc
   }
-  $out = @(Get-VmOutput $Rest[0] "$VmSh observe $($Rest[0]) 20")
+  $out = @(Get-VmOutput $vm "$VmSh observe $($Rest[0]) 20")
   $rc = $script:LastRc
   foreach ($l in $out) { if ($l -notlike "N2SF-OBSERVE *") { Say "  $l" } }
   return $rc
@@ -1100,6 +1121,69 @@ function Cmd-Path2 {
   $a = Invoke-Vm "node" "$VmSh ctl node uncertified off"
   $b = Send-Policy @()
   if ($a -ne 0 -or $b -ne 0) { return 1 }
+  return 0
+}
+
+function Cmd-Relay {
+  # 릴레이 A·B(FR-LAB-08·FR-PTH-08, GOV-POL-03). 주 릴레이를 바꾸는 것은 여는 방향이라 경로 관제는 제안만 만들고, 바꾸려면
+  # 관리자 A 가 그 제안을 control 초안으로 불러오고 관리자 B 가 승인한 뒤 PC 가 승인서 확인·서명해 gw 로 보낸다(자동 전환 없음)
+  $usage = "사용: relay <status|stop|start|switch> [a|b]  (stop·start: relay VM 의 그 릴레이 멈춤(drop)·되돌림, switch: PC05 전환 제안 → 2인 승인 → PC 서명)"
+  if ($Rest.Count -lt 1 -or @("status", "stop", "start", "switch") -notcontains $Rest[0].ToLower()) { Die $usage 2 }
+  $what = $Rest[0].ToLower()
+  $which = "a"; if ($Rest.Count -gt 1) { $which = $Rest[1].ToLower() }
+  if (@("a", "b") -notcontains $which) { Die $usage 2 }
+  $svc = "relay"; if ($which -eq "b") { $svc = "relay_b" }
+  $rid = "relay-$which"
+  if ($what -eq "stop" -or $what -eq "start") {
+    $mode = "drop"; if ($what -eq "start") { $mode = "normal" }
+    $rc = Invoke-Vm "relay" "$VmSh ctl $svc mode $mode"
+    if ($rc -ne 0) { Bad "릴레이 $($which.ToUpper())($svc) 를 바꾸지 못했다"; return $rc }
+    if ($mode -eq "drop") { Ok "릴레이 $($which.ToUpper()) 멈춤(drop). 주 릴레이면 다음 요청은 T-NET(예비로 스스로 바꾸지 않는다)" }
+    else { Ok "릴레이 $($which.ToUpper()) 되돌림(normal)" }
+    return 0
+  }
+  Need-Docker
+  if ($what -eq "status") {
+    $t = Get-Tokens "admin" 300
+    $flow = Invoke-Api "GET" "/admin/pathmon/flow" $t.admin
+    $acts = Invoke-Api "GET" "/admin/pathmon/actions" $t.admin
+    $t = $null
+    if ($flow.status -ne 200 -or $acts.status -ne 200) { Bad "control 에서 경로 관제를 읽지 못했다: $($flow.status) $($acts.status)"; return 3 }
+    Say "운영 중 정책 $($flow.data.policy_version): 주 릴레이 $($flow.data.primary_relay)"
+    foreach ($r in $flow.data.relays) {
+      $w = $r.window
+      Say ("  {0} 역할 {1} 운영 주체 {2} PC05 {3} (최근 {4}초 표본 {5}, 오류 {6}, p95 {7}ms, 비캡슐 {8})" -f $r.relay_id, $r.role, $r.operator, $r.pc05, $w.window_s, $w.samples, $w.errors, $w.p95_ms, $w.unencapsulated)
+    }
+    $props = @($acts.data.proposals | Where-Object { $_.kind -eq "switch_relay" })
+    if ($props.Count -eq 0) { Say "  릴레이 전환 제안: 없음" }
+    foreach ($p in $props) {
+      $state = "대기"; if ($p.applied) { $state = "반영됨($($p.applied_in))" }
+      Say "  전환 제안 #$($p.proposal_id) $($p.rule_id): $($p.detail.from_relay) → $($p.detail.to_relay)(운영 주체 $($p.detail.to_operator)) $state"
+    }
+    return 0
+  }
+  # switch: 경로 관제의 전환 제안(대기) → control 초안(관리자 A) → 승인(관리자 B) → PC 확인·서명 → gw
+  $t = Get-Tokens "admin-author,admin" 600
+  $ta = $t.'admin-author'; $tb = $t.admin
+  $t = $null
+  $acts = Invoke-Api "GET" "/admin/pathmon/actions" $tb
+  if ($acts.status -ne 200) { Bad "control 에서 경로 관제 제안을 읽지 못했다: $($acts.status)"; return 3 }
+  $props = @($acts.data.proposals | Where-Object { $_.kind -eq "switch_relay" -and -not $_.applied -and $_.detail.to_relay -eq $rid })
+  if ($props.Count -eq 0) { Bad "$rid 로 바꾸자는 PC05 전환 제안이 없다(주 릴레이 이상이 먼저 관제에 잡혀야 한다. relay status)"; return 3 }
+  $propId = [int](@($props | Sort-Object { [int]$_.proposal_id })[-1].proposal_id)
+  Step "PC05 전환 제안 #$propId → 정책 초안(관리자 A)"
+  $r = Invoke-Api "POST" "/admin/policy/drafts" $ta @{ from_proposal = $propId; reason = "PC05 릴레이 전환(n2sf.ps1 relay switch)" }
+  $ta = $null
+  if ($r.status -ne 201) { Bad "control 이 전환 초안을 받지 않았다: $($r.status) $($r.text)"; return 3 }
+  $id = "$($r.data.draft.draft_id)"
+  Say "  정책 초안 ${id}: $($r.data.draft.policy_version)"
+  $r = Invoke-Api "POST" "/admin/policy/drafts/$id/approve" $tb
+  $tb = $null
+  if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  $rc = Send-ApprovedPolicy $id
+  if ($rc -ne 0) { return $rc }
+  Ok "주 릴레이 $rid 판을 서명해 gw 로 보냈다(다음 요청부터 $rid 경유)"
   return 0
 }
 
@@ -1173,9 +1257,10 @@ function Cmd-Wait {
 
 function Cmd-Reset {
   Need-Docker
-  Step "공격 끄기"
+  Step "공격 끄기(릴레이 A·B, node)"
   Set-Mode "relay" "normal" | Out-Null; Set-Mode "node" "normal" | Out-Null
-  Step "경로 ② 끄기(기본 정책)"
+  Invoke-Vm "relay" "$VmSh ctl relay_b mode normal" -Quiet | Out-Null
+  Step "경로 ② 끄기, 기본 정책(주 릴레이 relay-a)"
   Invoke-Vm "node" "$VmSh ctl node uncertified off" | Out-Null
   Send-Policy @() | Out-Null
   Step "정지 상태 확인"
@@ -1334,7 +1419,8 @@ function Cmd-Model {
 
 function Cmd-Open {
   # 시연 화면을 기본 브라우저의 새 탭으로 연다(주소는 설정의 control_url·ui_port 에서. 실제 VM 과 리허설 모의가 같은 명령)
-  $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "risk" = "$ControlUrl/ui/pathctl/#/risk";
+  $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "flow" = "$ControlUrl/ui/pathctl/#/flow";
+                       "risk" = "$ControlUrl/ui/pathctl/#/risk"; "conditions" = "$ControlUrl/ui/pathctl/#/conditions";
                        "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy";
                        "terminals" = "$ControlUrl/ui/admin/#/terminals" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
@@ -1396,6 +1482,7 @@ try {
     "send" { $code = Cmd-Send }
     "observe" { $code = Cmd-Observe }
     "path2" { $code = Cmd-Path2 }
+    "relay" { $code = Cmd-Relay }
     "policy-draft" { $code = Cmd-PolicyDraft }
     "policy-sign" { $code = Cmd-PolicySign }
     "terminal" { $code = Cmd-Terminal }

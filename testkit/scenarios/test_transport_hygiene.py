@@ -88,7 +88,6 @@ def egress(monkeypatch):
         return load_bundle(sign_bundle(w.policy_key, src), ring)
 
     first = bundle()
-    monkeypatch.setattr(egress_app, "RELAY_ID", "relay-test-1")
     monkeypatch.setattr(egress_app, "_parts", {"key_config": keys.current_config(), "key_config_sha256": sha256_hex(keys.current_config()),
                                                "core_key": secrets.token_bytes(32), "boundary_ring": w.boundary_ring, "posting": {},
                                                "watch": BundleWatcher(None, KeyRing(), first)})

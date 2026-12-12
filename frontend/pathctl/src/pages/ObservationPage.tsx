@@ -2,6 +2,7 @@
 // 릴레이와 노드가 본 것을 나란히 보이고, 릴레이 관측 바이트 수를 경로별로 비교하고, 경로를 바꾸면 같은 공격의 판정이 어떻게 바뀌는지 보인다.
 // 2×2 결과판은 발표 전 축소판(AT01 H 대 O0, N = 2)과 경로 ③ 의 확인서 구성 O1(현행 확인서) 대 O2(외부용 확인서)를 채운다.
 // O01 표는 관측 기준 2판으로 판정하고, 같은 기록을 1판으로 센 값을 '이전 기준' 열에 나란히 보인다.
+// 릴레이 A·B(FR-LAB-08)는 관측자 이름(relay-a·relay-b)으로 따로 센다. 예전 이름 relay-lab-1 은 control 이 relay-a 로 맞춰 받는다.
 import type { ReactNode } from "react";
 import { useToken } from "../../../shared/auth";
 import { LaterBanner, ObservationBanner } from "../../../shared/components/Banner";
@@ -60,6 +61,13 @@ export function relayBytesByPath(records: readonly ObservationRecord[]): BytesRo
     .sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** 릴레이 관측자 이름(relay-a 먼저, 기록에 나온 순서). 기록이 없어도 relay-a 한 줄은 보인다. */
+export function relayObservers(data: ObservationsView): string[] {
+  const ids = new Set<string>(["relay-a"]);
+  for (const r of data.records) if (r.observer === "relay") ids.add(r.observer_id);
+  return [...ids].sort();
+}
+
 function SideBySide({ data }: { data: ObservationsView }) {
   const relay = data.records.filter((r) => r.observer === "relay").slice(-12).reverse();
   const node = data.records.filter((r) => r.observer === "node").slice(-12).reverse();
@@ -72,13 +80,18 @@ function SideBySide({ data }: { data: ObservationsView }) {
     <div className="grid-2" data-testid="side-by-side">
       <div className="card">
         <h2>릴레이가 본 것</h2>
-        <p className="small">{summary("relay-lab-1")}</p>
+        {relayObservers(data).map((id) => (
+          <p className="small" key={id}>
+            <strong>{id}</strong> {summary(id)}
+          </p>
+        ))}
         <DataTable<ObservationRecord>
           rows={relay}
           rowKey={(r) => `${r.ts}-${r.body_sha256}`}
           empty="릴레이 관측 기록 없음"
           columns={[
             { key: "t", header: "시각", render: (r) => fmtTime(r.ts) },
+            { key: "o", header: "릴레이", render: (r) => r.observer_id },
             { key: "p", header: "경로", render: (r) => PATH_LABEL[r.path] ?? r.path },
             { key: "c", header: "Content-Type", render: (r) => <span className="mono small">{r.content_type ?? "-"}</span> },
             { key: "b", header: "바이트", render: (r) => r.bytes },

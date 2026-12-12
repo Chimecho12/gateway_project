@@ -57,7 +57,7 @@ def test_ct01_schema_versions_are_published():
     assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
     assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "7" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D4: 단말 상태 칸
+    assert v["policy_bundle"] == "8" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D6: 릴레이 A·B, 위험 규칙 임계
     assert v["terminal_report"] == "1" and v["terminal_record"] == "2"  # D4: 에이전트 보고, 단말 상태 등록부(D5 판 2: 적용한 단말 정책·프로필)
     assert v["terminal_policy"] == "1" and v["terminal_approval"] == "1" and v["terminal_draft"] == "1"  # D5: 서명 단말 정책·승인서·초안
     assert v["evidence_export"] == "1" and v["admin_audit_row"] == "1"  # D2: 증적 내보내기, 조작·조회 기록

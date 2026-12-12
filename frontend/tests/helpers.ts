@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { setToken } from "../shared/auth";
 import actions from "./fixtures/actions.json";
 import approvals from "./fixtures/approvals.json";
+import conditions from "./fixtures/conditions.json";
 import delivery from "./fixtures/delivery.json";
 import dlpScope from "./fixtures/dlp_scope.json";
 import experiments from "./fixtures/experiments.json";
@@ -24,6 +25,7 @@ import verdicts from "./fixtures/verdicts.json";
 export const FIXTURES = {
   actions,
   approvals,
+  conditions,
   delivery,
   dlpScope,
   experiments,
@@ -73,6 +75,7 @@ export function mockFetch(extra?: Handler): Call[] {
     "/v1/pathmon/delivery": delivery,
     "/v1/pathmon/rules": rules,
     "/v1/pathmon/actions": actions,
+    "/v1/pathmon/conditions": conditions,
     "/v1/approvals": approvals,
     "/v1/policy": policy,
     "/admin/policy": policy,

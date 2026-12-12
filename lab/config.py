@@ -13,6 +13,8 @@ STORE_LOCK_WAIT_SECONDS = os.environ.get("N2SF_STORE_LOCK_WAIT_SECONDS", "5")
 CORE_URL = os.environ.get("N2SF_CORE_URL", "http://gateway_core:8080")
 EGRESS_URL = os.environ.get("N2SF_EGRESS_URL", "http://gateway_egress:8081")
 RELAY_URL = os.environ.get("N2SF_RELAY_URL", "http://relay:8082")
+# 릴레이 A·B(FR-LAB-08): "relay-a=주소,relay-b=주소". egress 는 정책의 주 릴레이 주소를 여기서 찾는다. 비우면 RELAY_URL 하나(예전 구성)
+RELAY_URLS = os.environ.get("N2SF_RELAY_URLS", "")
 NODE_URL = os.environ.get("N2SF_NODE_URL", "http://node:8083")
 INTERNAL_NODE_URL = os.environ.get("N2SF_INTERNAL_NODE_URL", "http://node_int:8084")
 DLP_URL = os.environ.get("N2SF_DLP_URL", "http://dlp:8085")  # 경계 VM 내부망(zone_b) 전용
@@ -24,7 +26,7 @@ NODE_ACCEPT_UNCERTIFIED = os.environ.get("N2SF_NODE_ACCEPT_UNCERTIFIED", "0") ==
 SELF_URL = os.environ.get("N2SF_SELF_URL", "http://127.0.0.1:8080")
 HTTP_TIMEOUT = float(os.environ.get("N2SF_HTTP_TIMEOUT", "20"))
 OBS_DIR = os.environ.get("N2SF_OBS_DIR", "")  # 시험 관측 기록(JSONL) 폴더. 비우면 메모리에만(FR-PTH-10, 실제 운영에서는 볼 수 없음)
-OBSERVER_ID = os.environ.get("N2SF_OBSERVER_ID", "")  # 관측자 이름(relay-lab-1, node-ext 등). 비우면 역할 이름
+OBSERVER_ID = os.environ.get("N2SF_OBSERVER_ID", "")  # 관측자 이름(relay-a, relay-b, node-ext 등). 비우면 역할 이름
 # 서명된 묶음은 읽기 전용으로 붙이고, 공동으로 갱신하는 정지·재개 상태는 별도 폴더에 둔다.
 POLICY_LIVE_DIR = os.environ.get("N2SF_POLICY_LIVE_DIR", "")
 POLICY_STATUS_DIR = os.environ.get("N2SF_POLICY_STATUS_DIR", "")

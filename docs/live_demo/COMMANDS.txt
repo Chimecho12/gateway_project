@@ -238,7 +238,7 @@ ssh -i "$env:USERPROFILE\.ssh\id_ed25519_n2sf" -o IdentitiesOnly=yes -t -p $PORT
 
 
 # =====================================================================
-# [2-11] node 메모리(설정 model 이 gpt2 면 2048MB, gemma3 면 3072MB), gw 관리망 어댑터(host-only 192.168.60.1) 준비. 필요한 VM 만 잠깐 껐다 켠다
+# [2-11] VM 메모리 시작값(gw 5120·term1 1536·term2 768·relay 768·node 2048MB, gemma3 면 node 3072MB), gw 관리망 어댑터(host-only 192.168.60.1) 준비. 필요한 VM 만 잠깐 껐다 켠다
 # 실행 위치: [PC PowerShell(관리자)]  (관리망 어댑터를 새로 만들 때 관리자 권한이 필요하다)
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -595,9 +595,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [5-11] (예비) 화면 없이 시험 요청 한 건: OK(정상 → PASS), R01(공격 → BLOCK D-DRF), APV(정지 중 → BLOCK B-APV)
+# [5-11] (예비) 화면 없이 시험 요청 한 건: OK(정상 → PASS), R01(공격 → BLOCK D-DRF), APV(정지 중 → BLOCK B-APV), NET(주 릴레이 멈춤 중 → BLOCK T-NET)
 # 실행 위치: [PC PowerShell]
-# 바꿀 값: $SEND = OK, R01, APV 중 하나
+# 바꿀 값: $SEND = OK, R01, APV, NET 중 하나
 # =====================================================================
 $SEND = "OK"
 $REPO = "C:\n2sf\gateway_project"
@@ -686,6 +686,51 @@ $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal-sign $DRAFT
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 $FWPROF
+
+
+# =====================================================================
+# [5-19] (L8, 선택) 주 릴레이 A 멈추기(relay VM 실험자 콘솔) → 정상 질문 → T-NET(예비로 스스로 바꾸지 않음) → 관제 흐름도
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝나면 반드시 5-22 로 릴레이 A 를 되돌린다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay stop a
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send NET
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open flow
+
+
+# =====================================================================
+# [5-20] (L8, 선택) 릴레이 상태 보기: 주 릴레이, 릴레이별 PC05 창(표본·오류·p95·비캡슐), 전환 제안(대기·반영됨)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
+
+
+# =====================================================================
+# [5-21] (L8, 선택) 예비 릴레이 B 로 전환: PC05 제안 → 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → 정상 질문 PASS
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 두 사람이 직접 하는 길은 가이드 L8 의 5번(위험·통제 화면 → 정책 화면 → 5-13)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay switch b
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send OK
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
+
+
+# =====================================================================
+# [5-22] (L8 끝) 릴레이 A 되돌리기. 주 릴레이는 6-1(reset)의 기본 판이 relay-a 로 돌린다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay start a
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
 
 
 # =====================================================================

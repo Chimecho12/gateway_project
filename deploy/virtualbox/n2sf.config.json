@@ -21,6 +21,7 @@
   "vbox": {
     "manage": "C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe",
     "node_memory_mb": 2048,
+    "memory_mb": {"gw": 5120, "term1": 1536, "term2": 768, "relay": 768, "node": 2048},
     "hostonly_ip": "192.168.60.1",
     "hostonly_mask": "255.255.255.0"
   }

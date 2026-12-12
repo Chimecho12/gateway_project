@@ -4,11 +4,11 @@
 
 | VM | CPU/메모리 | 어댑터 | SSH(호스트) |
 |---|---|---|---|
-| n2sf-gw | 1 / 4096MB | NAT, n2sf-pub, n2sf-ext, host-only(n2sf-mgmt) | 127.0.0.1:2231 |
-| n2sf-term1 | 1 / 1024MB | NAT, n2sf-pub | 127.0.0.1:2232 |
-| n2sf-term2 | 1 / 1024MB | NAT, n2sf-pub | 127.0.0.1:2233 |
-| n2sf-relay | 1 / 1024MB | NAT, n2sf-ext, n2sf-cloud | 127.0.0.1:2234 |
-| n2sf-node | 1 / 1024MB | NAT, n2sf-cloud | 127.0.0.1:2235 |
+| n2sf-gw | 1 / 5120MB | NAT, n2sf-pub, n2sf-ext, host-only(n2sf-mgmt) | 127.0.0.1:2231 |
+| n2sf-term1 | 1 / 1536MB | NAT, n2sf-pub | 127.0.0.1:2232 |
+| n2sf-term2 | 1 / 768MB | NAT, n2sf-pub | 127.0.0.1:2233 |
+| n2sf-relay | 1 / 768MB | NAT, n2sf-ext, n2sf-cloud | 127.0.0.1:2234 |
+| n2sf-node | 1 / 2048MB | NAT, n2sf-cloud | 127.0.0.1:2235 |
 
 내부 네트워크 어댑터는 모두 무차별 모드 "모두 허용"(macvlan 이 NIC 하나에 MAC 여러 개를 쓴다). 관리망은 PC 192.168.60.1, control 192.168.60.10, 게이트웨이 표기 192.168.60.254(아무에게도 주지 않음).
 
@@ -63,7 +63,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `model` | gpt2 | gpt2 |
 | `vms.node.compose_extra` | 없음 | `deploy/vm/sim/rehearsal/node-threads.yml`(deploy/README.md 의 차이 표) |
 | `dist`, `run_dir` | `dist`, `.run\n2sf-pc` | `.run/vm_rehearsal/dist`, `.run/vm_rehearsal/pc` |
-| `vbox` | VBoxManage 경로, node 메모리 2048MB, host-only 192.168.60.1/24 | 없음(vm-prepare 건너뜀) |
+| `vbox` | VBoxManage 경로, node 메모리 2048MB, VM 메모리 시작값 `memory_mb`(gw 5120·term1 1536·term2 768·relay 768·node 2048, 합계 10240MB, NFR-ENV-08), host-only 192.168.60.1/24 | 없음(vm-prepare 건너뜀) |
 
 설정에는 비밀값을 넣지 않는다(열쇠는 경로만).
 
@@ -72,7 +72,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | 명령 | 하는 일 | 실패 때 |
 |---|---|---|
 | `doctor` | ssh·scp, Docker Desktop, 설정, 열쇠, PC 디스크, 화면 자산, 가중치. 실제 VM 이면 VBoxManage, VM 5대 존재·켜짐, node 메모리, gw 4번 어댑터. 다섯 VM 의 SSH·Docker·Compose·디스크·sudo 비밀번호 여부·sshd 소켓 전달, 열쇠 암호 여부, control 접속 | `[문제]` 줄마다 고칠 방법, 끝에 `doctor: 문제 N건`, 종료 1 |
-| `vm-prepare` | 실제 VM 만. node 메모리 2048MB, gw 4번 어댑터 host-only(주소 192.168.60.1 인 어댑터를 쓰거나 만들고 무차별 모드 모두 허용. create-vms.ps1 과 같은 방식), 다섯 대 headless 켜기. 이미 맞으면 `(건너뜀)` | 바꿀 VM 이 ACPI 종료로 120초 안에 꺼지지 않으면 멈추고 안내 |
+| `vm-prepare` | 실제 VM 만. 다섯 VM 메모리 시작값(설정 `vbox.memory_mb`, node 는 Gemma 3 면 3072MB), gw 4번 어댑터 host-only(주소 192.168.60.1 인 어댑터를 쓰거나 만들고 무차별 모드 모두 허용. create-vms.ps1 과 같은 방식), 다섯 대 headless 켜기. 이미 맞으면 `(건너뜀)` | 바꿀 VM 이 ACPI 종료로 120초 안에 꺼지지 않으면 멈추고 안내 |
 | `build [-Force]` | 화면 자산(없을 때만, node:22 컨테이너), 이미지 4종(`n2sf-lab`·`n2sf-terminal`·`n2sf-relay-test`·`n2sf-node`), GPT-2·distilgpt2 가중치(고정 리비전, 해시 확인, 없을 때만 받음), `docker save`(VM 마다 그 VM 이 쓰는 이미지만), 묶음. 묶음이 있으면 묻지 않고 `-Force` 일 때만 다시 만든다. 다시 만들면 provision 을 새로 해 열쇠가 모두 바뀌므로 다섯 VM 모두 `push` → `up` 한다 | 인터넷·Docker 필요. 해시가 다른 가중치는 넣지 않는다 |
 | `push [VM ...]` | 묶음을 VM 마다 새 전송 폴더에 동시에 복사(창 없이)하고, VM 마다 차례로 `install-bundle.sh` 실행. 끝나면 전송 폴더를 지운다 | `push: 실패 N 대(…먼저 recover, 그 뒤 push <VM>)` |
 | `recover <VM> [-Unlock]` | 미완 설치(`.n2sf-installing`, `.replacing`, 설치 상태 파일)를 `.failed-<시각>` 으로 보존하고 이전 폴더를 되돌린다. `-Unlock` 은 강제 종료로 남은 `.install-lock` 도 푼다. 다른 설치가 도는 중이면(커널 파일 잠금) 아무것도 바꾸지 않고 거부한다. PC 의 `install-bundle.sh` 를 표준 입력으로 보내 실행하므로 VM 셸에 들어가지 않는다 | `-Unlock` 없이 잠금이 남았으면 종료 1 과 안내 |
@@ -80,13 +80,14 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `up`, `down` | gw → relay → node → term1 → term2 순서로 건강해질 때까지 켬(VM 마다 걸린 초), 끌 때는 반대 순서 | `<vm> 이 건강해지지 않았다(logs <vm> 로 본다)` |
 | `status` | VM 별 서비스 상태·건강, node 모델(GPT-2 또는 모의 모델로 물러남), gw 운영 중 정책, term 소켓·토큰 파일, control, 전달 | 건강하지 않은 서비스가 있으면 종료 1 |
 | `logs <VM> [서비스] [-Tail N]` | `docker compose logs` | |
-| `check` | 다섯 VM 건강, PC → control, term1 → core 닿음, term1 → 송신부·릴레이·노드·관리망 막힘, gw 송신부 → 릴레이 닿음, 릴레이 → 노드 닿음 | `check: 문제 N건` |
+| `check` | 다섯 VM 건강, PC → control, term1 → core 닿음, term1 → 송신부·릴레이 A·B·노드·관리망 막힘, gw 송신부 → 릴레이 A·B 닿음, 릴레이 A·B → 노드 닿음 | `check: 문제 N건` |
 | `regress` | 22건(scripts/suite.sh 와 같은 순서). 정책 판은 PC 에서 서명해 gw 로 보낸다. 토큰은 PC 에서 30분짜리로 발급해 표준 입력으로만 넘긴다 | `합계: X 일치, Y 불일치`, 종료 1 |
 | `token [-Hours N] [-Clip]` | 사용자·실험자 토큰(기본 3시간)을 term1 `~/n2sf-lab/run/ui/token.json`(0640, 그룹은 SSH 사용자 그룹)에, 관리자 A(작성자)·B(승인자) 토큰을 `dist\pc-state\tokens\admin-{a,b}.txt`(현재 사용자만 읽기)에 쓴다. `-Clip` 은 하나씩 클립보드에 넣고 Enter 뒤 다음, 끝나면 비운다 | |
 | `ui [-Stop] [-NoBrowser] [-Hidden]` | term1 의 유닉스 소켓을 `ssh -N -L 127.0.0.1:<ui_port>:<소켓>` 으로 전달하는 창을 띄우고(최소화, `-Hidden` 은 숨김) 단말 화면과 관제 실시간 화면(`<control>/ui/pathctl/#/live`)을 연다. `-Stop` 은 pid 파일로 그 ssh 만 닫는다 | 포트를 다른 프로그램이 쓰면 거부. 소켓이 없으면 `status`, `logs term1 terminal_ui` 안내 |
 | `attack <ID>`, `attack off`, `attack status` | relay·node 컨테이너 안에서 `lab.tools.ctl` 로 훅을 켜고 끈다(경계 서비스는 외부 VM 을 제어하지 않는다). node: R01 model_swap, R02 stale_replay, R03 foreign_key, R04 skip_precheck, C07 swap_response. relay: C03 tamper_request, C04 tamper_response, C05 replay | |
 | `send <ID>` | 화면 없이 term1 에서 공격·정상 요청 한 건(`lab.terminal.attack send`)을 보내고 기대 판정과 대조(예비) | 기대와 다르면 종료 1 |
-| `observe relay\|node [clear]` | 중계자·노드가 본 것 요약(내용 형식, 읽을 수 있는 글자, 기관 식별 필드 수, 판단). `clear` 는 관측 비우기 | |
+| `observe relay\|relay_b\|node [clear]` | 중계자·노드가 본 것 요약(내용 형식, 읽을 수 있는 글자, 기관 식별 필드 수, 판단). `clear` 는 관측 비우기 | |
+| `relay status\|stop\|start\|switch [a\|b]` | 릴레이 A·B(FR-LAB-08·FR-PTH-08). `status` 는 control 의 경로 관제에서 주 릴레이·릴레이별 PC05 창(표본·오류·p95·비캡슐)·전환 제안을 본다. `stop`·`start` 는 relay VM 실험자 콘솔로 그 릴레이를 멈추거나(drop) 되돌린다. `switch` 는 대기 중인 PC05 전환 제안을 관리자 A 초안 → 관리자 B 승인 → PC 확인·서명 → gw 로 보낸다(자동 전환 없음, GOV-POL-03) | 제안이 없으면 종료 3 |
 | `path2 on\|off` | 경로 ② 실험: PC 에서 `ohttp_only` 정책을 서명해 gw 로 보내고 node 의 확인서 없는 요청 처리를 켠다. off 는 반대(기본 정책) | |
 | `wait <suspended\|active> [목적지]` | control 에서 목적지 상태가 바뀔 때까지 최대 60초 | 종료 1 |
 | `resume [목적지]` | 관리자 A(작성자) 재개 요청 → 관리자 B(다른 계정) 승인(control API, 토큰은 메모리에만). 화면이 기본이고 이것은 예비 | |
@@ -102,7 +103,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 ### 처음 한 번(실제 VM)
 
 1. 다섯 VM 이 이미 있어야 한다(위 '순서'. 사용자 n2sflab, 옛 실습 `~/n2sf-lab`, NAT SSH 127.0.0.1:2231~2235, gw·term 은 n2sf_guard 로 인터넷 막힘).
-2. `vm-prepare`: node 를 잠깐 꺼 메모리 2048MB, gw 를 잠깐 꺼 4번 어댑터를 host-only(192.168.60.1/24)로 붙인다. 어댑터를 새로 만들 때 Windows 가 권한을 물을 수 있다. gw 안에서는 netplan(`deploy/vm/common/60-n2sf.yaml`)이 `enp0s10` 을 주소 없이 올린다.
+2. `vm-prepare`: 메모리가 시작값과 다른 VM 을 잠깐 꺼 맞추고(gw 5120·term1 1536·term2 768·relay 768·node 2048MB), gw 를 잠깐 꺼 4번 어댑터를 host-only(192.168.60.1/24)로 붙인다. 어댑터를 새로 만들 때 Windows 가 권한을 물을 수 있다. gw 안에서는 netplan(`deploy/vm/common/60-n2sf.yaml`)이 `enp0s10` 을 주소 없이 올린다.
 3. [시연 가이드 2장](../../docs/live_demo/GUIDE.md#2장-vm-이-준비됐는지-확인하기)에 따라 암호 있는 시연 전용 SSH 열쇠를 만들고 ssh-agent 에 올린다. 다섯 VM 에 공개키를 등록하고 시연이 끝나면 가이드 6-8 에 따라 등록을 해제한다. 호스트 열쇠는 처음 접속 때 `known_hosts` 에 적는다(accept-new).
 4. sudo 비밀번호는 `push` 의 VM 안 설치에서만 묻는다: 상태 폴더 소유자를 컨테이너 사용자(uid 10001)로 맞추기, gw 는 옛 판정 기록 저장소(gocryptfs) 닫기와 `secure/sealed_audit` 만들기. 대화형 PowerShell 창에서 실행하면 VM 마다 그 자리에서 묻는다(`ssh -t`). 출력을 리디렉션해 창이 없으면 이유를 출력하고 종료 4. 비밀번호는 스크립트·설정에 두지 않는다.
 5. sshd: Ubuntu 기본은 유닉스 소켓 전달 허용이다. `AllowStreamLocalForwarding no|remote` 나 `DisableForwarding yes` 가 있으면 doctor·push 가 알리고 `ui` 를 쓸 수 없다.

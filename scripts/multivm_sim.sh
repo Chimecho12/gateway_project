@@ -9,6 +9,7 @@
 # 확인: VM 별 열쇠 배치(다른 VM 열쇠 없음, 단말 인증서 열쇠는 term 에만·서버 인증서 열쇠는 gw 에만·시험 CA 열쇠는 관리 PC 에만),
 #       마운트 출처, 망 격리 probe, 단말 사슬(term 의 모의 에이전트 → gw 업무망 에이전트 수신 보고, 그 수신에 관리 경로 없음), 모의 위 회귀 22건,
 #       단말 제어(D5: 단말 간 차단 E04 양방향, term-2 격리·해제 E01, term-1 규칙 삭제 → B-DEV → 다시 걸기 E02),
+#       릴레이 A·B(PC05: A 멈춤 → T-NET·전환 제안 대기 → 2인 승인·관리 PC 서명 → B 경유 PASS → A 되돌림),
 #       guard.nft 문법(nft -c -f)과 gw 호스트 모의(NET_ADMIN 컨테이너, deploy/vm/sim/guard.yml)에 실제 적용한 뒤 허용·금지 흐름 probe.
 # 사용: bash scripts/multivm_sim.sh   (비대화식. 끝나면 만든 프로젝트·망·상태를 모두 지운다. n2sf-nettools:local 이미지는 캐시로 남긴다)
 # 중단된 검증 정리: bash scripts/multivm_sim.sh --down
@@ -137,12 +138,14 @@ for f in "$WORK"/key_*; do [ "$(cat "$f")" = 0 ] || { echo "  다른 VM 의 열�
 step "컨테이너 안(/state)에 다른 VM·관리 PC 의 열쇠 없음($(ls "$WORK"/key_* | wc -l)개 컨테이너)" $kbad
 
 # 4) 망 격리(다중 VM 가이드 1-6): 단말은 core 만, 외부 쪽은 경계 내부(dlp·pathmon)·관리망에 닿지 않음
-TERM_ID=$(cid term terminal); RELAY_ID=$(cid relay relay); NODE_ID=$(cid node node)
+TERM_ID=$(cid term terminal); RELAY_ID=$(cid relay relay); RELAYB_ID=$(cid relay relay_b); NODE_ID=$(cid node node)
 DLP_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw dlp)")
 PM_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw pathmon)")
 echo "  gw 내부(zone_b): dlp $DLP_IP, pathmon $PM_IP"
-pm "$TERM_ID" "단말 → core·에이전트 수신만 닿음(egress·relay·node·control·dlp·pathmon 막힘)" 10.10.1.10:8088=닿음 10.10.1.12:8089=닿음 10.20.1.10=막힘 10.20.1.20=막힘 10.30.1.30=막힘 192.168.60.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
-pm "$RELAY_ID" "relay(외부 사업자) → core·dlp·pathmon·control 막힘" 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘" 192.168.60.10=막힘
+pm "$TERM_ID" "단말 → core·에이전트 수신만 닿음(egress·릴레이 A·B·node·control·dlp·pathmon 막힘)" 10.10.1.10:8088=닿음 10.10.1.12:8089=닿음 10.20.1.10=막힘 10.20.1.20=막힘 10.20.1.21=막힘 10.30.1.30=막힘 192.168.60.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
+pm "$RELAY_ID" "릴레이 A(외부 사업자) → core·dlp·pathmon·control 막힘" 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘" 192.168.60.10=막힘
+pm "$RELAYB_ID" "릴레이 B(다른 외부 사업자) → core·dlp·pathmon·control 막힘, 노드 닿음" 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘" 192.168.60.10=막힘 10.30.1.30:8083=닿음
+pm "$(cid gw gateway_egress)" "gw 송신부 → 릴레이 A·B 닿음(FR-LAB-08)" 10.20.1.20:8082=닿음 10.20.1.21:8082=닿음
 pm "$NODE_ID" "node(외부 AI) → egress·core·dlp·pathmon 막힘" 10.20.1.10=막힘 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
 # 단말 사슬(D4): term 의 모의 에이전트(terminal 망을 같이 씀)가 gw 업무망 에이전트 수신(10.10.1.12:8089, 단말 인증서)으로 보고했고,
 # 그 수신에는 관리 경로가 없다(관리 API 는 관리망 control 에만)
@@ -215,6 +218,24 @@ tsend_vm "$TERM_ID" DV03; step "E02: 규칙이 바뀐 term-1 → B-DEV" $?
 docker exec "$AGENT_ID" python -m lab.agent ctl resync --wait >/dev/null && docker exec "$AGENT_ID" python -m lab.agent wait --profile base --timeout 60 >/dev/null
 step "다시 걸기(ctl resync) → term-1 기준 프로필 재적용" $?
 tsend_vm "$TERM_ID" OK; step "E02 복구: term-1 정상 요청 → PASS" $?
+
+# 5c) 릴레이 A·B(FR-LAB-08·FR-PTH-08, GOV-POL-03): 주 릴레이 A 를 relay VM 실험자 콘솔로 멈추면 T-NET 이고(예비로 스스로 바꾸지 않음)
+#     경로 관제가 PC05 경보와 예비 B 전환 제안을 낸다. 제안을 관리망 control 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명 → gw 로
+#     실은 뒤에만 B 로 통과한다. 끝나면 A 를 되돌리고 기본 판(주 relay-a)으로
+POL() { N2SF_CONTROL_URL=http://127.0.0.1:18087 "$PY" -m lab.tools.policy "$@" --state "$WORK/master" --live "$WORK/vms/gw/policy_live"; }
+ATT() {  # 호스트(관리 PC)에서 control 로 관제 확인(관리자 토큰은 이 하위 셸에만)
+  ( eval "$("$PY" -m lab.tools.token env --issuer-state "$WORK/master/issuer" --ttl 120)"
+    N2SF_CONTROL_URL=http://127.0.0.1:18087 N2SF_ATTACK_RESULTS=- "$PY" -m lab.terminal.attack "$@" | grep -v '^N2SF-RESULT ' | sed 's/^/  /'
+    exit "${PIPESTATUS[0]}" )
+}
+docker exec "$RELAY_ID" python3 -m lab.tools.ctl relay mode drop >/dev/null; step "릴레이 A 멈춤(relay VM 실험자 콘솔, drop)" $?
+tsend_vm "$TERM_ID" NET; step "주 릴레이 A 가 멈춘 동안 정상 요청 → T-NET(예비로 스스로 바꾸지 않음)" $?
+ATT proposal switch_relay relay-b; step "PC05 전환 제안(relay-a → relay-b) 대기, 운영 중 주 릴레이 그대로" $?
+POL relay-proposal --to relay-b | sed 's/^/  /'
+step "전환 제안 → control 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명 → gw" "${PIPESTATUS[0]}"
+tsend_vm "$TERM_ID" SWB; step "릴레이 B 경유 정상 요청 → PASS" $?
+docker exec "$RELAY_ID" python3 -m lab.tools.ctl relay mode normal >/dev/null && POL apply default >/dev/null && tsend_vm "$TERM_ID" OK
+step "릴레이 A 되돌림 → 기본 판(주 relay-a) → 정상 요청 PASS" $?
 
 # 6) guard.nft: 문법 검사와 gw 호스트 모의(gwhost)에 실제 적용. 규칙 파일은 저장소의 것을 표준 입력으로 넘긴다
 wait "$GUARD_UP"; step "gw 호스트 모의(n2sf-sim-guard: gwhost·상대들) 기동" "$(cat "$WORK/up_guard.rc" 2>/dev/null || echo 1)"

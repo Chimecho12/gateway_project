@@ -340,7 +340,6 @@ def test_xc06b_egress_send_refuses_institution_signed_certificate(world, monkeyp
     d = _passed(world, "sess-xc06-0101")
     x = _issuer(world).for_external_node(d.certificate)
     bundle = world.policy.current()
-    monkeypatch.setattr(egress_app, "RELAY_ID", "relay-test-1")
     monkeypatch.setattr(egress_app, "_parts", {"key_config_sha256": TEST_KEY_CONFIG_SHA256, "core_key": secrets.token_bytes(32),
                                                "boundary_ring": world.boundary_ring, "watch": BundleWatcher(None, KeyRing(), bundle)})
     called = []

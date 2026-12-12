@@ -7,14 +7,17 @@ import { exportPath } from "../admin/src/pages/EvidencePage";
 import { allowedActions, stateText, terminalSignCommands } from "../admin/src/pages/TerminalsPage";
 import { otherCodes, v3Rows } from "../admin/src/pages/VerdictDetail";
 import { App } from "../pathctl/src/App";
-import { buildFlow } from "../pathctl/src/pages/FlowPage";
-import { mergeHistory } from "../pathctl/src/pages/RiskPage";
+import { conditionEvidence } from "../pathctl/src/pages/ConditionsPage";
+import { buildFlow, relayPair } from "../pathctl/src/pages/FlowPage";
+import { mergeHistory, proposalDetail } from "../pathctl/src/pages/RiskPage";
 import { stageEvidence } from "../shared/components/VerdictEvidence";
 import type {
   ActionsView,
   AdminAuditRow,
   ApprovalsView,
   AuditView,
+  ConditionsView,
+  ControlProposal,
   EvidenceExport,
   FlowView,
   OhttpView,
@@ -25,14 +28,45 @@ import type {
 import { FIXTURES, login, mockFetch } from "./helpers";
 
 describe("흐름도", () => {
-  it("egress → 릴레이 선에 message/ohttp-req·key_id·릴레이를 싣고 릴레이 B 는 점선 대기다", () => {
+  it("egress → 주 릴레이 선에 message/ohttp-req·key_id·주 릴레이를 싣고 예비 릴레이 B 는 점선이다", () => {
     const { nodes, edges } = buildFlow(FIXTURES.flow as unknown as FlowView, FIXTURES.ohttp as unknown as OhttpView);
     const er = edges.find((e) => e.id === "egress-relay");
     expect(er?.lines.join(" ")).toMatch(/message\/ohttp-req \d+건 · key_id 1/);
-    expect(er?.lines.join(" ")).toContain("relay-lab-1");
-    expect(nodes.find((n) => n.id === "relay-b")?.dashed).toBe(true);
+    expect(er?.lines.join(" ")).toContain("주 릴레이 relay-a");
+    expect(nodes.find((n) => n.id === "relay")?.title).toBe("주 릴레이 relay-a");
+    expect(nodes.find((n) => n.id === "relay")?.meta?.join(" ")).toContain("relay-co-a");
+    const b = nodes.find((n) => n.id === "relay-b");
+    expect(b?.dashed).toBe(true);
+    expect(b?.title).toBe("예비 릴레이 relay-b");
+    expect(b?.meta?.join(" ")).toContain("relay-co-b");
     expect(edges.filter((e) => e.dashed)).toHaveLength(2);
     expect(edges.find((e) => e.id === "relay-node")?.tone).toBe("bad");
+  });
+
+  it("주 릴레이가 PC05 이상이면 빨강이고, 전환된 판에서는 B 가 주 릴레이다(자동 전환 없음)", () => {
+    const flow = FIXTURES.flow as unknown as FlowView;
+    const bad: FlowView = { ...flow, relays: flow.relays.map((r) => (r.primary ? { ...r, pc05: "bad" as const } : r)) };
+    expect(buildFlow(bad, null).nodes.find((n) => n.id === "relay")?.tone).toBe("bad");
+    const switched: FlowView = {
+      ...flow,
+      primary_relay: "relay-b",
+      relays: flow.relays.map((r) => ({ ...r, role: r.relay_id === "relay-b" ? ("primary" as const) : ("backup" as const), primary: r.relay_id === "relay-b" })),
+    };
+    expect(relayPair(switched).primary?.relay_id).toBe("relay-b");
+    expect(relayPair(switched).backup?.relay_id).toBe("relay-a");
+    expect(buildFlow(switched, null).edges.find((e) => e.id === "egress-relay")?.lines.join(" ")).toContain("주 릴레이 relay-b");
+  });
+
+  it("릴레이 A·B 표는 역할·운영 주체·PC05 창을 보이고 전환 단추는 없다", async () => {
+    login();
+    mockFetch();
+    window.location.hash = "#/flow";
+    render(<App />);
+    const table = await screen.findByTestId("relay-table");
+    expect(within(table).getByText("relay-co-b")).toBeTruthy();
+    expect(within(table).getByText("예비")).toBeTruthy();
+    expect(within(table).getByText(/최근 60초 4건 · 오류 0% · p95 412ms/)).toBeTruthy();
+    expect(within(table).queryByRole("button")).toBeNull();
   });
 
   it("구간을 고르면 그 구간의 '누가 무엇을 보는가' 표를 연다", async () => {
@@ -100,7 +134,35 @@ describe("위험·통제", () => {
     expect(await screen.findByText(/key_id 2 ·/)).toBeTruthy();
     expect(screen.getByText("핀 갱신(PC03)")).toBeTruthy();
     const implemented = (FIXTURES.rules as unknown as RulesView).rules.filter((r) => r.implemented).map((r) => r.rule_id);
-    expect(implemented).toEqual(["PC01", "PC02", "PC03", "PC04", "PC08", "PC09"]);
+    expect(implemented).toEqual(["PC01", "PC02", "PC03", "PC04", "PC05", "PC06", "PC07", "PC08", "PC09"]);
+  });
+
+  it("PC05 릴레이 전환 제안은 대기로 보이고 '초안으로 불러오기' 는 control 초안만 만든다(반영된 제안은 단추 없음)", async () => {
+    login();
+    const calls = mockFetch((path, method) =>
+      method === "POST" && path === "/admin/policy/drafts" ? { status: 201, body: { draft: FIXTURES.policyDraft.draft } } : undefined,
+    );
+    window.location.hash = "#/risk";
+    render(<App />);
+    expect(await screen.findByText("relay-a → relay-b(운영 주체 relay-co-b)")).toBeTruthy();
+    expect(screen.getByText("릴레이 전환(PC05)")).toBeTruthy();
+    expect(screen.getByText(/반영됨\(p-2026-12-04-lab-1-pin-1\)/)).toBeTruthy();
+    const buttons = screen.getAllByRole("button", { name: "초안으로 불러오기" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0]!);
+    await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/admin/policy/drafts")).toBe(true));
+    const post = calls.find((c) => c.method === "POST" && c.path === "/admin/policy/drafts");
+    const sw = (FIXTURES.actions as unknown as ActionsView).proposals.find((p) => p.kind === "switch_relay");
+    expect(post?.body).toEqual({ from_proposal: sw?.proposal_id, reason: "경로 관제 제안 검토" });
+    expect(calls.some((c) => c.method === "POST" && c.path.includes("/sign"))).toBe(false);
+  });
+
+  it("제안 근거 값은 공개 값·라벨·건수만 보인다", () => {
+    const hold: ControlProposal = {
+      proposal_id: 9, rule_id: "PC07", kind: "hold_destination", dest_id: "ext-ai", reason_code: "D-EVI", ts: 1, requires: "-", applied: false,
+      detail: { window_s: 600, samples: 5, violations: 2, ratio: 0.4 },
+    };
+    expect(proposalDetail(hold)).toBe("최근 600초 반입 5건 중 증거 위반 2건(40%)");
   });
 
   it("자동 동작과 승인 이력을 시각 순으로 합친다", () => {
@@ -108,6 +170,21 @@ describe("위험·통제", () => {
     expect(rows.length).toBeGreaterThan(5);
     expect(rows.every((r, i) => i === 0 || (rows[i - 1]?.ts ?? 0) >= r.ts)).toBe(true);
     expect(rows.find((r) => r.key === "a1")?.detail).toContain("적용 주체 core");
+  });
+});
+
+describe("비식별 조건판", () => {
+  it("C1~C4 상태와 근거(라벨·건수)를 보인다", async () => {
+    login();
+    mockFetch();
+    window.location.hash = "#/conditions";
+    render(<App />);
+    const board = await screen.findByTestId("conditions");
+    for (const id of ["C1", "C2", "C3", "C4"]) expect(within(board).getByText(id)).toBeTruthy();
+    const view = FIXTURES.conditions as unknown as ConditionsView;
+    const c1 = view.conditions.find((c) => c.id === "C1")!;
+    expect(conditionEvidence(c1)).toContain("relay-a(주, relay-co-a)");
+    expect(conditionEvidence(view.conditions.find((c) => c.id === "C3")!)).toContain("송신 검사 path·key·idn");
   });
 });
 

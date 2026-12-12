@@ -39,7 +39,7 @@ class Cut:
 class ObsFiles:
     """관측 기록 파일의 현재 끝 위치를 기억했다가 그 뒤에 붙은 기록만 돌려준다."""
 
-    def __init__(self, obs_dir: Path, relay_id: str = "relay-lab-1", node_id: str = "node-ext") -> None:
+    def __init__(self, obs_dir: Path, relay_id: str = "relay-a", node_id: str = "node-ext") -> None:
         self.relay = obs_dir / f"{relay_id}.jsonl"
         self.node = obs_dir / f"{node_id}.jsonl"
         self.mark()

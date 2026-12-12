@@ -38,6 +38,9 @@ function LoaderStatus({ p }: { p: PolicyView }) {
   );
 }
 
+/** 릴레이 역할(판 8: 주·예비. 판 4~7 의 ohttp_relay 는 주로 읽는다, FR-LAB-08) */
+const RELAY_ROLE: Record<string, string> = { primary: "주", backup: "예비(전환은 2인 승인·서명 뒤)", ohttp_relay: "주(예전 표기)" };
+
 export function PolicyPage() {
   const state = useApi<PolicyView>("/admin/policy", 10000);
   return (
@@ -153,7 +156,7 @@ export function PolicyPage() {
                   columns={[
                     { key: "id", header: "릴레이", render: (r) => r.relay_id },
                     { key: "op", header: "운영 주체", render: (r) => r.operator },
-                    { key: "role", header: "역할", render: (r) => r.role },
+                    { key: "role", header: "역할", render: (r) => RELAY_ROLE[r.role] ?? r.role },
                   ]}
                 />
               </div>

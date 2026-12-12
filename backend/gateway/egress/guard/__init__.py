@@ -13,7 +13,9 @@ egress 가 보내기 직전에 check 를 부른다. 결과가 None(PASS)이면 �
 
 검사(순서대로, 처음 나온 코드를 돌려준다)
   path  PlaintextDowngradeCheck  B-PTH  transport.mode = ohttp_required 인데 평문(PC01),
-                                        실험 정책 없이 OHTTP 단독, 승인 목록 밖 릴레이, 알 수 없는 경로
+                                        실험 정책 없이 OHTTP 단독, 승인 목록 밖 릴레이·주(primary)가 아닌 릴레이(예비로의 전환은
+                                        서명된 새 판으로만, GOV-POL-03), 주 릴레이가 하나가 아닌 정책, 알 수 없는 경로.
+                                        릴레이 이름은 별칭을 맞춰 비교한다(relay-lab-1 = relay-a, backend.common.relays)
   key   KeyPinCheck              B-KEY  경로 ②·③ 에서 정책 key_pins 의 목적지 핀(key_id·config_sha256)과 쓸 키 설정이 다르거나,
                                         키 설정이 없거나, 그 목적지 핀이 없으면(FR-ENC-05, PC03, RFC 9458 3절)
   idn   IdentityHygieneCheck     B-IDN  캡슐 안 헤더 허용 목록(content-type, n2sf-certificate)과 외부용 확인서 검사(FR-CRT-03~08, FR-ENC-04, PC04):
@@ -34,6 +36,7 @@ import asyncio
 import os
 from typing import Protocol
 
+from backend.common import relays as relay_rules
 from backend.common import xcert
 from backend.common.schema import errors as schema_errors
 
@@ -65,9 +68,11 @@ class PlaintextDowngradeCheck:
         experiments = ctx.get("experiments")
         if transport == "ohttp-only" and isinstance(experiments, dict) and not experiments.get("ohttp_only", False):
             return "B-PTH"
-        relays = [r.get("relay_id") for r in policy.get("relays", []) if isinstance(r, dict)]
-        if relays and ctx.get("relay_id") not in relays:
-            return "B-PTH"
+        relays = relay_rules.relays_of(policy)
+        if relays:
+            main = relay_rules.primary(policy)
+            if main is None or relay_rules.canonical(ctx.get("relay_id")) != main.relay_id:
+                return "B-PTH"  # 승인 목록 밖, 예비(전환 승인·서명 전), 주가 하나가 아닌 정책
         return None
 
 

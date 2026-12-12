@@ -119,7 +119,6 @@ def test_egress_rejects_internal_certificate_and_unsigned_experiment(monkeypatch
     issued = w.pipeline.evaluate(body)
     assert issued.certificate is not None
     bundle = w.policy.current()
-    monkeypatch.setattr(egress_app, "RELAY_ID", "relay-test-1")
     monkeypatch.setattr(egress_app, "_parts", {"key_config_sha256": TEST_KEY_CONFIG_SHA256, "core_key": secrets.token_bytes(32),
                                                "boundary_ring": w.boundary_ring, "watch": BundleWatcher(None, KeyRing(), bundle)})
     called = []
@@ -159,9 +158,10 @@ def test_pm01_invalid_events_are_rejected_and_rules_listed(mon_world):
     rules = {r["rule_id"]: r for r in mon.rules.rules_view()}
     assert list(rules) == [f"PC0{i}" for i in range(1, 10)] and len(RULES) == 9
     assert rules["PC01"]["state"] == "idle" and rules["PC03"]["state"] == "idle"
-    # 화면의 구현 표시는 실제 송신 검사와 같다(FR-PTH-05): PC03 키 핀, PC04 식별 위생, PC08 게시값 비교, PC09 패딩
-    assert {r for r, v in rules.items() if v["implemented"]} == {"PC01", "PC02", "PC03", "PC04", "PC08", "PC09"}
-    assert all(rules[r]["state"] == "not_implemented" for r in ("PC05", "PC06", "PC07"))
+    # 화면의 구현 표시는 실제 검사와 같다(FR-PTH-05): PC03 키 핀, PC04 식별 위생, PC05 릴레이 창, PC06 운영 주체, PC07 반입 창,
+    # PC08 게시값 비교, PC09 패딩(D6 에서 PC05~PC07 을 채웠다)
+    assert all(v["implemented"] for v in rules.values())
+    assert all(rules[r]["state"] == "idle" for r in ("PC05", "PC06", "PC07"))
 
 
 def test_pathmon_requires_fresh_source_bound_event_for_suspension(mon_world, monkeypatch):
@@ -246,7 +246,11 @@ def test_pm04_flow_trace_and_ohttp_status_have_no_raw_text(mon_world):
     flow = mon.flow()
     seg = {s["segment_id"]: s for s in flow["segments"]}
     assert seg["terminal-core"]["count"] == 1 and seg["egress-relay"]["count"] == 2 and seg["relay-node"]["count"] == 2
-    assert flow["relays"][0]["relay_id"] == "relay-lab-1" and flow["destinations"][0]["status"] == "active"
+    relays = {r["relay_id"]: r for r in flow["relays"]}
+    # 정책의 릴레이(주·예비)가 먼저, 관측만 된 릴레이는 unlisted. 예전 이름 relay-lab-1 은 relay-a 로 센다(별칭)
+    assert [r["relay_id"] for r in flow["relays"]] == ["relay-test-1", "relay-test-2", "relay-a"] and relays["relay-test-1"]["primary"]
+    assert relays["relay-a"]["role"] == "unlisted" and relays["relay-a"]["count"] == 2 and relays["relay-test-2"]["pc05"] == "idle"
+    assert flow["primary_relay"] == "relay-test-1" and flow["destinations"][0]["status"] == "active"
     steps = mon.aggregator.trace("a" * 64)
     assert [s["stage"] for s in steps] == ["auth", "send", "egress_sent", "egress_failed", "import"]
     assert steps[3]["controls"][0]["code"] == "T-RES"

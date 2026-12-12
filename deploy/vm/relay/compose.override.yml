@@ -1,4 +1,6 @@
 # relay: 사업자 구간(n2sf-ext, enp0s8)과 외부 AI 구간(n2sf-cloud, enp0s9)을 잇는 중계 사업자.
+# 릴레이 A(relay, relay-co-a, 주) 10.20.1.20 / 10.30.1.20 와 릴레이 B(relay_b, relay-co-b, 예비) 10.20.1.21 / 10.30.1.21 을 함께 띄운다
+# (FR-LAB-08. 실습은 한 VM 에 두 운영 주체를 흉내 낸다. 실제로는 서로 다른 사업자의 호스트다).
 # 시험 관측 기록은 ./state/obs 에 남고, 호스트 수집기가 SSH(127.0.0.1:2234)로 읽는다(IF-NET-07).
 networks:
   relay_net: !override
@@ -15,6 +17,11 @@ services:
     networks: !override
       relay_net: {ipv4_address: 10.20.1.20}
       zone_c: {ipv4_address: 10.30.1.20}
+    extra_hosts: ["node:10.30.1.30"]
+  relay_b:
+    networks: !override
+      relay_net: {ipv4_address: 10.20.1.21}
+      zone_c: {ipv4_address: 10.30.1.21}
     extra_hosts: ["node:10.30.1.30"]
   terminal: {profiles: [not-on-this-vm]}
   gateway_core: {profiles: [not-on-this-vm]}

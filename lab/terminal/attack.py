@@ -9,6 +9,8 @@
   python -m lab.terminal.attack pc01                        정책 ohttp_required 에서 평문 → B-PTH, 판정 기록·관제 경보의 정책 버전 확인
   python -m lab.terminal.attack pc01 --phase send|check     docker 모드: 보내기는 단말 컨테이너, 확인은 호스트(control 127.0.0.1:8087)
   python -m lab.terminal.attack alert PC03 KEY             마지막 KEY 요청(참조값)이 관제 경보 PC03 으로 나왔는지(control 을 거쳐, 호스트에서)
+  python -m lab.terminal.attack proposal switch_relay relay-b   관제에 대기 중인 릴레이 전환 제안이 있고 주 릴레이는 아직 그대로인지
+                                                            (자동 전환 없음, GOV-POL-03. control 을 거쳐, 호스트에서)
   python -m lab.terminal.attack table --out docs/path_comparison.md
 결과 한 줄씩을 .run/attacks/results.jsonl 에 남긴다(표 만들기용, 원문 없음). N2SF_ATTACK_RESULTS 로 바꿀 수 있고, "-" 이면
 "N2SF-RESULT " 로 시작하는 줄로 표준 출력에 낸다(읽기 전용 단말 컨테이너 안에서 돌 때, 호스트 스크립트가 받아 파일에 덧붙임).
@@ -17,6 +19,8 @@ N2SF_TOKEN_ADMIN(control 읽기·승인), N2SF_TOKEN_ADMIN_AUTHOR(같은 계정 
 PC01 경보는 사용자 참조값별로 창마다 한 번만 발화하므로(R2-L6) 이 요청이 묶였으면 경보의 last_request_ref 로 확인한다.
 PC03(키 설정 불일치)·PC04(식별 정보 포함)는 송신 검사가 막은 요청(KEY·IDN)의 참조값이 관제 경보에 같은 규칙으로 나오는지 본다(FR-PTH-05·FR-TST-07).
 노드 키 교체(lab.tools.ctl node keys rotate)와 정책 판(api_key_in_capsule, --pin)은 scripts/attacks.sh 가 바꾼다.
+PC05(릴레이 이상, FR-PTH-08): 주 릴레이를 멈춘 동안 보낸 요청(NET, 연달아 여섯 건: 앞선 정상 표본이 창에 있어도 오류율이 임계를 넘도록)이 T-NET 이고 관제 경보 PC05 로 나오는지,
+전환 제안이 대기로만 남는지(proposal), 제안을 2인 승인·서명한 판 뒤 예비 릴레이로 통과하는지(SWB). 릴레이 멈춤은 attacks.sh 가 바꾼다.
 DV01~DV04 는 단말 상태(B-DEV, 결정 6) 시나리오다: 에이전트 없는 시험 단말(인증서 noagent, 토큰 N2SF_TOKEN_NOAGENT), 에이전트 보고
 중단 뒤 heartbeat 시한 초과(정책 short_heartbeat), 규칙 불일치(에이전트 tamper), 복구 뒤 정상. 에이전트 모드는 attacks.sh 가 바꾼다.
 """
@@ -67,6 +71,8 @@ ATTACKS = {
     "KEY": Attack("KEY", "노드가 키 설정을 바꾼 뒤 옛 핀 정책으로 보낸 요청(PC03)", "keys rotate", "BLOCK", ("B-KEY",)),
     "PIN": Attack("PIN", "새 키 설정으로 핀을 갱신한 판 뒤 정상 요청(PC03)", "normal", "PASS", ("PASS",)),
     "IDN": Attack("IDN", "캡슐 안에 기관 API 키 헤더를 넣으려는 실험 판의 요청(PC04)", "normal", "BLOCK", ("B-IDN",)),
+    "NET": Attack("NET", "주 릴레이(relay-a)가 멈춘 동안 보낸 요청(PC05, 예비로 스스로 바꾸지 않음)", "relay drop", "BLOCK", ("T-NET",), sends=6),
+    "SWB": Attack("SWB", "예비 릴레이(relay-b)로 바꾼 판(2인 승인·서명) 뒤 정상 요청(PC05)", "normal", "PASS", ("PASS",)),
     "DV01": Attack("DV01", "에이전트가 없는 단말(인증서·토큰은 정상)", "noagent", "BLOCK", ("B-DEV",), device="noagent", token_kind="user-noagent"),
     "DV02": Attack("DV02", "에이전트 보고가 끊겨 heartbeat 시한을 넘긴 단말", "agent stopped", "BLOCK", ("B-DEV",)),
     "DV03": Attack("DV03", "방화벽 규칙이 기준 프로필과 다른 단말(상태 불량)", "agent tamper", "BLOCK", ("B-DEV",)),
@@ -233,6 +239,26 @@ def alert(rule_id: str, aid: str) -> bool:
     return ok
 
 
+def proposal(kind: str, to_relay: str) -> bool:
+    """관제에 대기 중인 kind 제안(릴레이 전환이면 to_relay 로)이 있고, 운영 중 판의 주 릴레이는 아직 바뀌지 않았는지(GOV-POL-03)."""
+    props, flow = [], {}
+    for _ in range(25):
+        props = [p for p in _control("GET", "/v1/pathmon/actions").json().get("proposals", [])
+                 if p["kind"] == kind and not p["applied"] and (p.get("detail") or {}).get("to_relay") == to_relay]
+        if props:
+            break
+        time.sleep(0.2)
+    flow = _control("GET", "/v1/pathmon/flow").json()
+    ok = bool(props) and flow.get("primary_relay") not in (None, to_relay)
+    p = props[-1] if props else None
+    _record({"aid": f"proposal-{kind}", "path": "ohttp", "tag": None, "action": "PROPOSE" if p else "NONE", "codes": [], "detected": bool(p),
+             "expect": f"{kind} → {to_relay} 대기, 주 릴레이 그대로", "ok": ok, "request_ref": None, "policy_version": flow.get("policy_version"),
+             "ts": round(time.time(), 3)})
+    print(f"{kind}  제안 {('#' + str(p['proposal_id']) + ' ' + str(p['detail'])) if p else '없음'}  운영 중 주 릴레이 {flow.get('primary_relay')}  "
+          f"{'일치' if ok else '불일치'}")
+    return ok
+
+
 def _cell(r: dict | None) -> str:
     if r is None:
         return "-"
@@ -280,7 +306,10 @@ def main() -> None:
     r = sub.add_parser("resume")
     r.add_argument("dest")
     al = sub.add_parser("alert")
-    al.add_argument("rule_id", choices=["PC03", "PC04"])
+    al.add_argument("rule_id", choices=["PC03", "PC04", "PC05"])
+    pr = sub.add_parser("proposal")
+    pr.add_argument("kind", choices=["switch_relay"])
+    pr.add_argument("to_relay")
     al.add_argument("aid", choices=sorted(ATTACKS))
     pc = sub.add_parser("pc01")
     pc.add_argument("--phase", default="all", choices=["all", "send", "check"])
@@ -298,6 +327,8 @@ def main() -> None:
             sys.exit(0 if pc01(a.phase) else 1)
         if a.cmd == "alert":
             sys.exit(0 if alert(a.rule_id, a.aid) else 1)
+        if a.cmd == "proposal":
+            sys.exit(0 if proposal(a.kind, a.to_relay) else 1)
     except MissingToken as exc:
         print(f"토큰 없음: {exc}", file=sys.stderr)
         sys.exit(2)

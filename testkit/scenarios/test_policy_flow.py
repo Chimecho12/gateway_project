@@ -111,7 +111,7 @@ def test_pf01_draft_two_person_approval_tool_signing_and_load(env):
     assert approval["author_ref"] != approval["approver_ref"] and approval["base_issue"] == 1
     # 관리 PC 도구가 승인서를 확인하고 서명한다. 승인서는 서명된 묶음 안에 들어간다
     bundle = policy_tool.sign_approved(e.state, e.live, detail)
-    assert bundle["issue"] == 2 and bundle["approval"] == approval and bundle["bundle_version"] == "7"  # 판 7(D4 단말 상태 칸)
+    assert bundle["issue"] == 2 and bundle["approval"] == approval and bundle["bundle_version"] == "8"  # 판 8(D6 릴레이 A·B·위험 규칙 임계)
     loaded = load_bundle(bundle, load_ring(e.state / "control" / "rings" / "policy.json"),
                          load_ring(e.state / "control" / "rings" / config.APPROVAL_RING_FILE))
     assert loaded.draft_id == d["draft_id"] and loaded.scope_sha256 == bundle["scope_sha256"]

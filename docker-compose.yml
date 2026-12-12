@@ -4,8 +4,10 @@
 #
 #   zone_a(업무망, 민감)  : terminal ─ gateway_core(단말 수신 8088 mTLS), terminal_agent ─ control_agent(에이전트 수신 8089 mTLS, /agent/* 만)
 #   zone_b(연계체계)      : gateway_core ─ gateway_egress, node_int(기관 내부 AI), dlp(내용 판정, 8085), pathmon(관제, 8086)
-#   relay_net(외부 사업자): gateway_egress ─ relay
-#   zone_c(외부 AI, 공개) : relay ─ node
+#   relay_net(외부 사업자): gateway_egress ─ relay(릴레이 A, relay-co-a, 주), relay_b(릴레이 B, relay-co-b, 예비)
+#   zone_c(외부 AI, 공개) : relay·relay_b ─ node
+# egress 는 서명된 정책의 주 릴레이로만 보낸다(N2SF_RELAY_URLS 에서 주소를 찾음). 예비로 바꾸는 것은 경로 관제 제안 → 2인 승인 →
+# 관리 PC 서명으로 바뀐 새 판뿐이다(FR-LAB-08·FR-PTH-08, GOV-POL-03).
 #   mgmt(관리망, internal): control(8087) ─ control_gate
 #   mgmt_edge             : control_gate 만. 호스트 127.0.0.1:8087 을 control:8087 로 잇는 상태 없는 TCP 중계(R2-M4)
 #   ui_net(internal)      : terminal_ui ─ terminal_ui_gate (업무 단말 화면, 시연용 profile termui)
@@ -187,7 +189,8 @@ services:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.egress_app:app", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"]
     # N2SF_GUARD_CHECKS 가 비었거나 모르는 이름이면 기동하지 않는다(path 첫 검사·idn 마지막 검사는 늘 켜짐)
-    environment: {N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}", N2SF_POLICY_LIVE_DIR: /policy, N2SF_GUARD_CHECKS: "${N2SF_GUARD_CHECKS:-path}", N2SF_RUNTIME_DIR: /data/runtime}
+    environment: {N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}", N2SF_POLICY_LIVE_DIR: /policy, N2SF_GUARD_CHECKS: "${N2SF_GUARD_CHECKS:-path}", N2SF_RUNTIME_DIR: /data/runtime,
+                  N2SF_RELAY_URLS: "${N2SF_RELAY_URLS:-relay-a=http://relay:8082,relay-b=http://relay_b:8082}"}
     volumes: ["${N2SF_STATE_ROOT:-./state}/egress:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/runtime/egress:/data/runtime"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8081"]}
     networks: [zone_b, relay_net]
@@ -248,9 +251,27 @@ services:
     image: "${N2SF_RELAY_IMAGE:-n2sf-relay-test:local}"
     build: {context: ., dockerfile: Dockerfile, target: "${N2SF_RELAY_TARGET:-relay-test}"}
     command: ["python", "-m", "uvicorn", "lab.services.relay_app:app", "--host", "0.0.0.0", "--port", "8082", "--log-level", "warning"]
-    environment: {N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: relay-lab-1}
+    environment: {N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: relay-a, N2SF_RELAY_OPERATOR: relay-co-a}  # 예전 이름 relay-lab-1(별칭)
     volumes: ["${N2SF_STATE_ROOT:-./state}/relay:/state:ro", "${N2SF_STATE_ROOT:-./state}/obs:/obs"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8082", "/admin/state"]}
+    networks: [relay_net, zone_c]
+
+  relay_b:  # 예비 릴레이(FR-LAB-08, 운영 주체 relay-co-b). relay 가 빌드한 같은 이미지(빌드 칸 없음: terminal_ui 와 같은 이유로
+    # *app 을 합치지 않고 하드닝 칸을 그대로 적는다. 같은 이미지를 두 서비스가 빌드하면 이미지 ID 가 바뀌어 떠 있는 relay 가 다시 만들어진다)
+    image: "${N2SF_RELAY_IMAGE:-n2sf-relay-test:local}"
+    pull_policy: never
+    labels: *check-labels
+    working_dir: /app
+    user: "10001:10001"
+    read_only: true
+    tmpfs: ["/tmp:size=16m,mode=1777"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: ["python", "-m", "uvicorn", "lab.services.relay_app:app", "--host", "0.0.0.0", "--port", "8082", "--log-level", "warning"]
+    environment: {N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: relay-b, N2SF_RELAY_OPERATOR: relay-co-b}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/relay:/state:ro", "${N2SF_STATE_ROOT:-./state}/obs:/obs"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8082", "/admin/state"]}
+    depends_on: [relay]  # 이미지를 relay 가 먼저 빌드한다
     networks: [relay_net, zone_c]
 
   node:

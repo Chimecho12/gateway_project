@@ -31,6 +31,9 @@ egress 가 캡슐 안에 기관 API 키 헤더를 넣어 보내려 하고 식별
   - provenance: 승인 모델마다, node_provenance: 승인 노드 키마다 출처·등록자·승인자·승인 초안(GOV-REF-01). 서명된 판 6 묶음은
     비운 칸 없이 모두 채워야 한다(초안에서 비운 칸은 control 이 작성자·승인자로 채운다).
   - scope_sha256: 검사 범위표 내용 해시(GOV-POL-01·02). 원본의 "provision" 자리는 provision·관리 PC 도구가 채운다.
+묶음 판 8(D6): 릴레이 A·B(transport.relays 역할 primary·backup, 분석서 4.6.5)와 위험 규칙 임계 risk_thresholds(PC05·PC07,
+  시작값)를 더했다. 서명하는 판 8 은 주 릴레이 하나·예비 하나 이하·예전 이름(relay-lab-1) 없음(backend.common.relays.validate_relays)과
+  risk_thresholds 칸이 있어야 한다. 판 4~7 은 읽고 릴레이 역할 ohttp_relay 는 주, relay-lab-1 은 relay-a, 임계는 시작값으로 본다.
 판 이관: 묶음 판 2·3 은 받지 않는다(provision·lab.tools.policy 로 다시 서명). 상태 파일 판 1·2 는 사슬이 없으므로
 정지 항목만 효력이 있고 재개 항목은 효력이 없다(닫는 방향). 그런 파일에 새 항목을 쓰면 정지 항목만 새 사슬(판 3)로 옮긴다.
 """
@@ -44,6 +47,7 @@ from pathlib import Path
 
 from .canonical import hash_obj
 from .grade import Grade
+from . import relays as relay_rules
 from .schema import check as schema_check
 from .filelock import atomic_write
 from .signing import KeyRing, SigningKey, sign_object, strip_signature, verify_object
@@ -51,9 +55,9 @@ from .terminal_state import TerminalSettings, profile_digest
 
 STATUS_VERSION = "3"
 LEGACY_STATUS_VERSIONS = ("1", "2")
-BUNDLE_VERSION = "7"
-READABLE_BUNDLE_VERSIONS = ("4", "5", "6", "7")
-APPROVAL_BOUND_VERSIONS = ("6", "7")  # 근거·승인서 규칙(판 6 부터)
+BUNDLE_VERSION = "8"
+READABLE_BUNDLE_VERSIONS = ("4", "5", "6", "7", "8")
+APPROVAL_BOUND_VERSIONS = ("6", "7", "8")  # 근거·승인서 규칙(판 6 부터)
 KEY_POSTING_ACTIONS = ("warn", "suspend")
 BUNDLE_TYP = "n2sf-policy-bundle"
 STATUS_TYP = "n2sf-policy-status"
@@ -140,6 +144,7 @@ class PolicyBundle:
     scope_sha256: str | None = None  # 판 6
     approval: dict | None = None  # 판 6: 2인 승인서(기준 판이면 None)
     terminals: dict | None = None  # 판 7: 단말 상태 칸(없으면 기본값, backend.common.terminal_state.TerminalSettings)
+    risk_thresholds: dict | None = None  # 판 8: PC05·PC07 임계(없으면 시작값, backend.common.relays.DEFAULT_THRESHOLDS)
     signed_doc: dict = field(default_factory=dict, compare=False, repr=False)  # 서명된 묶음 원본(control 의 차이·보관용)
 
     @property
@@ -179,6 +184,21 @@ class PolicyBundle:
     def terminal_settings(self) -> "TerminalSettings":
         """단말 상태 확인 칸(판 7). 판 4~6 은 기본값(강제 켬, 시한 60초, 규칙 해시 비교 없음)."""
         return TerminalSettings.parse(self.terminals)
+
+    @property
+    def relays(self) -> list["relay_rules.Relay"]:
+        """릴레이 목록(별칭·예전 역할을 정규화). 판 4~7 의 단일 릴레이(ohttp_relay)는 주."""
+        return relay_rules.relays_of(self.transport)
+
+    @property
+    def primary_relay(self) -> "relay_rules.Relay | None":
+        """egress 가 보낼 주 릴레이(FR-PTH-08). 주가 정확히 하나가 아니면 None(보내지 않는다)."""
+        return relay_rules.primary(self.transport)
+
+    @property
+    def thresholds(self) -> dict:
+        """위험 규칙 임계(판 8 risk_thresholds, 없으면 시작값)."""
+        return relay_rules.thresholds(self.risk_thresholds)
 
     @property
     def padding(self) -> tuple[bool, int]:
@@ -258,8 +278,18 @@ def verify_approval_signature(approval: dict, ring: KeyRing) -> bool:
     return isinstance(approval, dict) and approval.get("typ") == APPROVAL_TYP and verify_object(ring, approval)
 
 
+def check_v8(body: dict) -> None:
+    """판 8 묶음의 릴레이·임계 칸(서명·적재 모두): 주 하나·예비 하나 이하·예전 이름 없음, risk_thresholds 있음."""
+    try:
+        relay_rules.validate_relays(body["transport"])
+    except relay_rules.RelayError as exc:
+        raise PolicyError(str(exc)) from exc
+    if not isinstance(body.get("risk_thresholds"), dict):
+        raise PolicyError("판 8 묶음에는 위험 규칙 임계 칸(risk_thresholds)이 있어야 한다")
+
+
 def check_v6(body: dict) -> None:
-    """판 6·7 묶음의 근거·승인서 규칙(서명·적재 모두). 판 7 은 terminals 칸도 본다."""
+    """판 6·7·8 묶음의 근거·승인서 규칙(서명·적재 모두). 판 7 부터 terminals 칸, 판 8 은 릴레이·임계 칸도 본다."""
     missing = missing_provenance(body)
     if missing:
         raise PolicyError("승인 목록 근거(GOV-REF-01)가 비었다: " + ", ".join(missing[:5]))
@@ -270,18 +300,20 @@ def check_v6(body: dict) -> None:
     terminals = body.get("terminals")
     if terminals is not None and terminals["report_interval_seconds"] >= terminals["heartbeat_ttl_seconds"]:
         raise PolicyError("단말 보고 주기는 heartbeat 시한보다 짧아야 한다")
+    if body.get("bundle_version") == "8":
+        check_v8(body)
     check_approval_binding(body)
 
 
 def sign_bundle(key: SigningKey, bundle: dict) -> dict:
-    """정책 묶음 서명(관리 PC 도구·provision 만 부른다). 판 7 이어야 하고 근거·승인서 규칙을 지켜야 한다.
+    """정책 묶음 서명(관리 PC 도구·provision 만 부른다). 판 8 이어야 하고 근거·승인서·릴레이 규칙을 지켜야 한다.
     승인서가 있어야 하는지(기준 판 예외)는 부르는 쪽(lab.tools.policy)이 정한다."""
     body = strip_signature(bundle)
-    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4|5|6|7, issue >= 1
+    schema_check("policy_bundle", body)  # typ = n2sf-policy-bundle, bundle_version = 4~8, issue >= 1
     if body["bundle_version"] != BUNDLE_VERSION:
         raise PolicyError(f"새로 서명하는 묶음은 판 {BUNDLE_VERSION} 이다")
     if "terminals" not in body:
-        raise PolicyError("판 7 묶음에는 단말 상태 칸(terminals)이 있어야 한다")
+        raise PolicyError("판 8 묶음에는 단말 상태 칸(terminals)이 있어야 한다")
     if any(p["config_sha256"] == "provision" for p in body["transport"]["key_pins"]):
         raise PolicyError("key_pins 에 채우지 않은 값이 있음")
     check_v6(body)
@@ -335,6 +367,7 @@ def load_bundle(signed: dict, ring: KeyRing, approval_ring: KeyRing | None = Non
         scope_sha256=signed.get("scope_sha256"),
         approval=signed.get("approval"),
         terminals=signed.get("terminals"),
+        risk_thresholds=signed.get("risk_thresholds"),
         signed_doc=signed,
     )
 

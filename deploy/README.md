@@ -100,7 +100,7 @@ Keycloak의 개발 모드, 내장 DB, 공개 클라이언트의 직접 비밀번
 | 항목 | 실제 VirtualBox VM | 리허설 모의 |
 |---|---|---|
 | VM | VirtualBox VM 5대(Ubuntu Server 24.04.5), VM 마다 커널 | Ubuntu 24.04 특권 컨테이너 5대가 Docker Desktop(WSL2)의 커널 하나를 함께 쓴다. 안의 docker-ce 28.5.2, Compose 2.40.3(실제 VM 과 같은 Compose 판) |
-| CPU·메모리 | 1 vCPU. gw 4096MB, term·relay 1024MB, node 2048MB(GPT-2) 또는 3072MB(Gemma 3, 설정의 model 이 gemma3 일 때. vm-prepare 뒤) | `cpus: 1`(CFS 할당량)과 같은 메모리 한도(Gemma 3 가중치가 있으면 node 3072MB, 없으면 2048MB). 컨테이너 안에서는 PC 의 CPU 수가 보여 torch 가 여러 스레드를 띄우고 할당량에 막히므로 node 에만 `vm/sim/rehearsal/node-threads.yml`(OMP_NUM_THREADS=1, 실제 1 vCPU 와 같은 스레드 수)을 더한다 |
+| CPU·메모리 | 1 vCPU. 실제 VM 시작값(NFR-ENV-08)과 같게 gw 5120MB, term1 1536MB, term2·relay 768MB, node 2048MB(GPT-2) 또는 3072MB(Gemma 3, 설정의 model 이 gemma3 일 때. vm-prepare 뒤) | `cpus: 1`(CFS 할당량)과 같은 메모리 한도(Gemma 3 가중치가 있으면 node 3072MB, 없으면 2048MB). 컨테이너 안에서는 PC 의 CPU 수가 보여 torch 가 여러 스레드를 띄우고 할당량에 막히므로 node 에만 `vm/sim/rehearsal/node-threads.yml`(OMP_NUM_THREADS=1, 실제 1 vCPU 와 같은 스레드 수)을 더한다 |
 | 관리 SSH | NAT 어댑터 포트 전달 127.0.0.1:2231~2235 | 모의 호스트의 22 를 127.0.0.1:2231~2235 로 공개. VM 마다 따로인 NAT 자리 망(enp0s3) |
 | SSH 열쇠·sudo | 사용자 열쇠, sudo 는 비밀번호(push 때 물음) | 실행마다 새로 만드는 모의 전용 열쇠(.run, 커밋 안 함), sudo 비밀번호 없음(모의만) |
 | 내부 네트워크 | VirtualBox 내부 네트워크 n2sf-pub·ext·cloud(무차별 모드 모두 허용) | Docker internal 브리지 n2sf-rh-pub·ext·cloud(같은 대역, 브리지 쪽 주소 없음), 호스트 NIC 무차별 모드, NIC 이름 enp0s3/8/9/10 |

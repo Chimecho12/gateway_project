@@ -25,7 +25,8 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
   GET  /admin/policy/draft-template            초안 틀(지금 적재된 판의 초안 내용)
   GET  /admin/policy/drafts                    정책 초안 목록(상태·차이)
   POST /admin/policy/drafts                    초안 만들기: {"proposed": {...}, "reason", "origin": dashboard|tool} 또는
-                                               {"from_proposal": 경로 관제 제안 번호}(update_pin → 지금 판에서 핀만 바꾼 초안)
+                                               {"from_proposal": 경로 관제 제안 번호}(지금 판에서 그 부분만 바꾼 초안:
+                                               update_pin 핀, switch_relay 주 릴레이(PC05), hold_destination 목적지 정지(PC07))
   GET  /admin/policy/drafts/{draft_id}         초안 상세(요약, 내용, 승인서). 관리 PC 도구가 이것을 받아 서명한다
   POST /admin/policy/drafts/{draft_id}/approve 승인(작성자와 다른 관리자, 승인 전용 열쇠로 승인서 서명)
   POST /admin/policy/drafts/{draft_id}/reject  거절
@@ -39,7 +40,7 @@ control 전용 위임 열쇠(keys/delegation_signing.json, CTL-DELEG-01)로 짧�
   POST /admin/approvals/{proposal_id}/approve  승인(작성자와 다른 관리자, 재개 전용 열쇠로 서명)
   POST /admin/approvals/{proposal_id}/reject   거절
   GET  /admin/records, /admin/records/{ref}    core 판정 기록 중계(읽기 전용, 별칭 /v1/verdicts)
-  GET  /admin/pathmon/{flow|requests|ohttp|rules|actions|alerts|delivery|live}, /admin/pathmon/requests/{ref}  pathmon 읽기 중계
+  GET  /admin/pathmon/{flow|requests|ohttp|rules|actions|alerts|delivery|live|conditions}, /admin/pathmon/requests/{ref}  pathmon 읽기 중계
                                                (live 는 since·epoch·limit 증분 조회. 읽기 중계는 ETag·304, backend.common.conditional)
   POST /admin/observations                     호스트 수집기가 시험 관측 기록을 올림
   GET  /admin/observations                     시험 관측(배너 포함)
@@ -291,8 +292,23 @@ async def _json_object(request: Request) -> dict:
     return body
 
 
-async def _pin_proposal(proposal_id: int) -> dict:
-    """경로 관제(pathmon)의 핀 갱신 제안(update_pin)을 읽는다. 공개 값(key_id·키 설정 SHA-256)만 담는다."""
+PROPOSAL_KINDS = ("update_pin", "switch_relay", "hold_destination")  # 초안으로 불러올 수 있는 제안(재개는 재개 승인 절차)
+
+
+def _proposal_ok(prop: dict) -> bool:
+    detail = prop.get("detail") or {}
+    kind = prop.get("kind")
+    if kind == "update_pin":
+        return isinstance(prop.get("dest_id"), str) and isinstance(detail.get("key_id"), int) and _hex64(str(detail.get("config_sha256", "")))
+    if kind == "switch_relay":
+        return isinstance(detail.get("to_relay"), str) and 0 < len(detail["to_relay"]) <= 40
+    if kind == "hold_destination":
+        return isinstance(prop.get("dest_id"), str)
+    return False
+
+
+async def _proposal(proposal_id: int) -> dict:
+    """경로 관제(pathmon)의 정책 변경 제안(핀 갱신·릴레이 전환·보류 정책)을 읽는다. 공개 값(key_id·키 설정 SHA-256, 릴레이 이름)만 담는다."""
     if not config.PATHMON_URL:
         raise DraftError("proposal", "경로 관제(pathmon) 주소가 없다", 502)
     try:
@@ -304,9 +320,11 @@ async def _pin_proposal(proposal_id: int) -> dict:
     for prop in (data.get("proposals") or []) if isinstance(data, dict) else []:
         if isinstance(prop, dict) and prop.get("proposal_id") == proposal_id:
             detail = prop.get("detail") or {}
-            if prop.get("kind") != "update_pin" or not isinstance(prop.get("dest_id"), str) or not isinstance(detail.get("key_id"), int) \
-                    or not _hex64(str(detail.get("config_sha256", ""))):
-                raise DraftError("proposal", "핀 갱신(update_pin) 제안이 아니다", 409)
+            if prop.get("kind") not in PROPOSAL_KINDS or not _proposal_ok(prop):
+                raise DraftError("proposal", "초안으로 불러올 수 있는 제안(핀 갱신·릴레이 전환·보류 정책)이 아니다", 409)
+            if prop.get("applied"):
+                raise DraftError("proposal", "이미 반영된 제안이다", 409)
+            prop["detail"] = detail
             return prop
     raise DraftError("proposal", "없는 경로 관제 제안", 404)
 
@@ -352,9 +370,14 @@ async def create_policy_draft(request: Request):
             pid = body["from_proposal"]
             if not isinstance(pid, int) or isinstance(pid, bool) or pid < 1:
                 raise ValueError("제안 번호")
-            prop = await _pin_proposal(pid)
-            view = drafts.create_pin_update(actor, prop["dest_id"], prop["detail"]["key_id"], prop["detail"]["config_sha256"],
-                                            proposal_id=pid, reason=reason)
+            prop = await _proposal(pid)
+            if prop["kind"] == "update_pin":
+                view = drafts.create_pin_update(actor, prop["dest_id"], prop["detail"]["key_id"], prop["detail"]["config_sha256"],
+                                                proposal_id=pid, reason=reason)
+            elif prop["kind"] == "switch_relay":
+                view = drafts.create_relay_switch(actor, prop["detail"]["to_relay"], proposal_id=pid, reason=reason)
+            else:
+                view = drafts.create_hold(actor, prop["dest_id"], proposal_id=pid, reason=reason)
         else:
             origin = body.get("origin", "dashboard")
             if origin not in ("dashboard", "tool"):
@@ -916,7 +939,7 @@ async def reject_terminal_draft(draft_id: str, request: Request):
         return JSONResponse({"error": "bad_request"}, status_code=400)
 
 
-PATHMON_VIEWS = ("flow", "requests", "ohttp", "rules", "actions", "alerts", "delivery", "live")
+PATHMON_VIEWS = ("flow", "requests", "ohttp", "rules", "actions", "alerts", "delivery", "live", "conditions")
 
 
 def _pathmon_params(view: str, query) -> dict:

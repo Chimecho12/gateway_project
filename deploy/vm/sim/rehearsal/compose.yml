@@ -24,7 +24,7 @@ services:
   gw:
     <<: *host
     hostname: n2sf-gw
-    mem_limit: 4096m
+    mem_limit: 5120m  # 실제 VM 시작값(NFR-ENV-08, 16GB 호스트 합계 10240MB): gw 5120, term1 1536, term2 768, relay 768, node 2048
     environment: {N2SF_SIM_ROLE: gw, N2SF_SIM_VM: gw}
     ports: ["127.0.0.1:2231:22"]
     volumes: [*key, "gw-docker:/var/lib/docker"]
@@ -36,7 +36,7 @@ services:
   term1:
     <<: *host
     hostname: n2sf-term1
-    mem_limit: 1024m
+    mem_limit: 1536m
     environment: {N2SF_SIM_ROLE: term, N2SF_SIM_VM: term1}
     ports: ["127.0.0.1:2232:22"]
     volumes: [*key, "term1-docker:/var/lib/docker"]
@@ -46,7 +46,7 @@ services:
   term2:
     <<: *host
     hostname: n2sf-term2
-    mem_limit: 1024m
+    mem_limit: 768m
     environment: {N2SF_SIM_ROLE: term, N2SF_SIM_VM: term2}
     ports: ["127.0.0.1:2233:22"]
     volumes: [*key, "term2-docker:/var/lib/docker"]
@@ -56,7 +56,7 @@ services:
   relay:
     <<: *host
     hostname: n2sf-relay
-    mem_limit: 1024m
+    mem_limit: 768m  # 릴레이 A·B 두 컨테이너(D6)
     environment: {N2SF_SIM_ROLE: relay, N2SF_SIM_VM: relay}
     ports: ["127.0.0.1:2234:22"]
     volumes: [*key, "relay-docker:/var/lib/docker"]

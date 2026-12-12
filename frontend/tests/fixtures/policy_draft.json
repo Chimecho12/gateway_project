@@ -48,9 +48,14 @@
       "mode": "plain_allowed",
       "relays": [
         {
-          "relay_id": "relay-lab-1",
-          "operator": "중계 사업자(시험)",
-          "role": "ohttp_relay"
+          "relay_id": "relay-a",
+          "operator": "relay-co-a",
+          "role": "primary"
+        },
+        {
+          "relay_id": "relay-b",
+          "operator": "relay-co-b",
+          "role": "backup"
         }
       ],
       "key_pins": [
@@ -73,7 +78,7 @@
       {
         "dest_id": "ext-ai",
         "xcert_dest_id": "node-01",
-        "operator": "외부 AI 사업자(시험)",
+        "operator": "ai-co",
         "description": "기관 밖 공개 등급 AI(OHTTP 경유)",
         "grade_ceiling": "O",
         "status": "active",

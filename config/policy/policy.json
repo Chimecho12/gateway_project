@@ -1,18 +1,22 @@
 {
   "typ": "n2sf-policy-bundle",
-  "bundle_version": "7",
+  "bundle_version": "8",
   "issue": 1,
   "policy_version": "p-2026-12-04-lab-1",
   "scope_version": "s-2026-12-04-test",
   "scope_sha256": "provision",
-  "description": "실습 정책 묶음 원본(기준 판). 기본 경로는 OHTTP 필수다. 경로 ①은 별도 서명된 평문 비교 정책에서만 허용한다. 운영 중 바꾸는 판은 초안 → 2인 승인 → 관리 PC 서명을 거친다.",
+  "description": "실습 정책 묶음 원본(기준 판). 기본 경로는 OHTTP 필수다. 경로 ①은 별도 서명된 평문 비교 정책에서만 허용한다. 운영 중 바꾸는 판은 초안 → 2인 승인 → 관리 PC 서명을 거친다. 릴레이는 주 relay-a·예비 relay-b(운영 주체가 서로·AI 쪽과 다름)이고 주 릴레이 전환도 같은 절차다.",
   "transport": {
     "mode": "ohttp_required",
-    "relays": [{"relay_id": "relay-lab-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
+    "relays": [{"relay_id": "relay-a", "operator": "relay-co-a", "role": "primary"}, {"relay_id": "relay-b", "operator": "relay-co-b", "role": "backup"}],
     "key_pins": [{"dest_id": "ext-ai", "key_id": 1, "config_sha256": "provision"}],
     "padding": {"enabled": false, "bucket_bytes": 1024},
     "unencapsulated_response": "discard",
     "key_posting": {"on_mismatch": "warn"}
+  },
+  "risk_thresholds": {
+    "pc05": {"window_seconds": 60, "min_samples": 3, "error_rate": 0.5, "p95_ms": 20000, "unencapsulated_burst": 5},
+    "pc07": {"window_seconds": 600, "min_samples": 5, "ratio": 0.2}
   },
   "terminals": {
     "enforce": true,
@@ -24,7 +28,7 @@
     {
       "dest_id": "ext-ai",
       "xcert_dest_id": "node-01",
-      "operator": "외부 AI 사업자(시험)",
+      "operator": "ai-co",
       "description": "기관 밖 공개 등급 AI(OHTTP 경유)",
       "grade_ceiling": "O",
       "status": "active",

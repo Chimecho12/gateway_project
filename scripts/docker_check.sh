@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Docker Compose 실검증(단일 PC). 새 상태 폴더로 처음부터 띄워 회귀 22건·공격 22건·경로표·관리 화면을 확인하고 정리한다.
-#   provision → docker compose build → up -d --wait → 건강·하드닝·단말 사슬 확인 → suite.sh docker(22) → attacks.sh docker(22)
+# Docker Compose 실검증(단일 PC). 새 상태 폴더로 처음부터 띄워 회귀 22건·공격 25건·경로표·관리 화면을 확인하고 정리한다.
+#   provision → docker compose build → up -d --wait → 건강·하드닝·단말 사슬 확인 → suite.sh docker(22) → attacks.sh docker(25)
 #   → path_table.sh docker(불일치 0) → control 화면(127.0.0.1:8087)·판정 기록 API(관리자 토큰)
 #   → 단말 제어(격리 E01·변조 E02·단말 간 차단 E04, 2인 승인·관리 PC 서명 단말 정책) → 검증 자원 정리
 # 사용: bash scripts/docker_check.sh            (Git Bash 또는 Linux, 비대화식)
@@ -182,12 +182,12 @@ printf '%s\n' "$out" | awk '/^시나리오  결과$/{show=1} show' | sed 's/^/  
 grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
 step "suite.sh docker 22건 ($(elapsed))" "$rc"
 
-# 6) 공격·관제 22건(단말 상태 B-DEV 4건 DV01~DV04 포함)
+# 6) 공격·관제 25건(릴레이 이상 PC05 3건, 단말 상태 B-DEV 4건 DV01~DV04 포함)
 export N2SF_ATTACK_RESULTS="$WORK/attacks.jsonl"
 out=$(bash scripts/attacks.sh docker 2>&1); rc=$?
 printf '%s\n' "$out" | awk '/^시나리오  결과$/{show=1} show' | sed 's/^/  /'
-grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
-step "attacks.sh docker 22건 ($(elapsed))" "$rc"
+grep -qx '합계: 25 일치, 0 불일치' <<< "$out" || rc=1
+step "attacks.sh docker 25건 ($(elapsed))" "$rc"
 
 # 7) 경로 비교표
 out=$(N2SF_PATH_TABLE_OUT="$WORK/path_comparison.md" bash scripts/path_table.sh docker 2>&1); rc=$?

@@ -3,7 +3,7 @@
 "공공기관이 생성형 AI를 안전하게 쓰는 환경(N2SF 모델 2)"의 축소판을 PC 한 대, 단일 VM, 또는 VM 네 대(gw, term, relay, node)에 띄우고 다음을 실험하는 묶음이다.
 
 - 등급(C/S/O) 통제: 게이트웨이 core 의 고정 단계와 내용 판정 서비스(dlp-svc), 판정 기록과 판정 코드 사전
-- 기관 밖 구간의 경로: OHTTP(RFC 9458) 캡슐과 릴레이(②③), 별도 실험 정책의 평문 비교(①)
+- 기관 밖 구간의 경로: OHTTP(RFC 9458) 캡슐과 릴레이 A·B(②③, 주·예비 전환은 2인 승인·서명), 별도 실험 정책의 평문 비교(①)
 - 처리 검증: 내부 확인서와 노드 처리 증거 대조(경로 ③), 반입 공격(R01~R04)과 자동 정지·승인 재개
 - 관리·관제 화면: 관리 대시보드(판정 기록, 정책)와 경로 관제 대시보드(흐름도, 요청 추적, OHTTP 상태, 위험·통제, 시험 관측)
 
@@ -16,7 +16,8 @@ n2sf-lab/
   commands.txt            가이드의 모든 명령어(Phase 순)
   docker-compose.yml      영역 4개 + 관리망과 컨테이너 9개(dlp, pathmon, control 포함), 선택 keycloak(--profile iam)
   Dockerfile              공통 이미지(서비스), Dockerfile.node 노드 VM 이미지(공개 소형 언어 모델 서빙, 선택)
-  requirements*.txt       기본 의존성(고정 판), dlp-svc 선택 엔진(Presidio), 노드 서빙 선택 엔진(transformers·torch)
+  requirements*.txt       기본 의존성(고정 판), dlp-svc 선택 엔진(Presidio), 노드 서빙 선택 엔진(transformers·torch),
+                          관리 화면 브라우저 시험 전용(Playwright, requirements-browser.txt)
   backend/                핵심 로직(서비스와 무관하게 재사용 가능). 폴더마다 README(실행·설정·계약)
     common/               등급, 정규화·해시, 서명, 기관 HMAC 참조값, 데이터 계약(JSON Schema), 판정 코드 사전,
                           정책 묶음, 텔레메트리 이벤트, OIDC 검증, 시험 관측 기록, 화면 정적 파일 제공(webui)
@@ -33,7 +34,7 @@ n2sf-lab/
     pathctl/              경로 관제 대시보드: 흐름도, 요청 추적, OHTTP 상태, 위험·통제, 시험 관측
   config/                 dlp-svc 범위표, 정책 묶음 원본, Keycloak realm
   lab/                    실습 환경
-    services/             영역별 서비스 진입점(core 8080·단말 mTLS 8088, egress 8081, relay 8082, node 8083, node_int 8084,
+    services/             영역별 서비스 진입점(core 8080·단말 mTLS 8088, egress 8081, relay A 8082·B 8091, node 8083, node_int 8084,
                           dlp 8085, pathmon 8086, control 8087, 업무망 에이전트 수신 8089). README 에 포트·영역·relay 계약
     terminal/             업무 단말 도구(시나리오 실행, 직접 질문, 기록 보기, 반입 공격·경로 관제 시나리오)
     agent/                모의 단말 에이전트(UEM 모사, osquery 결과 형식): 단말 인증서로 업무망 에이전트 수신에 상태 보고(10초 주기)
