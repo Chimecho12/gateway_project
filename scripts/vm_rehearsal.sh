@@ -221,6 +221,75 @@ if [ "$GPT2" = 1 ]; then
 else
   echo "[건너뜀] model mock ↔ gpt2: node 가 GPT-2 로 돌지 않는다"
 fi
+
+# 3b) 사후 표본 감사 묶음·결과 옮기기(n2sf.ps1 audit ring·register·force·pull·push·status). 팀 PC 는 이 PC 에서 팀 PC 꾸러미
+#     (deploy/teampc)를 한 계정 모드(DP_SINGLE=1)와 모의 DeepProve(testkit/audit/mock_deepprove)로 흉내 낸다. 실제 DeepProve 는 없다:
+#     등록(setup)은 하지 않고 리허설 전용 검증 키 자리표시(.run 아래)의 해시로 등록부 항목을 만든다. 모의 증명기는 실제 GPT-2 를
+#     증명하지 않으므로 표본은 '증명 안 됨(A-ERR)' 결과로 돌아온다. 결속·창 확인(prep)은 실제 GPT-2 토크나이저로 한다
+ABS=$(pwd -W 2>/dev/null || pwd)
+XF="$ABS/$WORK/dp-xfer"; TP="$ABS/$WORK/teampc"; MB="$ABS/testkit/audit/mock_deepprove/bin"
+rm -rf "$WORK/dp-xfer" "$WORK/teampc"; mkdir -p "$WORK/teampc/dpprove/models/gpt2-124m" "$WORK/teampc/dpverify/keys"
+kit() { DP_SINGLE=1 DP_PY="$PY" MOCK_DP_PY="$PY" DP_XFER="$XF" DP_PLAIN="$TP/plain" DP_PROVER="$TP/dpprove" DP_VERIFIER="$TP/dpverify" \
+  DP_WORKER_BIN="$MB/mock_dp_worker" DP_CLI_BIN="$MB/mock_dp_cli" DP_EXTRACT_BIN="$MB/mock_extract_logits" DP_BENCH_BIN="$MB/mock_bench_llm" \
+  DP_TIME="$MB/mock_time -v" DP_PROVE_TIMEOUT_SEC=60 DP_RECORDS="$TP/records" bash "deploy/teampc/$1" "${@:2}"; }
+audit_count() { ps1 audit status 2>&1 | tr -d '\r' | sed -n "s/.*\"$1\": \([0-9]*\).*/\1/p" | head -1; }
+pc "audit ring(묶음 서명 공개키 → dp-xfer\\to-teampc)" audit ring
+{ kit dp_install.sh && kit dp_keys.sh prover && kit dp_keys.sh verifier && kit dp_keys.sh export \
+    && kit dp_keys.sh import-ring "$XF/to-teampc/dp_export.json"; } > "$WORK/teampc-keys.log" 2>&1
+step "팀 PC 꾸러미(한 계정 모의): 열쇠 만들기, 공개 자료 내보내기, 묶음 서명 공개키 받기" $?
+printf 'rehearsal-only placeholder, not a verifying key\n' > "$WORK/teampc/dpverify/keys/dp-gpt2.vk"
+"$PY" - "$XF/from-teampc" "$WORK/teampc/dpverify/keys/dp-gpt2.vk" <<'PY'
+import hashlib, json, pathlib, sys
+out, vk = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+d = json.loads(pathlib.Path("config/audit/dp_registry/dp-gpt2.json").read_text(encoding="utf-8"))
+d.update(status="active", vk_sha256=hashlib.sha256(vk.read_bytes()).hexdigest())
+(out / "dp_registry-gpt2.json").write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
+PY
+pc "audit register(팀 PC 공개 자료·등록부 항목·토크나이저 → gw core, core 다시 띄움)" audit register
+# GPT-2 가중치를 받았으면 그 토크나이저(고정 해시)도 gw 에 간다: 한국어 요청은 256 토큰을 넘어 잘리므로 gw 가 다시 만들려면 필요하다
+last_has "팀 PC 를 gw 에 등록했다" && { [ "$GPT2" = 0 ] || last_has "토크나이저: dp-gpt2"; }
+step "gw 에 팀 PC 등록(결과 서명 공개키·age 수신자·dp-gpt2 active·GPT-2 토크나이저)" $?
+if [ "$GPT2" = 1 ]; then
+  cp lab/models/hf/gpt2/tokenizer.json lab/models/hf/gpt2/config.json "$WORK/teampc/dpprove/models/gpt2-124m/"
+  pc "audit force on(표본 강제 모드)" audit force on
+  pc "send OK → PASS(표본 대상)" send OK
+  n=0; for _ in 1 2 3 4 5 6; do n=$(audit_count outbox_bundles); [ "${n:-0}" -ge 1 ] && break; sleep 5; done
+  ps1 audit status 2>&1 | tr -d '\r' | sed 's/^/    /'  # 표본 선정 셈·사유(묶음이 없을 때 어디서 멈췄는지)
+  [ "${n:-0}" -ge 1 ]; step "gw outbox 에 감사 묶음(age 암호문) ${n:-0}개" $?
+  pc "audit pull(gw outbox → dp-xfer\\to-teampc)" audit pull
+  last_has "새 묶음 [1-9]"; step "audit pull: 새 묶음을 전달 폴더로(.sha256 대조)" $?
+  { kit dp_round.sh intake; kit dp_round.sh prove; } > "$WORK/teampc-round.log" 2>&1
+  # 결속·창 확인 결과(prep.json)는 내보낸 뒤 cleanup 이 지우므로 그 전에 본다
+  "$PY" - "$WORK/teampc/plain/prover/work" <<'PY'
+import json, pathlib, sys
+preps = [json.loads(p.read_text(encoding="utf-8")) for p in pathlib.Path(sys.argv[1]).glob("smp-*/prep.json")]
+assert preps and all(p["status"] == "ok" and p["tokens_match"] for p in preps), preps
+print(f"    결속·창 확인: {len(preps)}개 일치(창 {', '.join(str(p['window']) for p in preps)})")
+PY
+  rc=$?
+  for s in verify aux result outtake cleanup; do kit dp_round.sh "$s"; done >> "$WORK/teampc-round.log" 2>&1
+  grep -q "받은 묶음 [1-9]" "$WORK/teampc-round.log" && grep -q "결과 [1-9]개와 해시 목록" "$WORK/teampc-round.log" || rc=1
+  sed 's/^/    /' "$WORK/teampc-round.log" | tail -14
+  step "팀 PC 한 바퀴(묶음 풀기·서명·수신자 확인, 실제 GPT-2 토크나이저로 결속·창 일치, 모의 증명기는 GPT-2 거부 → 결과 서명·해시 목록)" $rc
+  pc "audit push(dp-xfer\\from-teampc → gw inbox)" audit push
+  n=0; for _ in $(seq 1 12); do n=$(audit_count inbox_processed); [ "${n:-0}" -ge 1 ] && break; sleep 5; done
+  ps1 audit status 2>&1 | tr -d '\r' | tee "$WORK/last.out" | sed 's/^/    /'
+  [ "${n:-0}" -ge 1 ] && last_has '"inbox_rejected": 0'; step "core 반입: 결과 서명·해시·vk 확인 뒤 판정 기록에 첨부(처리 ${n:-0}, 거부 0)" $?
+  pc "audit force off" audit force off
+else
+  echo "[건너뜀] 표본 고르기: node 가 GPT-2 로 돌지 않는다(모의 모델은 생성 메타데이터가 없다). 옮기기·거부만 확인한다"
+  mkdir -p "$WORK/teampc/fake"
+  printf '{"bundle": {"sample_id": "smp-20000101-0001", "request_ref": "%064d", "dp_reg_id": "dp-gpt2"}}\n' 0 > "$WORK/teampc/fake/b.json"
+  printf '{"status": "error", "attempts": 2, "prove_sec": null, "peak_rss_mib": null, "proof_sha256": null}\n' > "$WORK/teampc/fake/p.json"
+  "$PY" deploy/teampc/dptools.py result --bundle "$WORK/teampc/fake/b.json" --prove "$WORK/teampc/fake/p.json" --vk "$WORK/teampc/dpverify/keys/dp-gpt2.vk" \
+    --key "$WORK/teampc/dpverify/keys/result_sign.json" --out-dir "$WORK/dp-xfer/from-teampc" >/dev/null &&
+    "$PY" deploy/teampc/dptools.py manifest --dir "$WORK/dp-xfer/from-teampc" >/dev/null
+  step "모르는 표본의 서명 결과 한 건(옮기기 확인용)" $?
+  pc "audit push(dp-xfer\\from-teampc → gw inbox)" audit push
+  n=0; for _ in $(seq 1 12); do n=$(audit_count inbox_rejected); [ "${n:-0}" -ge 1 ] && break; sleep 5; done
+  [ "${n:-0}" -ge 1 ]; step "core 반입: 대장에 없는 표본 결과는 거부(rejected ${n:-0})" $?
+fi
+
 if [ "$GPT2" = 1 ] && [ "$GEMMA" = 1 ]; then
   # GPT-2 → Gemma 3(열쇠 그대로). 아래 단말 화면·R01·재개를 Gemma 3 위에서 하고 끝에 GPT-2 로 되돌린다
   pc "model gemma3(열쇠 그대로, 정책은 두 모델 승인을 거쳐 Gemma 3 만)" model gemma3

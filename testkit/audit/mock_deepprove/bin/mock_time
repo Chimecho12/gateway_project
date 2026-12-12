@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# 모의 /usr/bin/time -v (시험 전용). 명령을 돌리고 GNU time -v 형식의 걸린 시간·최대 메모리 줄을 표준 오류에 쓴다.
+# 최대 메모리는 잴 수 없어 MOCK_DP_RSS_KB(기본 524288)를 쓴다. 종료 코드는 명령의 것이다
+[ "${1:-}" = "-v" ] && shift
+t0=$(date +%s%N)
+"$@"
+rc=$?
+t1=$(date +%s%N)
+cs=$(( (t1 - t0) / 10000000 ))
+if [ "$rc" -eq 137 ]; then echo "Command terminated by signal 9" >&2
+elif [ "$rc" -ne 0 ]; then echo "Command exited with non-zero status $rc" >&2; fi
+printf '\tCommand being timed: "%s"\n' "$(basename "${1:-}")" >&2
+printf '\tElapsed (wall clock) time (h:mm:ss or m:ss): %d:%02d.%02d\n' $((cs / 6000)) $(((cs / 100) % 60)) $((cs % 100)) >&2
+printf '\tMaximum resident set size (kbytes): %s\n' "${MOCK_DP_RSS_KB:-524288}" >&2
+exit "$rc"

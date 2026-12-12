@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# 모의 DeepProve(worker). 시험 전용(testkit). 실제 바이너리가 아니다. MOCK_DP_PY 로 파이썬을 고른다
+exec "${MOCK_DP_PY:-python3}" "$(dirname "$0")/../mock_dp.py" worker "$@"

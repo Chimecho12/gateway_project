@@ -15,7 +15,9 @@ def wilson(correct: int, n: int, z: float = Z95) -> tuple[float, float]:
     denom = 1 + z2 / n
     centre = p + z2 / (2 * n)
     margin = z * math.sqrt(p * (1 - p) / n + z2 / (4 * n * n))
-    return max(0.0, (centre - margin) / denom), min(1.0, (centre + margin) / denom)
+    low, high = max(0.0, (centre - margin) / denom), min(1.0, (centre + margin) / denom)
+    # 끝값(0건·전부)의 경계는 정확히 0·1 이다(부동소수 오차로 0.9999999999999998 이 되어 1/N = 1 을 놓치지 않게)
+    return (0.0 if correct == 0 else low), (1.0 if correct == n else high)
 
 
 def judge(kind: str, accuracy: float, low: float, high: float, chance: float, near_one: float) -> str:

@@ -12,7 +12,7 @@ COPY config ./config
 COPY lab/__init__.py lab/config.py lab/store.py ./lab/
 COPY lab/models/*.weights.json ./lab/models/
 COPY lab/services ./lab/services
-COPY lab/tools/__init__.py lab/tools/healthcheck.py lab/tools/ctl.py lab/tools/tcp_gate.py ./lab/tools/
+COPY lab/tools/__init__.py lab/tools/healthcheck.py lab/tools/ctl.py lab/tools/tcp_gate.py lab/tools/dp_xfer.py ./lab/tools/
 # 루트가 읽기 전용이고 PYTHONDONTWRITEBYTECODE=1 이라 실행 중에는 .pyc 를 쓰지 못한다. 빌드 때 미리 컴파일해 둔다
 RUN python -m compileall -q backend config lab \
  && useradd --system --uid 10001 --user-group --no-create-home --shell /usr/sbin/nologin n2sf

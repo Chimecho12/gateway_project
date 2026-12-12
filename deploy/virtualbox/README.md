@@ -81,7 +81,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `status` | VM 별 서비스 상태·건강, node 모델(GPT-2 또는 모의 모델로 물러남), gw 운영 중 정책, term 소켓·토큰 파일, control, 전달 | 건강하지 않은 서비스가 있으면 종료 1 |
 | `logs <VM> [서비스] [-Tail N]` | `docker compose logs` | |
 | `check` | 다섯 VM 건강, PC → control, term1 → core 닿음, term1 → 송신부·릴레이 A·B·노드·관리망 막힘, gw 송신부 → 릴레이 A·B 닿음, 릴레이 A·B → 노드 닿음 | `check: 문제 N건` |
-| `regress` | 22건(scripts/suite.sh 와 같은 순서). 정책 판은 PC 에서 서명해 gw 로 보낸다. 토큰은 PC 에서 30분짜리로 발급해 표준 입력으로만 넘긴다 | `합계: X 일치, Y 불일치`, 종료 1 |
+| `regress` | 22건(scripts/suite.sh 와 같은 순서). 정책 판은 PC 에서 서명해 gw 로 보낸다. 토큰은 PC 에서 30분짜리로 발급해 표준 입력으로만 넘긴다. 끝나면 회차 기록(FR-TST-09: VM 시각 비교·이미지 ID·정책 판·자료 해시·가상화 방식)을 `run_dir\archive` 에 남긴다 | `합계: X 일치, Y 불일치`, 종료 1 |
 | `token [-Hours N] [-Clip]` | 사용자·실험자 토큰(기본 3시간)을 term1 `~/n2sf-lab/run/ui/token.json`(0640, 그룹은 SSH 사용자 그룹)에, 관리자 A(작성자)·B(승인자) 토큰을 `dist\pc-state\tokens\admin-{a,b}.txt`(현재 사용자만 읽기)에 쓴다. `-Clip` 은 하나씩 클립보드에 넣고 Enter 뒤 다음, 끝나면 비운다 | |
 | `ui [-Stop] [-NoBrowser] [-Hidden]` | term1 의 유닉스 소켓을 `ssh -N -L 127.0.0.1:<ui_port>:<소켓>` 으로 전달하는 창을 띄우고(최소화, `-Hidden` 은 숨김) 단말 화면과 관제 실시간 화면(`<control>/ui/pathctl/#/live`)을 연다. `-Stop` 은 pid 파일로 그 ssh 만 닫는다 | 포트를 다른 프로그램이 쓰면 거부. 소켓이 없으면 `status`, `logs term1 terminal_ui` 안내 |
 | `attack <ID>`, `attack off`, `attack status` | relay·node 컨테이너 안에서 `lab.tools.ctl` 로 훅을 켜고 끈다(경계 서비스는 외부 VM 을 제어하지 않는다). node: R01 model_swap, R02 stale_replay, R03 foreign_key, R04 skip_precheck, C07 swap_response. relay: C03 tamper_request, C04 tamper_response, C05 replay | |
@@ -94,7 +94,11 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `reset` | 공격 끄기, 경로 ② 끄기, 정지 상태면 안내(정지 해제는 두 관리자 절차로만) | |
 | `model status\|test\|gpt2\|gemma3\|mock` | `status` 는 node 모델과 gw 승인 모델을 본다. `test` 는 문서 없는 짧은 질문과 문서 첨부 요청을 각각 세 번 잰다. 기준은 모의 모델 10초 미만, GPT-2 15초 미만, Gemma 3 18초 미만이다. 모델 변경은 열쇠·이미지를 유지하며 정책과 node 모델을 바꾼다 | `test` 는 기준 이상이거나 PASS 가 아닌 건이 있으면 종료 1. 모델을 바꿀 선행 조건이 안 맞으면 종료 3 |
 | `clip A\|B\|user\|experimenter\|clear` | `token` 이 쓴 관리자 A·B 토큰 파일, 또는 업무 단말 화면 계정(lab-user·lab-experimenter, `build` 가 `pc-state\login\terminal.env` 에 둔다) 비밀번호를 클립보드에 하나 넣는다(값은 찍지 않음). 관제 화면 토큰 칸·단말 화면 로그인 칸에 Ctrl+V 한 뒤 `clip clear` | 파일이 없으면 `token`·`build` 안내 |
-| `open term\|live\|risk\|admin [-NoBrowser]` | 설정의 `ui_port`·`control_url` 로 단말 화면, 관제 실시간, 관제 위험·통제, 관리 대시보드를 기본 브라우저 새 탭으로 연다(관리자 B 용 탭 등). `-NoBrowser` 는 주소만 출력 | 모르는 이름은 종료 2 |
+| `open term\|live\|flow\|risk\|conditions\|admin\|policy\|terminals\|dp-audit [-NoBrowser]` | 설정의 `ui_port`·`control_url` 로 단말 화면, 관제 실시간, 관제 위험·통제, 관리 대시보드(판정 기록·정책·단말·사후 감사)를 기본 브라우저 새 탭으로 연다(관리자 B 용 탭 등). `-NoBrowser` 는 주소만 출력 | 모르는 이름은 종료 2 |
+| `audit kit\|ring\|register\|pull\|push\|status\|force on\|off [-Force]` | 사후 표본 감사(DeepProve) 전달. `kit` 팀 PC 꾸러미를 `%USERPROFILE%\dp-xfer\to-teampc\kit` 에(SHA256SUMS, DeepProve·열쇠 없음). `ring` 관리 PC 의 묶음 서명 공개키를 to-teampc 에. `register` from-teampc 의 공개 자료(결과 서명 공개키·전달 공개키·등록부 항목)를 공개 자료만인지 확인해 gw core 상태에 넣고 core 재기동. build 가 받은 모델 토크나이저(등록부 고정 해시가 같은 것만)도 함께 넣는다(잘린 긴 입력의 표본 선정). `pull` gw 봉인 저장소 outbox 의 암호문 묶음을 core 안 `lab.tools.dp_xfer` 로 꺼내 해시 확인 뒤 to-teampc 에(이미 받은 표본은 `pulled.txt` 로 건너뜀, `-Force` 면 다시). `push` from-teampc 의 결과·해시 목록을 확인해 gw inbox 로(보낸 파일은 `from-teampc\sent\<시각>`). `status` gw 묶음·결과 건수, 강제 모드, core 가 다시 뜬 뒤의 표본 선정 셈(본 것·고른 것·보관·제외·상한·내보냄)과 사유 코드(원문 없음). `force on\|off` 표본 강제 모드(기준선 수집 때만, 하루 상한은 그대로) | 해시·이름이 맞지 않거나 비밀 열쇠 꼴 파일이 있으면 종료 3. 설정 `dp_xfer` 로 전달 폴더를 바꾼다 |
+| `zone-check [live]` | 영역별 열쇠 배치(NFR-SEC-11). VM 묶음 검사(`vm_bundle check --dist`), `live` 는 켜진 VM 마다 상태 폴더 파일 이름(값 없음)을 모아 다른 영역 열쇠·관리 PC 전용 폴더·DeepProve 파일·빠진 자기 열쇠를 본다 | 위반이 있으면 종료 1 |
+| `memory` | VM 별 메모리 실측(NFR-ENV-08): 전체·사용 가능·컨테이너별 사용량을 보이고 `run_dir\memory-<시각>.md` 에 남긴다 | 읽지 못한 VM 이 있으면 종료 1 |
+| `snapshot take\|list\|restore [이름]` | 실제 VirtualBox VM 다섯 대 스냅숏(NFR-ENV-10). 다중 VM 검증 뒤 `snapshot take multi-vm-verified`, 되돌리기는 VM 을 끈 뒤 `restore` | 리허설 모의는 건너뜀 |
 
 설정 파일은 `-Config` → 환경 변수 `N2SF_CONFIG` → 기본 `n2sf.config.json` 순서로 고른다(환경 변수를 쓰면 첫 줄에 출처를 찍는다). 같은 PowerShell 창에서 `$env:N2SF_CONFIG` 를 리허설 모의 설정으로 두면 실제 VM 과 같은 명령이 모의를 향한다. `N2SF_NO_BROWSER=1` 이면 `ui`·`open` 이 브라우저를 띄우지 않는다(자동 점검용).
 

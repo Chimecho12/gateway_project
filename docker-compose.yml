@@ -174,6 +174,7 @@ services:
       N2SF_STORE_LOCK_WAIT_SECONDS: "${N2SF_STORE_LOCK_WAIT_SECONDS:-5}"
       N2SF_TERMINALS_DIR: /data/terminals
       N2SF_TERMINAL_POLICY_DIR: /terminal-policy  # 서명 단말 정책(격리·폐기·세션 종료, FR-OPS-05)
+      N2SF_AUDIT_FORCE: "${N2SF_AUDIT_FORCE:-0}"  # 표본 강제 모드(기준선 수집 때만 1, n2sf.ps1 audit force on)
     volumes:
       - "${N2SF_STATE_ROOT:-./state}/core:/state:ro"
       - "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro"  # 단말 상태 등록부(읽기만)

@@ -66,7 +66,8 @@ CODE_FILES = ("docker-compose.yml", "Dockerfile", "Dockerfile.node", ".dockerign
               "requirements-dlp.txt", "pyproject.toml", "README.md")
 CODE_DIRS = ("backend", "config", "deploy", "lab", "scripts", "testkit")
 CODE_SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".run", "state", "secure", "dist", ".cache"}
-CODE_SKIP_PREFIX = ("lab/models/hf",)
+# 팀 PC 꾸러미와 모의 증명기는 VM 에 보내지 않는다(증명은 팀 PC 에서만, NFR-ENV-11·IF-HW-03. 꾸러미는 lab.tools.teampc_kit 으로 따로)
+CODE_SKIP_PREFIX = ("lab/models/hf", "deploy/teampc", "testkit/audit/mock_deepprove")
 CODE_SKIP_SUFFIX = (".pyc", ".pyo", ".safetensors", ".bin", ".log")
 # DeepProve 실행 파일·키·증명과 감사 묶음·표본(팀 PC 와 core 상태 폴더에만. VM 묶음에 넣지 않고, 들어 있으면 check 가 위반으로 본다)
 DP_DENY = re.compile(r"(^|/)(llm-proof-[^/]*|deep-prove[^/]*|extract-logits[^/]*|bench-llm[^/]*|[^/]+\.(pk|vk|age)|dp/samples/[^/]+)$")
@@ -415,6 +416,37 @@ def check(dist: Path, hashes: bool = True) -> int:
     return 1 if fail or pc_missing else 0
 
 
+
+def zones(listing: Path) -> int:
+    """배포된 VM 상태 폴더의 파일 이름 목록(<역할>.txt, n2sf-vm.sh keys)을 영역별 열쇠 배치와 대조한다(NFR-SEC-11). 값은 보지 않는다."""
+    table = vm_state.secrets_by_vm()
+    files = sorted(Path(listing).glob("*.txt"))
+    if not files:
+        print("VM 목록이 없다")
+        return 1
+    fail = 0
+    for f in files:
+        role = f.stem
+        if role not in table or role == "pc":
+            print(f"{role}: 모르는 역할")
+            fail += 1
+            continue
+        names = [n.strip() for n in f.read_text(encoding="utf-8-sig").splitlines() if n.strip()]
+        found = secrets_in(names)
+        foreign = [rel for vm, rels in found.items() if vm != role for rel in rels]
+        pc_only = [n for n in names if n.split("/")[0] in PC_KEEP]
+        dp = [n for n in names if DP_DENY.search(n)]
+        missing = [r for r in table[role] if not r.startswith("iam/") and r not in found[role]]
+        ok = not foreign and not pc_only and not dp and not missing
+        print(f"{role}: 파일 {len(names)}개, 자기 열쇠 {len(found[role])}개, 다른 영역 열쇠 {len(foreign)}건, 관리 PC 전용 {len(pc_only)}건, "
+              f"DeepProve 산출물 {len(dp)}건  {'정상' if ok else '위반'}")
+        for rel in sorted(set(foreign + pc_only + dp)):
+            print(f"  들어 있으면 안 되는 것: {rel}")
+        for rel in missing:
+            print(f"  빠진 자기 열쇠: {rel}")
+        fail += 0 if ok else 1
+    return 1 if fail else 0
+
 REGRESS_IDS = ["A01", *[f"B{i:02d}" for i in range(1, 14)], "C01"]
 
 
@@ -469,6 +501,8 @@ def main() -> None:
     s.add_argument("--force", action="store_true")
     s = sub.add_parser("check")
     s.add_argument("--dist", required=True, type=Path)
+    s = sub.add_parser("zones", help="배포된 VM 상태 폴더 이름 목록(<역할>.txt) ↔ 영역별 열쇠 배치(NFR-SEC-11)")
+    s.add_argument("--listing", required=True, type=Path)
     s = sub.add_parser("weights")
     s.add_argument("--dir", default=str(MODELS_DIR), type=Path)
     s = sub.add_parser("policy-draft")
@@ -502,6 +536,8 @@ def main() -> None:
         sys.exit(build(a.dist, a.model, a.rev, a.force))
     elif a.cmd == "check":
         sys.exit(check(a.dist))
+    elif a.cmd == "zones":
+        sys.exit(zones(a.listing))
     elif a.cmd == "weights":
         print(json.dumps(weights_status(a.dir)))
     elif a.cmd == "policy-draft":

@@ -64,4 +64,6 @@ node_mode normal
 $R "$XPY" -m lab.tools.bypass >/dev/null 2>&1; row C08 $?
 echo -e "시나리오  결과$ROWS"
 echo "합계: $PASS 일치, $FAIL 불일치"
+# 회차 기록(FR-TST-09, run/archive). 결과 요약 줄과 종료 코드는 바꾸지 않는다(기록 실패는 경고만)
+"$PY" -m lab.tools.run_archive record --script suite --mode "$MODE" --pass "$PASS" --fail "$FAIL" >&2 || echo "회차 기록 못 함" >&2
 [ "$FAIL" -eq 0 ]

@@ -54,4 +54,6 @@ ctl uncertified off
 "$PY" -m lab.tools.policy apply default --state "$ST" --live "$LIVE"
 "$PY" -m lab.terminal.attack table --out "${N2SF_PATH_TABLE_OUT:-docs/path_comparison.md}"
 echo "불일치 $FAIL 건"
+# 회차 기록(FR-TST-09, run/archive). 결과 요약 줄과 종료 코드는 바꾸지 않는다(기록 실패는 경고만)
+"$PY" -m lab.tools.run_archive record --script path_table --mode "$MODE" --pass 0 --fail "$FAIL" >&2 || echo "회차 기록 못 함" >&2
 [ "$FAIL" -eq 0 ]

@@ -9,6 +9,8 @@
   status         pending(팀 PC 등록 전) | active(표본 대상) | retired
   vk_sha256      팀 PC 등록 때 정한 검증 키 해시(결과 반입 때 대조). baseline 은 기준선 기록(없으면 집계 판정을 하지 않는다)
 등록부 파일은 config/audit/dp_registry/*.json(이미지 안, 읽기 전용) 또는 N2SF_DP_REGISTRY_DIR. 키·증명 파일은 두지 않는다.
+팀 PC 등록(vk_sha256·status·baseline)은 core 상태 폴더 audit/dp_registry/*.json 에 두고 같은 등록 ID 를 덮는다(with_overlay).
+덮는 항목은 모델(model_id·model_hash)·용량·입력 규칙을 바꿀 수 없다(바뀌면 무시하고 기록만). 형식이 틀린 파일도 무시한다.
 설정(config/audit/audit.json, N2SF_AUDIT_CONFIG): enabled, rate, daily_cap, retention_days, proof_retention_days, window_n,
 prove_timeout_min, verify_limit_sec, force(표본 강제 모드: 기준선 수집 때 상한 안에서 모든 대상 요청을 고른다).
 하루 상한 기본값은 floor(480 ÷ 증명 중앙 분 ÷ 3) 로 정한다(daily_cap_for).
@@ -116,6 +118,25 @@ class Registry:
         d = Path(env.get("N2SF_DP_REGISTRY_DIR") or directory or DEFAULT_REGISTRY_DIR)
         docs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(d.glob("*.json"))] if d.is_dir() else []
         return cls([Entry.parse(doc) for doc in docs])
+
+    def with_overlay(self, directory: Path | None) -> tuple["Registry", list[str]]:
+        """팀 PC 등록 항목으로 같은 등록 ID 를 덮은 새 등록부와, 무시한 파일 이름(사유) 목록."""
+        entries, skipped = dict(self.entries), []
+        if directory is None or not Path(directory).is_dir():
+            return self, skipped
+        for p in sorted(Path(directory).glob("*.json")):
+            try:
+                e = Entry.parse(json.loads(p.read_text(encoding="utf-8")))
+            except (ValueError, OSError) as exc:  # 형식 오류(스키마·JSON)
+                skipped.append(f"{p.name}: 형식({type(exc).__name__})")
+                continue
+            base = entries.get(e.dp_reg_id)
+            fixed = ("model_id", "model_hash", "capacity", "prompt_rule", "prompt_limit", "tokenizer", "tokenizer_sha256", "stop_ids", "trailing")
+            if base is not None and any(getattr(base, k) != getattr(e, k) for k in fixed):
+                skipped.append(f"{p.name}: 모델·용량·입력 규칙이 이미지 등록부와 다르다")
+                continue
+            entries[e.dp_reg_id] = e
+        return Registry(list(entries.values())), skipped
 
     def get(self, dp_reg_id: str) -> Entry | None:
         return self.entries.get(dp_reg_id)

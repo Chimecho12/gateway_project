@@ -140,6 +140,28 @@ def test_dp06_tampered_generation_meta_fails_binding_a_bnd(env):
     assert not env.service.samples.exists(sid)
 
 
+def test_dp06b_output_roundtrip_allows_only_an_incomplete_last_character_at_the_length_limit():
+    # 실제 GPT-2(바이트 BPE)는 출력 상한(length)에서 한국어 글자 바이트 가운데서 끊길 수 있다. 그 꼬리는 글로 되돌릴 수 없으므로
+    # 꼬리만 예외로 두고(CR-D8-20), 가운데가 깨졌거나·정규형이 아니거나·멈춤(stop)으로 끝난 출력은 그대로 결속 실패다(FR-DPA-02)
+    pytest.importorskip("tokenizers")
+    from backend.audit.bundle import output_roundtrips
+    from backend.common import tokenizer as toks
+    path = ROOT / "lab" / "models" / "hf" / "gpt2"
+    if not (path / "tokenizer.json").is_file():
+        pytest.skip("GPT-2 tokenizer.json 없음")
+    tok = toks.load(path, None)
+    ids = tok.encode(" 공공기관 내부 검토 문서를 요약합니다", add_special_tokens=False)
+    assert output_roundtrips(tok, ids, "length", len(ids)) and output_roundtrips(tok, ids, "stop", 64)
+    cut = next(ids[:k] for k in range(len(ids) - 1, 1, -1) if tok.decode(ids[:k]).endswith("\ufffd"))
+    assert tok.encode(tok.decode(cut), add_special_tokens=False) != cut  # 끊긴 꼬리는 왕복하지 않는다
+    assert output_roundtrips(tok, cut, "length", len(cut))
+    assert not output_roundtrips(tok, cut, "stop", len(cut)) and not output_roundtrips(tok, cut, "length", len(cut) + 1)
+    middle = next(ids[:k] + ids[k + 1:] for k in range(1, len(ids) - 1) if "\ufffd" in tok.decode(ids[:k] + ids[k + 1:])[:-1])
+    assert not output_roundtrips(tok, middle, "length", len(middle))  # 가운데가 깨진 출력
+    split = tok.encode(" t", add_special_tokens=False) + tok.encode("he", add_special_tokens=False)
+    assert tok.decode(split) == " the" and not output_roundtrips(tok, split, "length", len(split))  # 정규형이 아닌 토큰 나눔
+
+
 def test_dp07_unreturned_sample_expires_a_exp_and_is_erased(env):
     out = env.run("sess-dp07-0001")
     sid = env.sample(out)
@@ -209,6 +231,7 @@ def test_dp10_legacy_node_without_gen_meta_is_excluded_and_realtime_unchanged(en
     assert out.action == "PASS" and "n2sf_gen" not in out.audit_material["node_payload"]
     assert env.sample(out) is None
     assert [r["reason"] for r in env.world.store.dp_rows(events=("excluded",))] == ["no_gen_meta"]
+    assert env.service.stats()["why"] == {"excluded:no_gen_meta": 1}  # 운영 점검(audit status)에 사유 코드만 보인다
     legacy = env.run("sess-dp10-0002", engine=MockEngine(ROOT / "lab" / "models" / "mock-llm-1.weights.json"))
     assert legacy.action == "PASS" and env.sample(legacy) is None  # 메타 없는 모의 모델(기존 22건 경로)
 

@@ -21,16 +21,20 @@ class TokenizerError(ValueError):
 
 
 class ToyTokenizer:
-    def __init__(self, specials: dict[str, int] | None = None, eos_id: int = 1) -> None:
+    """bos_id 를 주면 add_special_tokens=True 일 때 맨 앞에 그 ID 를 붙인다(Gemma 3 tokenizer.json 의 후처리 흉내, 팀 PC 모의 시험용).
+    기본(None)은 아무것도 붙이지 않는다(노드·게이트웨이의 모의 모델은 이 기본값을 쓴다)."""
+
+    def __init__(self, specials: dict[str, int] | None = None, eos_id: int = 1, bos_id: int | None = None) -> None:
         self.specials = dict(specials or {})
         self.by_id = {v: k for k, v in self.specials.items()}
         self.eos_token_id = eos_id
+        self.bos_id = bos_id
         names = sorted(self.specials, key=len, reverse=True)
         self._split = re.compile("(" + "|".join(re.escape(s) for s in names) + ")") if names else None
 
     def encode(self, text: str, add_special_tokens: bool = True) -> list[int]:
         parts = self._split.split(text) if self._split else [text]
-        out: list[int] = []
+        out: list[int] = [self.bos_id] if (add_special_tokens and self.bos_id is not None) else []
         for p in parts:
             if p in self.specials:
                 out.append(self.specials[p])
@@ -98,6 +102,31 @@ def load(model_dir: Path, expected_sha256: str | None = None) -> Adapter:
     path = Path(model_dir) / "tokenizer.json"
     if expected_sha256 is not None and file_sha256(path) != expected_sha256:
         raise TokenizerError("tokenizer.json 해시가 고정값과 다르다")
+    return Adapter(Tokenizer.from_file(str(path)))
+
+
+TOY_MARK = "n2sf_toy"  # 모의 tokenizer.json 표지({"n2sf_toy": "gpt2"|"gemma3", "add_bos": 2|null}). 팀 PC 모의 시험만 쓴다
+
+
+def load_file(path: Path, expected_sha256: str | None = None) -> Adapter:
+    """tokenizer.json 한 파일을 읽는다(팀 PC 꾸러미·모의 DeepProve 가 같이 쓴다). 모의 표지가 있으면 ToyTokenizer, 아니면 tokenizers.
+    고정 해시가 있으면 먼저 대조한다."""
+    import json
+
+    path = Path(path)
+    if expected_sha256 is not None and file_sha256(path) != expected_sha256:
+        raise TokenizerError("tokenizer.json 해시가 고정값과 다르다")
+    raw = path.read_bytes()
+    if len(raw) < 4096:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            doc = None
+        if isinstance(doc, dict) and doc.get(TOY_MARK) in ("gpt2", "gemma3"):
+            base = toy_for(doc[TOY_MARK])
+            return Adapter(ToyTokenizer(base.specials, base.eos_token_id, doc.get("add_bos")))
+    from tokenizers import Tokenizer  # 선택 의존(팀 PC venv). 없으면 ImportError
+
     return Adapter(Tokenizer.from_file(str(path)))
 
 

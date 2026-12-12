@@ -1,4 +1,4 @@
-# 판 고정과 라이선스(NFR-MAI-07, 2026-12-04 기준)
+# 판 고정과 라이선스(NFR-MAI-07, 2026-12-04 기준, DeepProve 2026-12-12)
 
 판은 저장소 안 파일에 고정하고, 이 문서는 그 위치와 출처를 모은다. 판을 바꾸면 이 표와 고정한 파일을 같이 고친다.
 
@@ -20,7 +20,7 @@
 | 화면 실행 의존성: react / react-dom / @xyflow/react | 19.3.1 / 19.3.1 / 13.0.3 | `frontend/package.json`, `frontend/package-lock.json` | MIT / MIT / MIT | 관리·관제 대시보드(IF-UI-02·03), 흐름도. 빌드 산출물에 들어가는 것은 이 셋뿐이다 |
 | 화면 개발 의존성: vite / @vitejs/plugin-react / typescript / vitest / jsdom / @testing-library/react·dom / json-schema-to-typescript | 8.4.1 / 6.3.1 / 7.0.2 / 5.1.2 / 31.0.1 / 16.3.3·10.4.2 / 16.0.0 | 같은 곳 | MIT / MIT / Apache-2.0 / MIT / MIT / MIT / MIT | 빌드, 타입 검사, 화면 시험, 스키마 → 타입 생성. 간접 의존성 중 lightningcss(MPL-2.0, 빌드 때만), argparse(PSF-2.0), lru-cache(BlueOak-1.0.0)는 개발 전용이며 산출물에 들어가지 않는다. `npm audit` 0건(2026-12-04) |
 | Node.js / npm | 22.12 이상(검증 24.21.0) / 검증 11.19.0 | `frontend/package.json` `engines`(node 하한) | MIT / Artistic-2.0 | 화면 빌드·시험(서비스 실행에는 필요 없음) |
-| DeepProve | 게이트웨이·노드는 실행하지 않음(팀 PC 판 고정은 D8) | - | 조건 확인 필요 | 사후 표본 감사(D7): core 는 표본 묶음만 만들어 내보내고 결과를 받는다. 실행 파일·키·증명은 저장소·이미지·VM 묶음에 넣지 않는다(`.gitignore`, `.dockerignore`, `lab/tools/vm_bundle.py` DP_DENY) |
+| DeepProve | 커밋 `cc1e8e5a46b66070d9214bad9831f90645e36a4c`(git 의존성 dp-crypto `22e8e93`, Rust 툴체인 `nightly-2026-01-27`), 수정 없이 CPU 빌드. **저장소에 넣지 않음**(소스·실행 파일·키·증명 모두) | 팀 PC 꾸러미 `deploy/teampc/models.json`·`dp_check.sh build`(커밋·툴체인·수정 0건 확인), 꾸러미 README | Lagrange 독점 라이선스(내부 시험·평가, 무수정 사용만). 사용 조건 확인 틀 `deploy/teampc/license-check.txt`(NFR-DPC-01) | 사후 표본 감사: 팀 PC(16코어·128GB)에서만 증명·검증(IF-HW-03, NFR-ENV-11). core 는 묶음만 내보내고 결과를 받는다. 실행 파일·키·증명은 저장소·이미지·VM 묶음에 넣지 않는다(`.gitignore`, `.dockerignore`, `lab/tools/vm_bundle.py` DP_DENY·CODE_SKIP_PREFIX). 이 PC 의 시험은 모의 증명기 `testkit/audit/mock_deepprove`(시험 전용, 모델 형식 n2sf-mock 만 받음) |
 | pyrage(age 형식) | 1.4.0 | `requirements.txt` | Apache-2.0 | 감사 묶음 암호화(X25519 수신자, age v1 형식). rage 바인딩이며 자체 암호를 만들지 않는다 |
 | osquery | 미사용(결과 형식만 모사) | `lab/agent/collector.py`(collector `osquery-sim`), `backend/common/schemas/terminal_report.schema.json` | 미사용, 조건 확인 필요 | 모의 단말 에이전트(FR-LAB-02)가 osquery 데몬 결과와 같은 모양(name·action snapshot·unixTime·문자열 행)으로 보고한다. osquery 실행 파일은 받지도 넣지도 않는다 |
 | nftables | 기반 이미지(Debian)의 배포판 패키지, 이미지 만들 때 `apt-get`(판 고정 없음, `deploy/vm/sim/Dockerfile.nettools` 와 같음). 실제 VM 은 호스트에 이미 있는 nft | `Dockerfile`(대상 terminal-fw), VM 호스트 | GPL-2.0 | 단말 방화벽 적용기(D5, `lab/agent/applier.py`): 단말 컨테이너 망에 기준·격리 프로필(`inet n2sf_term`)을 한 트랜잭션으로 건다. Docker·다중 VM 모의는 `terminal_fw` 컨테이너(NET_ADMIN 하나), 실제 VM·리허설 모의는 호스트 서비스 `n2sf-term-fw` |

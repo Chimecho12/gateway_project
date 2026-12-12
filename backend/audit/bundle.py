@@ -4,7 +4,8 @@
   노드 증거 서명(승인 노드 키) · 보낸 외부용 확인서 해시(xcert_hash) · 재조립 본문과 확인서 안 salt 로 request_digest ·
   응답에서 증거를 뺀 response_digest · 증거 해시(판정 때 기록한 evidence_hash) · 등록 항목의 model_id·model_hash ·
   공용 규칙(prompt_builder)으로 다시 만든 모델 입력의 SHA-256 = n2sf_gen.model_input_sha256 ·
-  (토크나이저가 있으면) 입력 재토큰화 = input_ids, 출력 왕복(되돌린 글을 다시 토큰화해도 같은 ID)·서빙 글과 같음 ·
+  (토크나이저가 있으면) 입력 재토큰화 = input_ids, 출력 왕복(되돌린 글을 다시 토큰화해도 같은 ID, 출력 상한에서 끊긴 마지막 덜 찬
+  글자 하나만 예외: output_roundtrips)·서빙 글과 같음 ·
   창(입력 토큰 + max_new_tokens) ≤ 등록 용량, 출력 길이 ≤ max_new_tokens.
 통과하면 묶음 1판(audit_bundle.schema.json)을 만들어 Ed25519(AUDIT-EXPORT-01)로 서명한 봉투 {bundle, sig} 를
 age(X25519 수신자)로 암호화해 outbox/<sample_id>.bundle.age 와 .sha256 을 쓴다. 묶음 해시(bundle_sha256)는 봉투의 JCS 해시다.
@@ -82,6 +83,35 @@ def window_of(gen: dict) -> int:
     return len(gen["input_ids"]) + int(gen["max_new_tokens"])
 
 
+INCOMPLETE_TAIL_MAX = 3  # UTF-8 한 글자(4바이트 이하)가 덜 찬 꼬리: 바이트 BPE 토큰 3개 이하
+
+
+def output_roundtrips(tokenizer, visible: list[int], finish_reason: str, max_new_tokens: int) -> bool:
+    """출력 ID 를 글로 되돌려 다시 토큰화하면 같은 ID 인가(FR-DPA-02 출력 왕복).
+
+    예외 하나: 출력 상한에서 멈춰(finish_reason length, 길이 = max_new_tokens) 마지막 글자가 UTF-8 바이트 중간에서 끊긴 경우다.
+    그 꼬리는 글로 되돌릴 수 없어(대체 문자 U+FFFD) 왕복이 원리상 안 된다. 꼬리(최대 INCOMPLETE_TAIL_MAX 토큰)가 대체 문자로만
+    되돌아가고, 꼬리를 뺀 앞부분이 왕복하며 대체 문자가 없을 때만 통과로 본다(CR-D8-20). 그 밖에는 모두 실패(A-BND)."""
+    ids = list(visible)
+
+    def back(part: list[int]) -> str:
+        return tokenizer.decode(part, skip_special_tokens=False)
+
+    full = back(ids)
+    if tokenizer.encode(full, add_special_tokens=False) == ids:
+        return True
+    if finish_reason != "length" or len(ids) != int(max_new_tokens):
+        return False
+    for k in range(1, min(INCOMPLETE_TAIL_MAX, len(ids) - 1) + 1):
+        head = ids[:-k]
+        text = back(head)
+        if "\ufffd" in text or tokenizer.encode(text, add_special_tokens=False) != head:
+            continue
+        rest = full[len(text):] if full.startswith(text) else None
+        return bool(rest) and set(rest) == {"\ufffd"}
+    return False
+
+
 def check_binding(sample: dict, entry: Entry, node_keys: dict[str, VerifyKey], tokenizer=None) -> ModelInput:
     payload = sample.get("node_payload")
     cert = sample.get("sent_certificate")
@@ -122,7 +152,7 @@ def check_binding(sample: dict, entry: Entry, node_keys: dict[str, VerifyKey], t
     if tokenizer is not None:
         stops = set(entry.stop_ids)
         visible = out[:-1] if out and out[-1] in stops else out
-        if tokenizer.encode(tokenizer.decode(visible, skip_special_tokens=False), add_special_tokens=False) != visible:
+        if not output_roundtrips(tokenizer, visible, str(gen.get("finish_reason")), int(gen["max_new_tokens"])):
             raise BindingFailure("output_roundtrip")
         try:
             content = payload["choices"][0]["message"]["content"]

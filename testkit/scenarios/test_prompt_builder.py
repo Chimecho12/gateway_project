@@ -127,3 +127,11 @@ def test_pb06_real_gpt2_tokenizer_roundtrip_with_the_tokenizers_library():
         assert not mi.truncated and tok.decode(mi.ids) == mi.text  # 자르지 않으면 디코드 = 규칙 글(왕복)
     mi = pb.gpt2_input([{"role": "user", "content": "public library evening classes " * 80}], tok, 256)
     assert mi.truncated and len(mi.ids) == 256 and mi.roundtrip
+    # 한국어는 256 토큰 자리가 글자 바이트 가운데에 걸리기 쉽다. 왕복되는 자리까지 앞에서 몇 토큰 더 버린다(노드가 n2sf_gen 을 낸다)
+    for n in range(40, 60):
+        msgs = [{"role": "system", "content": "공공기관 업무 도우미"}, {"role": "user", "content": "내부 검토 문서 요약을 부탁합니다. " * n}]
+        full = tok.encode(pb.render_gpt2(msgs))
+        mi = pb.gpt2_input(msgs, tok, 256)
+        assert mi.truncated and mi.roundtrip and 256 - pb.ROUNDTRIP_SLACK <= len(mi.ids) <= 256
+        assert mi.ids == full[-len(mi.ids):] and tok.encode(mi.text) == mi.ids and "\ufffd" not in mi.text
+        assert mi.text.endswith("\nAssistant:")

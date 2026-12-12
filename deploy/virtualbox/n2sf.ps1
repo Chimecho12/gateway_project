@@ -44,8 +44,14 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|flow|risk|conditions|admin|policy|terminals> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
-                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안)
+  open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
+                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안, 사후 감사)
+  audit <kit|ring|register|pull|push|status|force on|off> [-Force]   사후 표본 감사 묶음·결과 옮기기(팀 PC 는 매체로 오간다):
+                    kit 팀 PC 꾸러미를 dp-xfer\to-teampc\kit 에, ring 묶음 서명 공개키를 dp-xfer\to-teampc 에, register 팀 PC 공개 자료를 gw 에, pull gw outbox → dp-xfer\to-teampc,
+                    push dp-xfer\from-teampc → gw inbox, status 건수, force 표본 강제 모드(기준선 수집 때만)
+  zone-check [live]   영역별 열쇠 배치(VM 묶음, live 는 켜진 VM 상태 폴더의 파일 이름까지)
+  memory            VM 별 메모리 실측(전체·사용 가능·컨테이너별)을 보이고 기록 파일로
+  snapshot <take|list|restore> [이름]   실제 VirtualBox VM 다섯 대 스냅숏(restore 는 VM 을 끈 뒤)
 정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)은
 관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
@@ -161,6 +167,7 @@ if ($Command -ne "help") {
   $PcState = Join-Path $Dist "pc-state"
   $Bundles = Join-Path $Dist "vm-bundles"
   $RunDir = Resolve-Local (Get-Opt $Cfg "run_dir" ".run\n2sf-pc")
+  $Xfer = Resolve-Local (Get-Opt $Cfg "dp_xfer" "%USERPROFILE%\dp-xfer")  # 팀 PC 와 매체로 오가는 감사 묶음·결과 폴더
   $UiSocket = Get-Opt $Cfg "ui_socket" "/home/$User/n2sf-lab/run/ui/termui.sock"
   $TokenHours = [int](Get-Opt $Cfg "token_hours" 3)
   $Ssh = Find-Exe "ssh"
@@ -516,7 +523,7 @@ function Hide-Token([string]$line) {
 
 # ================================================================ 명령
 function Cmd-Help {
-  $lines = @(Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 60)
+  $lines = @(Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 90)
   $end = [array]::IndexOf($lines, "#>")
   if ($end -lt 2) { $end = $lines.Count }
   $lines[1..($end - 1)] | ForEach-Object { Write-Host $_ }
@@ -929,6 +936,37 @@ function Cmd-Check {
   return 1
 }
 
+function Save-RunArchive([string]$script, [int]$pass, [int]$fail) {
+  # 회차 기록(FR-TST-09): VM 시각 비교, 이미지 ID, 정책 판, 자료 해시, 가상화 방식을 run 폴더 archive 에 남긴다. 실패해도 결과는 그대로
+  try {
+    $dir = Join-Path $RunDir "archive"
+    if (-not ([IO.Path]::GetFullPath($dir)).StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { Warn "회차 기록은 run_dir 이 저장소 안일 때만 남긴다"; return }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $clk = New-Object System.Collections.ArrayList
+    foreach ($vm in $VmOrder) {
+      $asked = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+      $o = @(Get-VmOutput $vm "$VmSh clock")
+      $back = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+      $v = ($o | Where-Object { $_ -match '^\d+(\.\d+)?$' } | Select-Object -First 1)
+      if ($script:LastRc -eq 0 -and $v) {
+        $mid = ($asked + $back) / 2
+        [void]$clk.Add(("{0} {1} {2}" -f $vm, $v, $mid.ToString([Globalization.CultureInfo]::InvariantCulture)))
+      }
+    }
+    $clkFile = Join-Path $dir "clocks.txt"
+    [IO.File]::WriteAllLines($clkFile, [string[]]$clk, $Utf8)
+    $img = @{}
+    foreach ($ref in @("n2sf-lab:local", "n2sf-terminal:local", "n2sf-relay-test:local", "n2sf-node:local")) {
+      $id = (& docker image inspect --format "{{.Id}}" $ref 2>$null | Select-Object -First 1)
+      if ($LASTEXITCODE -eq 0 -and $id) { $img[$ref] = "$id" }
+    }
+    $imgFile = Join-Path $dir "images.json"
+    [IO.File]::WriteAllText($imgFile, ($img | ConvertTo-Json -Compress), $Utf8)
+    $rc = Invoke-Tool @("lab.tools.run_archive", "record", "--script", $script, "--mode", $Kind, "--pass", "$pass", "--fail", "$fail",
+      "--virt", $Kind, "--clocks", (To-Posix $clkFile), "--images-json", (To-Posix $imgFile), "--state", (To-Posix $PcState), "--out", (To-Posix $dir))
+    if ($rc -ne 0) { Warn "회차 기록을 남기지 못했다(결과에는 영향 없음)" } else { Say "VM 시각 비교 $($clk.Count)대 기록(run 폴더 archive)" }
+  } catch { Warn "회차 기록을 남기지 못했다: $($_.Exception.Message)" }
+}
 function Cmd-Regress {
   Need-Docker; Need-PcState
   $plan = (Get-ToolOutput @("lab.tools.vm_bundle", "regress-plan")) -join "" | ConvertFrom-Json
@@ -967,6 +1005,7 @@ function Cmd-Regress {
   foreach ($r in $rows) { if ($r[1]) { $pass++; Say "$($r[0])  일치" } else { $fail++; Say "$($r[0])  불일치" } }
   Say "합계: $pass 일치, $fail 불일치"
   Say "($([int]((Get-Date) - $t0).TotalSeconds)초)"
+  Save-RunArchive "regress" $pass $fail
   if ($fail -eq 0 -and $pass -eq [int]$plan.expect) { return 0 }
   return 1
 }
@@ -1422,7 +1461,7 @@ function Cmd-Open {
   $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "flow" = "$ControlUrl/ui/pathctl/#/flow";
                        "risk" = "$ControlUrl/ui/pathctl/#/risk"; "conditions" = "$ControlUrl/ui/pathctl/#/conditions";
                        "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy";
-                       "terminals" = "$ControlUrl/ui/admin/#/terminals" }
+                       "terminals" = "$ControlUrl/ui/admin/#/terminals"; "dp-audit" = "$ControlUrl/ui/admin/#/dp-audit" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
   $u = $pages[$Rest[0].ToLower()]
   if ($NoBrowser) { Say "주소: $u"; return 0 }
@@ -1456,6 +1495,249 @@ function Cmd-Clip {
   $role = "재개 요청을 쓰는 사람"; if ($x -eq "B") { $role = "승인하는 사람(A 와 다른 계정)" }
   Ok "관리자 $x 토큰($role)을 클립보드에 넣었다(값은 찍지 않는다)"
   Say "  관리자 $x 창의 '액세스 토큰(Bearer)' 칸을 누르고 Ctrl+V → [들어가기]. 다 넣었으면: clip clear"
+  return 0
+}
+
+# ---------------------------------------------------------------- 사후 표본 감사 옮기기(FR-DPA-04, IF-DP-08)
+# 발표 PC 의 %USERPROFILE%\dp-xfer(설정 dp_xfer) 아래 두 폴더를 팀 PC 와 매체(USB 등)로 주고받는다.
+#   to-teampc\    pull 이 gw outbox 에서 가져온 <표본>.bundle.age + .sha256(age 암호문), ring 이 둔 dp_export.json(공개키)
+#   from-teampc\  팀 PC 가 만든 <표본>.result.json + xfer-manifest.sha256, 등록 때 xfer.pub·dp_result_ring.json·dp_registry-*.json
+# 묶음은 팀 PC 의 전달 키로만 풀린다. 결과에는 원문이 없다(코드·해시·시간). 비밀 열쇠는 오가지 않는다.
+function Xfer-Dir([string]$name) {
+  $d = Join-Path $Xfer $name
+  if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+  return $d
+}
+function Get-Sha256([string]$file) { return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower() }
+function Read-SumLines([string]$file) {
+  # sha256sum 형식(<해시>  <이름>, 이름 앞 * 허용) → 이름 → 해시
+  $map = [ordered]@{}
+  foreach ($line in (Get-Content -LiteralPath $file -Encoding ASCII)) {
+    $parts = ($line.Trim() -split '\s+', 2)
+    if ($parts.Count -eq 2 -and $parts[0] -match '^[0-9a-fA-F]{64}$') { $map[$parts[1].TrimStart("*")] = $parts[0].ToLower() }
+  }
+  return $map
+}
+function Test-PublicOnly([string]$file) {
+  # 팀 PC 에서 온 등록 자료에 비밀 열쇠가 섞였는지(age 비밀키, 서명 열쇠 레코드의 private)
+  $t = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+  return -not ($t -match 'AGE-SECRET-KEY' -or $t -match '"private"\s*:')
+}
+function Audit-Kit {
+  # 팀 PC 꾸러미(deploy/teampc 스크립트 + 저장소 모듈 사본 + SHA256SUMS)를 만들어 dp-xfer\to-teampc\kit 에 둔다. DeepProve·열쇠·모의 증명기는 넣지 않는다
+  Need-Docker
+  $tmp = Join-Path $RunDir "teampc-kit"
+  if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $rc = Invoke-Tool @("lab.tools.teampc_kit", "build", "--out", (To-Posix $tmp))
+  if ($rc -ne 0) { Die "꾸러미를 만들지 못했다" 3 }
+  $rc = Invoke-Tool @("lab.tools.teampc_kit", "check", (To-Posix $tmp))
+  if ($rc -ne 0) { Die "꾸러미 확인 실패" 3 }
+  $dst = Join-Path (Xfer-Dir "to-teampc") "kit"
+  if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+  Copy-Item -LiteralPath $tmp -Destination $dst -Recurse -Force
+  Remove-Item -LiteralPath $tmp -Recurse -Force
+  Ok "팀 PC 꾸러미: $dst (SHA256SUMS 포함)"
+  Say "  다음: kit 폴더를 USB 로 팀 PC 의 dp-xfer\to-teampc 에 옮기고, 팀 PC WSL 에서 sha256sum -c SHA256SUMS 뒤 bash dp_install.sh"
+  return 0
+}
+function Audit-Ring {
+  $src = Join-Path $PcState "admin\rings\dp_export.json"
+  if (-not (Test-Path -LiteralPath $src)) { Die "묶음 서명 공개키 파일이 없다: $src (build 를 먼저 한다)" 3 }
+  if (-not (Test-PublicOnly $src)) { Die "공개키 파일이 아니다: $src" 3 }
+  $dst = Join-Path (Xfer-Dir "to-teampc") "dp_export.json"
+  Copy-Item -LiteralPath $src -Destination $dst -Force
+  Ok "묶음 서명 공개키(AUDIT-EXPORT-01, 공개키만)를 두었다: $dst"
+  Say "  다음: 이 파일을 USB 로 팀 PC 의 dp-xfer\to-teampc 에 옮기고, 팀 PC 에서 bash dp_keys.sh import-ring <그 파일>"
+  return 0
+}
+function Audit-Register {
+  $from = Xfer-Dir "from-teampc"
+  $files = @()
+  foreach ($n in @("dp_result_ring.json", "xfer.pub")) {
+    $f = Join-Path $from $n
+    if (-not (Test-Path -LiteralPath $f)) { Die "팀 PC 공개 자료가 없다: $f (팀 PC 에서 dp_keys.sh export 뒤 USB 로 옮긴다)" 3 }
+    $files += $f
+  }
+  $regs = @(Get-ChildItem -LiteralPath $from -Filter "dp_registry-*.json" | ForEach-Object { $_.FullName })
+  if ($regs.Count -eq 0) { Warn "등록부 항목(dp_registry-<모델>.json)이 없다: 팀 PC 의 dp_register.sh 를 먼저 하면 표본을 고르기 시작한다" }
+  foreach ($f in ($files + $regs)) { if (-not (Test-PublicOnly $f)) { Die "비밀 열쇠로 보이는 내용이 있다: $f (공개 자료만 옮긴다)" 3 } }
+  # 등록부(tokenizer hf)의 토크나이저도 함께 보낸다(공개 파일, 고정 해시가 같은 것만). gw core 가 잘린 긴 입력(GPT-2 256 토큰 초과)을
+  # 다시 만들어 표본으로 고를 수 있게 한다. build 가 받은 가중치 폴더(lab\models\hf)에서 찾는다
+  $toks = @()
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $found = @(Get-ChildItem -LiteralPath (Join-Path $Root "lab\models\hf") -Filter "tokenizer.json" -Recurse -ErrorAction SilentlyContinue |
+    ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Sha = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() } })
+  foreach ($e in (Get-ChildItem -LiteralPath (Join-Path $Root "config\audit\dp_registry") -Filter "*.json")) {
+    $d = Get-Content -LiteralPath $e.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($d.tokenizer -ne "hf" -or -not $d.tokenizer_sha256) { continue }
+    $hit = @($found | Where-Object { $_.Sha -eq $d.tokenizer_sha256 }) | Select-Object -First 1
+    if ($null -eq $hit) { Say "  ($($d.dp_reg_id) 토크나이저가 이 PC 에 없다: 그 모델의 잘린 긴 입력은 표본에서 빠진다. build 가 가중치와 함께 받는다)"; continue }
+    $dst = Join-Path $RunDir ("tokenizer-" + $d.dp_reg_id + ".json")
+    Copy-Item -LiteralPath $hit.Path -Destination $dst -Force
+    $toks += $dst
+  }
+  Step "팀 PC 등록(결과 서명 공개키, 전달 공개키, 등록부 항목 $($regs.Count)개, 토크나이저 $($toks.Count)개) → gw core"
+  $rc = Invoke-Vm "gw" "mkdir -p n2sf-lab/run/dp-xfer/register && chmod 700 n2sf-lab/run/dp-xfer n2sf-lab/run/dp-xfer/register && rm -f n2sf-lab/run/dp-xfer/register/*" -Quiet
+  if ($rc -ne 0) { Die "gw 에 등록 폴더를 만들지 못했다(종료 코드 $rc)" 1 }
+  $rc = Copy-ToVm "gw" ($files + $regs + $toks) "n2sf-lab/run/dp-xfer/register/"
+  foreach ($t in $toks) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
+  if ($rc -ne 0) { Die "gw 로 복사하지 못했다(종료 코드 $rc)" 1 }
+  $rc = Invoke-VmTty "gw" "$VmSh audit-register"
+  if ($rc -ne 0) { Bad "gw 등록 실패(종료 코드 $rc)"; return 1 }
+  Ok "팀 PC 를 gw 에 등록했다(core 다시 띄움). 이제 고른 표본을 팀 PC 앞으로 암호화해 outbox 에 쓴다"
+  return 0
+}
+function Audit-Pull {
+  Step "gw outbox → $(Join-Path $Xfer 'to-teampc')"
+  $rc = Invoke-Vm "gw" "$VmSh audit-out"
+  if ($rc -ne 0) { Die "gw outbox 를 꺼내지 못했다(종료 코드 $rc)" 1 }
+  $stage = Join-Path $RunDir "dp-pull"
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+  New-Item -ItemType Directory -Path $stage -Force | Out-Null
+  $a = @("-q", "-r", "-i", $Key, "-P", (Vm-Port "gw"), "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+         "-o", "UserKnownHostsFile=$KnownHosts", "-o", "LogLevel=ERROR")
+  if (-not $Interactive) { $a += @("-o", "BatchMode=yes") }
+  $a += @("$User@${SshHost}:n2sf-lab/run/dp-xfer/out", $stage)
+  & $Scp @a 2>&1 | ForEach-Object { Write-Host "  $_" }
+  if ($LASTEXITCODE -ne 0) { Die "gw 에서 묶음을 가져오지 못했다" 1 }
+  $dst = Xfer-Dir "to-teampc"
+  $ledger = Join-Path $Xfer "pulled.txt"
+  $seen = @(); if (Test-Path -LiteralPath $ledger) { $seen = @(Get-Content -LiteralPath $ledger -Encoding ASCII) }
+  $new = 0; $old = 0; $bad = 0
+  foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $stage "out") -Filter "smp-*.bundle.age" -ErrorAction SilentlyContinue)) {
+    $sid = $f.Name.Split(".")[0]
+    $sum = $f.FullName + ".sha256"
+    if (-not (Test-Path -LiteralPath $sum) -or (Read-SumLines $sum)[$f.Name] -ne (Get-Sha256 $f.FullName)) { Bad "해시 불일치: $($f.Name)"; $bad++; continue }
+    if (($seen -contains $sid) -and -not $Force) { $old++; continue }
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dst $f.Name) -Force
+    Copy-Item -LiteralPath $sum -Destination (Join-Path $dst ($f.Name + ".sha256")) -Force
+    if (-not ($seen -contains $sid)) { Add-Content -LiteralPath $ledger -Value $sid -Encoding ASCII }
+    $new++
+  }
+  Remove-Item -LiteralPath $stage -Recurse -Force
+  Ok "새 묶음 ${new}개를 두었다: $dst (이미 가져간 것 ${old}개는 건너뜀, 다시 가져오기: audit pull -Force)"
+  if ($new -gt 0) { Say "  다음: to-teampc 폴더의 파일을 USB 로 팀 PC 의 dp-xfer\to-teampc 로 옮기고, 팀 PC 에서 bash dp_round.sh" }
+  if ($bad -gt 0) { return 1 }
+  return 0
+}
+function Audit-Push {
+  $from = Xfer-Dir "from-teampc"
+  $man = Join-Path $from "xfer-manifest.sha256"
+  if (-not (Test-Path -LiteralPath $man)) { Die "해시 목록이 없다: $man (팀 PC 의 dp-xfer\from-teampc 를 통째로 USB 로 옮긴다)" 3 }
+  $sums = Read-SumLines $man
+  $files = @($man); $n = 0
+  foreach ($name in $sums.Keys) {
+    if ($name -notmatch '^smp-\d{8}-\d{4}\.result\.json$') { Die "해시 목록에 결과가 아닌 이름이 있다: $name" 3 }
+    $f = Join-Path $from $name
+    if (-not (Test-Path -LiteralPath $f)) { Die "목록의 결과 파일이 없다: $f" 3 }
+    if ((Get-Sha256 $f) -ne $sums[$name]) { Die "결과 파일 해시가 목록과 다르다: $name (매체 복사를 다시 한다)" 3 }
+    if (-not (Test-PublicOnly $f)) { Die "결과 파일에 비밀 열쇠로 보이는 내용이 있다: $name" 3 }
+    $files += $f; $n++
+  }
+  foreach ($extra in @(Get-ChildItem -LiteralPath $from -Filter "smp-*.result.json" | Where-Object { -not $sums.Contains($_.Name) })) {
+    Warn "해시 목록에 없는 결과는 보내지 않는다: $($extra.Name)"
+  }
+  if ($n -eq 0) { Die "보낼 결과가 없다(해시 목록이 비어 있다)" 3 }
+  Step "결과 ${n}개 → gw inbox"
+  $rc = Invoke-Vm "gw" "rm -rf n2sf-lab/run/dp-xfer/in && mkdir -p n2sf-lab/run/dp-xfer/in && chmod 700 n2sf-lab/run/dp-xfer n2sf-lab/run/dp-xfer/in" -Quiet
+  if ($rc -ne 0) { Die "gw 에 받는 폴더를 만들지 못했다(종료 코드 $rc)" 1 }
+  $rc = Copy-ToVm "gw" $files "n2sf-lab/run/dp-xfer/in/"
+  if ($rc -ne 0) { Die "gw 로 복사하지 못했다(종료 코드 $rc)" 1 }
+  $rc = Invoke-Vm "gw" "$VmSh audit-in"
+  if ($rc -ne 0) { Bad "gw inbox 에 넣지 못했다(종료 코드 $rc)"; return 1 }
+  $sent = Join-Path $from ("sent\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+  New-Item -ItemType Directory -Path $sent -Force | Out-Null
+  foreach ($f in $files) { Move-Item -LiteralPath $f -Destination $sent -Force }
+  Ok "결과 ${n}개를 gw inbox 에 넣었다. core 가 30초 안에 서명·해시를 확인해 판정 기록에 붙인다(확인: audit status, 감사 화면)"
+  Say "  보낸 파일은 옮겨 두었다: $sent"
+  return 0
+}
+function Cmd-Audit {
+  $sub = ""; if ($Rest.Count -ge 1) { $sub = $Rest[0].ToLower() }
+  if ($sub -eq "kit") { return (Audit-Kit) }
+  if ($sub -eq "ring") { return (Audit-Ring) }
+  if ($sub -eq "register") { return (Audit-Register) }
+  if ($sub -eq "pull") { return (Audit-Pull) }
+  if ($sub -eq "push") { return (Audit-Push) }
+  if ($sub -eq "status") {
+    Step "gw 감사 묶음·결과 건수"
+    $rc = Invoke-Vm "gw" "$VmSh audit-status"
+    $local = @(Get-ChildItem -LiteralPath (Xfer-Dir "to-teampc") -Filter "smp-*.bundle.age" -ErrorAction SilentlyContinue).Count
+    $back = @(Get-ChildItem -LiteralPath (Xfer-Dir "from-teampc") -Filter "smp-*.result.json" -ErrorAction SilentlyContinue).Count
+    Say "  이 PC: to-teampc 묶음 ${local}개(팀 PC 로 옮길 것), from-teampc 결과 ${back}개(push 할 것)"
+    return $rc
+  }
+  if ($sub -eq "force") {
+    $v = ""; if ($Rest.Count -ge 2) { $v = $Rest[1].ToLower() }
+    if (@("on", "off") -notcontains $v) { Die "사용: audit force <on|off>" 2 }
+    if ($v -eq "on") { Warn "표본 강제 모드: 하루 상한 안에서 모든 대상 요청을 고른다. 기준선 수집 뒤 audit force off" }
+    return (Invoke-Vm "gw" "$VmSh audit-force $v")
+  }
+  Die "사용: audit <kit|ring|register|pull|push|status|force on|off> [-Force]" 2
+}
+
+# ---------------------------------------------------------------- 영역별 열쇠·메모리·스냅숏(NFR-SEC-11, NFR-ENV-08, NFR-ENV-10)
+function Cmd-ZoneCheck {
+  Need-Docker
+  Step "VM 묶음의 영역별 열쇠 배치(dist\vm-bundles, 값은 보지 않는다)"
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "check", "--dist", (To-Posix $Dist))
+  if ($rc -ne 0) { Bad "VM 묶음 검사 실패(위 '위반' 줄)" } else { Ok "VM 묶음: 각 VM 은 자기 열쇠만" }
+  if (-not ($Rest -contains "live")) { Say "  켜진 VM 의 상태 폴더까지 보려면: zone-check live"; if ($rc -ne 0) { return 1 }; return 0 }
+  Step "켜진 VM 의 상태 폴더 파일 이름(값은 읽지 않는다) ↔ 영역별 열쇠 배치"
+  $dir = Join-Path $RunDir "zone-check"
+  if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  foreach ($vm in $VmOrder) {
+    $lines = Get-VmOutput $vm "$VmSh keys"
+    if ($script:LastRc -ne 0) { Bad "$vm 상태 폴더 목록을 읽지 못했다"; continue }
+    $role = [string]$Cfg.vms.$vm.role
+    [IO.File]::WriteAllLines((Join-Path $dir "$role.txt"), [string[]]$lines, $Utf8)
+  }
+  $live = Invoke-Tool @("lab.tools.vm_bundle", "zones", "--listing", (To-Posix $dir))
+  if ($live -ne 0) { Bad "배포된 VM 열쇠 배치 위반(위 줄)" } else { Ok "배포된 VM: 각 VM 은 자기 열쇠만, 관리 PC 전용·DeepProve 산출물 없음" }
+  if ($script:Problems -gt 0) { return 1 }
+  return 0
+}
+function Cmd-Memory {
+  Step "VM 별 메모리 실측(NFR-ENV-08). 시작값은 vm-prepare, 조정은 설정 vbox.memory_mb"
+  $rows = @("| VM | 시작값(MB) | 측정 | 컨테이너 |", "|---|---|---|---|")
+  foreach ($vm in $VmOrder) {
+    $out = Get-VmOutput $vm "$VmSh mem"
+    if ($script:LastRc -ne 0) { Bad "$vm 메모리를 읽지 못했다"; continue }
+    Say "  $vm (시작값 $(Vm-MemoryNeed $vm)MB)"
+    $out | ForEach-Object { Say "    $_" }
+    $vmLine = ($out | Where-Object { $_ -match 'VM 메모리' } | Select-Object -First 1)
+    $ctr = (($out | Where-Object { $_ -notmatch 'VM 메모리' } | ForEach-Object { $_.Trim() }) -join "; ")
+    $rows += "| $vm | $(Vm-MemoryNeed $vm) | $(([string]$vmLine).Trim()) | $ctr |"
+  }
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $file = Join-Path $RunDir ("memory-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".md")
+  [IO.File]::WriteAllLines($file, [string[]](@("# VM 메모리 실측 $(Get-Date -Format s)", "") + $rows), $Utf8)
+  Ok "기록: $file (부하를 준 뒤 다시 재고, 사용 가능 메모리가 시작값의 20% 아래면 설정 vbox.memory_mb 를 올린다)"
+  if ($script:Problems -gt 0) { return 1 }
+  return 0
+}
+function Cmd-Snapshot {
+  if ($Kind -ne "virtualbox") { Say "snapshot 은 실제 VirtualBox VM 에서만 한다(모의는 건너뜀)"; return 0 }
+  $vbm = Get-Opt $Cfg.vbox "manage" "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
+  if (-not (Test-Path -LiteralPath $vbm)) { Die "VBoxManage 가 없다: $vbm" 3 }
+  $sub = ""; if ($Rest.Count -ge 1) { $sub = $Rest[0].ToLower() }
+  $name = "n2sf-" + (Get-Date -Format "yyyyMMdd-HHmm"); if ($Rest.Count -ge 2) { $name = $Rest[1] }
+  if ($name -notmatch '^[A-Za-z0-9._-]{1,60}$') { Die "스냅숏 이름은 영문·숫자·. _ - 만(60자 이내): $name" 2 }
+  foreach ($vm in $VmOrder) {
+    $v = $Cfg.vms.$vm.vbox
+    if ($sub -eq "take") { & $vbm snapshot $v take $name --live 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { Ok "$v 스냅숏 $name" } else { Bad "$v 스냅숏 실패" } }
+    elseif ($sub -eq "list") { Say "  $v"; & $vbm snapshot $v list --machinereadable 2>$null | Where-Object { $_ -match '^SnapshotName' } | ForEach-Object { Say "    $_" } }
+    elseif ($sub -eq "restore") {
+      if ($Rest.Count -lt 2) { Die "사용: snapshot restore <이름> (VM 을 모두 끈 뒤)" 2 }
+      & $vbm snapshot $v restore $name 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { Ok "$v ← $name" } else { Bad "$v 되돌리기 실패(VM 이 켜져 있으면 down 뒤 VirtualBox 에서 끄고 다시)" }
+    }
+    else { Die "사용: snapshot <take|list|restore> [이름]" 2 }
+  }
+  if ($sub -eq "take") { Say "  되돌리기: down 뒤 VM 을 끄고 snapshot restore $name, 다시 vm-prepare 로 켠다" }
+  if ($script:Problems -gt 0) { return 1 }
   return 0
 }
 
@@ -1495,6 +1777,10 @@ try {
     "clip" { $code = Cmd-Clip }
     "open" { $code = Cmd-Open }
     "hf-token" { $code = Cmd-HfToken }
+    "audit" { $code = Cmd-Audit }
+    "zone-check" { $code = Cmd-ZoneCheck }
+    "memory" { $code = Cmd-Memory }
+    "snapshot" { $code = Cmd-Snapshot }
     default { Write-Host "모르는 명령: $Command"; Cmd-Help | Out-Null; $code = 2 }
   }
 } finally {

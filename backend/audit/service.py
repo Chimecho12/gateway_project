@@ -6,8 +6,11 @@
   keys/dp_export_signing.json   묶음 서명 열쇠(AUDIT-EXPORT-01)
   rings/dp_result.json          팀 PC 결과 서명 공개키(AUDIT-RESULT-01)
   audit/xfer_recipients.txt     묶음 암호화 수신자(age 공개키). 비어 있으면 표본만 보관하고 내보내지 않는다
+  audit/dp_registry/*.json      팀 PC 등록 항목(vk_sha256·status·baseline). 이미지 등록부의 같은 등록 ID 를 덮는다
+  audit/tokenizers/<등록 ID>/tokenizer.json  등록부 tokenizer hf 항목의 토크나이저(공개 파일, tokenizer_sha256 과 대조).
+                                없으면 잘린 긴 입력(GPT-2 256 토큰 초과 등)을 다시 만들지 못해 표본에서 뺀다
 폴더(환경 변수): N2SF_DP_DIR(기본 <감사 저장소>/dp: samples/), N2SF_DP_OUTBOX(기본 <dp>/outbox), N2SF_DP_INBOX(기본 <dp>/inbox),
-N2SF_AUDIT_TOKENIZER_DIR(선택, 등록 ID 별 tokenizer.json). 열쇠가 없으면(옛 상태 폴더) 감사를 끈 채 core 는 그대로 돈다.
+N2SF_AUDIT_TOKENIZER_DIR(기본 <상태>/audit/tokenizers, 등록 ID 별 tokenizer.json). 열쇠가 없으면(옛 상태 폴더) 감사를 끈 채 core 는 그대로 돈다.
 읽기 보기(samples·registry·baseline·ledger·proposals)는 원문·토큰 열·request_id 원값 없이 참조값·상태·해시·수치만 낸다.
 """
 from __future__ import annotations
@@ -61,7 +64,9 @@ class AuditService:
             log.info("사후 표본 감사 열쇠가 없어 감사를 끈다(옛 상태 폴더)")
             return None
         settings = Settings.load(env=env)
-        registry = Registry.load(env=env)
+        registry, skipped = Registry.load(env=env).with_overlay(Path(state) / "audit" / "dp_registry")
+        for why in skipped:
+            log.warning("팀 PC 등록 항목을 쓰지 않는다: %s", why)
         dp_dir = env.get("N2SF_DP_DIR")
         base = Path(dp_dir) if dp_dir else (Path(audit_dir) / "dp" if audit_dir is not None else None)
         samples = DpSampleStore(base, StoreKey.from_record(_read(keys / STORE_KEY_FILE)))
@@ -73,7 +78,7 @@ class AuditService:
         recipients = agefile.read_recipients(Path(state) / "audit" / agefile.RECIPIENTS_FILE)
         ring_path = Path(state) / "rings" / RESULT_RING_FILE
         ring = KeyRing([VerifyKey.from_record(r) for r in _read(ring_path)]) if ring_path.is_file() else KeyRing()
-        tok_dir = Path(env["N2SF_AUDIT_TOKENIZER_DIR"]) if env.get("N2SF_AUDIT_TOKENIZER_DIR") else None
+        tok_dir = Path(env["N2SF_AUDIT_TOKENIZER_DIR"]) if env.get("N2SF_AUDIT_TOKENIZER_DIR") else Path(state) / "audit" / "tokenizers"
         exporter = BundleExporter(SigningKey.from_record(_read(keys / EXPORT_KEY_FILE)), recipients, outbox, node_keys, tok_dir, clock)
         return cls(settings, registry, samples, ledger, exporter, ring, inbox, clock, tok_dir)
 
@@ -86,6 +91,7 @@ class AuditService:
             return self.sampler.consider(material)
         except Exception as exc:  # 감사 실패는 실시간 판정을 바꾸지 않는다
             self.errors += 1
+            self.sampler.why[f"error:{type(exc).__name__}"] = self.sampler.why.get(f"error:{type(exc).__name__}", 0) + 1
             log.warning("표본 처리 실패(%s)", type(exc).__name__)
             return None
 
@@ -168,5 +174,5 @@ class AuditService:
 
     def stats(self) -> dict:
         return {"enabled": self.settings.enabled, "force": self.settings.force, "rate": self.settings.rate, "daily_cap": self.settings.daily_cap,
-                "export_ready": self.exporter.ready, "sampler": dict(self.sampler.counts), "importer": dict(self.importer.counts),
+                "export_ready": self.exporter.ready, "sampler": dict(self.sampler.counts), "why": dict(self.sampler.why), "importer": dict(self.importer.counts),
                 "errors": self.errors, "registry_active": sum(1 for e in self.registry.entries.values() if e.active)}

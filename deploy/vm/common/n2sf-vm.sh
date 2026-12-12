@@ -18,6 +18,14 @@
 #   ui-check                              term: 단말 화면 소켓이 있고 SSH 사용자가 열 수 있는지
 #   model <status|gpt2|gemma3|mock> [--check]   node: 열쇠·이미지는 그대로 두고 모델만 바꿔 node 를 다시 띄움
 #                                         (.env 맨 끝에 compose.mock.yml 또는 compose.gemma3.yml 붙이기·떼기. gemma3 는 메모리 3072MB 확인)
+#   audit-out                             gw: 봉인 저장소 dp/outbox 의 감사 묶음(age 암호문 + .sha256)을 run/dp-xfer/out 으로(PC 가 가져감)
+#   audit-in                              gw: PC 가 run/dp-xfer/in 에 둔 결과·해시 목록을 확인해 dp/inbox 로(core 가 30초 안에 반입)
+#   audit-status                          gw: outbox 묶음 수, inbox 대기·처리·거부 수
+#   audit-register                        gw(sudo): run/dp-xfer/register 의 팀 PC 공개 자료를 core 상태에 두고 core 를 다시 띄움
+#   audit-force <on|off>                  gw: 표본 강제 모드(기준선 수집 때만 on). core 를 다시 띄움
+#   keys                                  이 VM 상태 폴더의 파일 이름 목록(값 없음). PC 의 zone-check live 가 영역별 열쇠 배치와 대조
+#   mem                                   VM 메모리(전체·사용 가능)와 컨테이너별 사용량(PC 의 memory)
+#   clock                                 이 VM 의 시각(유닉스 초). PC 의 regress 가 회차 기록에 VM 시각 비교로 남긴다
 # 토큰·열쇠 값은 명령줄·출력에 쓰지 않는다(docker exec -e 는 이름만 넘겨 이 셸의 환경에서 읽게 한다).
 set -uo pipefail
 export LC_ALL=C.UTF-8
@@ -284,10 +292,109 @@ PY
     rc=${PIPESTATUS[0]}
     model_line || rc=1
     exit "$rc" ;;
+  audit-out)
+    [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }
+    id=$(cid gateway_core) || exit 3
+    X="$L/run/dp-xfer/out"
+    mkdir -p "$L/run/dp-xfer" && chmod 700 "$L/run/dp-xfer" && rm -rf "$X" && mkdir -m 700 "$X" || exit 1
+    # 컨테이너 사용자(10001)가 봉인 저장소에서 묶음만 tar 로 내보낸다(SSH 사용자는 봉인 폴더를 읽지 못한다)
+    docker exec "$id" python -m lab.tools.dp_xfer out 2>/dev/null | tar -xf - -C "$X" --no-same-owner --no-same-permissions \
+      || { echo "outbox 묶음을 꺼내지 못했다" >&2; exit 1; }
+    n=0
+    for f in "$X"/smp-*.bundle.age; do
+      [ -e "$f" ] || continue
+      (cd "$X" && sha256sum --quiet -c "$(basename "$f").sha256") || { echo "해시 불일치: $(basename "$f")" >&2; exit 1; }
+      n=$((n + 1))
+    done
+    echo "outbox 묶음 ${n}개를 run/dp-xfer/out 에 두었다(age 암호문, 팀 PC 만 풀 수 있다)" ;;
+  audit-in)
+    [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }
+    id=$(cid gateway_core) || exit 3
+    X="$L/run/dp-xfer/in"
+    [ -f "$X/xfer-manifest.sha256" ] || { echo "받은 해시 목록이 없다: run/dp-xfer/in (PC 에서 audit push)" >&2; exit 3; }
+    (cd "$X" && sha256sum --quiet -c xfer-manifest.sha256) || { echo "받은 결과가 해시 목록과 다르다(PC 에서 audit push 를 다시)" >&2; exit 1; }
+    (cd "$X" && tar -cf - --owner=0 --group=0 -- *) | docker exec -i "$id" python -m lab.tools.dp_xfer in
+    rc=$?
+    [ "$rc" = 0 ] && rm -rf "$X"
+    exit "$rc" ;;
+  audit-status)
+    [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }
+    id=$(cid gateway_core) || exit 3
+    docker exec "$id" python -m lab.tools.dp_xfer status
+    echo "표본 강제 모드: $(sed -n 's/^N2SF_AUDIT_FORCE=//p' .env | tail -1 | sed 's/^1$/on/;s/^0$/off/;s/^$/off/')"
+    # core 가 다시 뜬 뒤의 표본 선정 셈과 사유 코드(원문 없음). 묶음이 안 생기면 여기서 어디서 멈췄는지 본다
+    docker exec "$id" python -c 'import json, urllib.request
+d = json.load(urllib.request.urlopen("http://127.0.0.1:8080/healthz", timeout=5)).get("dp_audit") or {}
+s = d.get("sampler") or {}
+print("표본 선정(core 기동 뒤):", ", ".join(f"{k} {v}" for k, v in s.items()) or "-")
+print("  사유:", json.dumps(d.get("why") or {}, ensure_ascii=False), "내보내기 준비:", d.get("export_ready"), "등록 active:", d.get("registry_active"), "오류:", d.get("errors"))' \
+      2>/dev/null || echo "표본 선정: core 건강 정보를 읽지 못했다" ;;
+  audit-register)
+    [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }
+    R="$L/run/dp-xfer/register"
+    [ -s "$R/dp_result_ring.json" ] && [ -s "$R/xfer.pub" ] || { echo "등록 자료가 없다: run/dp-xfer/register (PC 에서 audit register)" >&2; exit 3; }
+    # 공개 자료 형식만 확인한다(비밀 열쇠가 섞이면 거부). 등록부 항목의 세부 형식은 core 가 읽을 때 스키마로 다시 본다.
+    # 토크나이저(tokenizer-<등록 ID>.json)는 이 VM 코드의 등록부(config/audit/dp_registry) 고정 해시와 같아야 한다(core 도 다시 대조)
+    python3 - "$R" <<'PY' || { echo "등록 자료 형식이 맞지 않는다" >&2; exit 1; }
+import hashlib, json, pathlib, re, sys
+r = pathlib.Path(sys.argv[1])
+ring = json.loads((r / "dp_result_ring.json").read_text(encoding="utf-8-sig"))
+assert isinstance(ring, list) and ring and all(set(x) == {"key_id", "public"} for x in ring)
+assert re.fullmatch(r"age1[0-9a-z]{58}", (r / "xfer.pub").read_text(encoding="utf-8-sig").strip())
+for p in sorted(r.glob("dp_registry-*.json")):
+    d = json.loads(p.read_text(encoding="utf-8-sig"))
+    assert re.fullmatch(r"dp-[a-z0-9-]{1,40}", d.get("dp_reg_id", "")) and "vk_sha256" in d
+    print("  등록부 항목:", d["dp_reg_id"], d.get("status"), "vk", (d.get("vk_sha256") or "-")[:12])
+for p in sorted(r.glob("tokenizer-*.json")):
+    rid = p.name[len("tokenizer-"):-len(".json")]
+    assert re.fullmatch(r"dp-[a-z0-9-]{1,40}", rid)
+    pin = json.loads(pathlib.Path("config/audit/dp_registry", rid + ".json").read_text(encoding="utf-8")).get("tokenizer_sha256")
+    assert pin and hashlib.sha256(p.read_bytes()).hexdigest() == pin, rid
+    print("  토크나이저:", rid, pin[:12])
+PY
+    S="$L/state/core"
+    { echo "# 팀 PC 전달 공개키(n2sf.ps1 audit register, $(date -u +%Y-%m-%dT%H:%M:%SZ))"; sed $'1s/^\xef\xbb\xbf//' "$R/xfer.pub"; } > "$R/xfer_recipients.txt"
+    sudo install -d -o 10001 -g 10001 -m 700 "$S/rings" "$S/audit" "$S/audit/dp_registry" \
+      && sudo install -o 10001 -g 10001 -m 600 "$R/dp_result_ring.json" "$S/rings/dp_result.json" \
+      && sudo install -o 10001 -g 10001 -m 600 "$R/xfer_recipients.txt" "$S/audit/xfer_recipients.txt" || exit 4
+    for f in "$R"/dp_registry-*.json; do
+      [ -e "$f" ] || continue
+      sudo install -o 10001 -g 10001 -m 600 "$f" "$S/audit/dp_registry/$(basename "$f" | sed 's/^dp_registry-//')" || exit 4
+    done
+    for f in "$R"/tokenizer-*.json; do
+      [ -e "$f" ] || continue
+      t="$S/audit/tokenizers/$(basename "$f" .json | sed 's/^tokenizer-//')"
+      sudo install -d -o 10001 -g 10001 -m 700 "$S/audit/tokenizers" "$t" && sudo install -o 10001 -g 10001 -m 600 "$f" "$t/tokenizer.json" || exit 4
+    done
+    rm -rf "$R"
+    echo "팀 PC 공개 자료를 core 상태에 두었다(rings/dp_result.json, audit/xfer_recipients.txt, audit/dp_registry, audit/tokenizers). core 를 다시 띄운다"
+    $DC restart gateway_core 2>&1 | sed 's/^/  /'
+    $DC up -d --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" gateway_core 2>&1 | grep -vE '^\s*$' | sed 's/^/  /'
+    exit "${PIPESTATUS[0]}" ;;
+  audit-force)
+    [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }
+    case "${1:-}" in on) v=1 ;; off) v=0 ;; *) echo "사용: audit-force on|off" >&2; exit 2 ;; esac
+    sed -i '/^N2SF_AUDIT_FORCE=/d' .env && echo "N2SF_AUDIT_FORCE=$v" >> .env || exit 1
+    $DC up -d --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" gateway_core 2>&1 | grep -vE '^\s*$' | sed 's/^/  /'
+    rc=${PIPESTATUS[0]}
+    echo "표본 강제 모드: $1(core 를 다시 띄움)"
+    exit "$rc" ;;
+  keys)
+    # 이 VM 상태 폴더의 파일 이름만(값은 읽지 않는다). 상태 폴더는 uid 10001 소유라 이 VM 의 n2sf 이미지로 목록만 본다(망 없음, 읽기 전용)
+    img=$(docker images --format '{{.Repository}}:{{.Tag}}' | grep -m1 '^n2sf') || { echo "n2sf 이미지가 없다(push 를 먼저 한다)" >&2; exit 3; }
+    docker run --rm --network none --user 0:0 -v "$L/state:/s:ro" --entrypoint find "$img" /s -type f -printf '%P\n' | LC_ALL=C sort
+    exit "${PIPESTATUS[0]}" ;;
+  clock)
+    # 이 VM 의 시각(유닉스 초, FR-TST-09 회차 기록의 VM 시각 비교)
+    date +%s.%N ;;
+  mem)
+    # VM 메모리(전체·사용 가능)와 컨테이너별 사용량(NFR-ENV-08)
+    awk '/^MemTotal:/{t=$2} /^MemAvailable:/{a=$2} END{printf "VM 메모리: 전체 %dMB, 사용 가능 %dMB, 사용 %dMB\n", t/1024, a/1024, (t-a)/1024}' /proc/meminfo
+    docker stats --no-stream --format '{{.Name}} {{.MemUsage}}' 2>/dev/null ;;
   ui-check)
     [ -S run/ui/termui.sock ] || { echo "단말 화면 소켓이 없다(up 을 했는지, status 의 terminal_ui 를 본다)" >&2; exit 3; }
     [ -r run/ui/termui.sock ] && [ -w run/ui/termui.sock ] || { echo "SSH 사용자가 소켓을 열 수 없다(그룹 N2SF_UI_GID 확인)" >&2; exit 3; }
     echo "단말 화면 소켓: $L/run/ui/termui.sock ($(stat -c '%a %U:%G' run/ui/termui.sock))" ;;
   *)
-    sed -n '2,16p' "$0"; exit 2 ;;
+    sed -n '2,/^set -uo/p' "$0" | sed '$d'; exit 2 ;;
 esac

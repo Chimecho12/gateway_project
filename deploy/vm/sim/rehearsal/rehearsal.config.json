@@ -17,5 +17,6 @@
   "model": "gpt2",
   "token_hours": 3,
   "dist": ".run/vm_rehearsal/dist",
-  "run_dir": ".run/vm_rehearsal/pc"
+  "run_dir": ".run/vm_rehearsal/pc",
+  "dp_xfer": ".run/vm_rehearsal/dp-xfer"
 }

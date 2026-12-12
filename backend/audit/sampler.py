@@ -60,6 +60,7 @@ class AuditSampler:
         self.tokenizer_dir = tokenizer_dir
         self._lock = threading.Lock()
         self.counts = {"seen": 0, "selected": 0, "sampled": 0, "excluded": 0, "capped": 0, "exported": 0, "bind_failed": 0, "errors": 0}
+        self.why: dict[str, int] = {}  # 사유 코드별 건수(excluded:<사유>, bind:<사유>, 서비스가 error:<예외 이름>). 운영 점검용, 원문 없음
 
     def _selected(self) -> bool:
         if self.settings.force:
@@ -73,6 +74,7 @@ class AuditSampler:
 
     def _exclude(self, material: AuditMaterial, reason: str, dp_reg_id: str | None = None) -> None:
         self.counts["excluded"] += 1
+        self.why[f"excluded:{reason}"] = self.why.get(f"excluded:{reason}", 0) + 1
         self.ledger.append_dp({"ts": round(self.clock(), 3), "event": "excluded", "request_ref": material.request_ref, "dest_id": material.dest_id,
                                "dp_reg_id": dp_reg_id, "reason": reason})
 
@@ -131,6 +133,7 @@ class AuditSampler:
             out = self.exporter.export(sample, entry)
         except BindingFailure as exc:
             self.counts["bind_failed"] += 1
+            self.why[f"bind:{exc.reason}"] = self.why.get(f"bind:{exc.reason}", 0) + 1
             self.ledger.append_dp({"ts": round(self.clock(), 3), "event": "bind_failed", "sample_id": sample_id, "request_ref": sample["request_ref"],
                                    "dest_id": sample["dest_id"], "dp_reg_id": entry.dp_reg_id, "reason": exc.reason, "code": "A-BND"})
             if self.on_bind_failure is not None:

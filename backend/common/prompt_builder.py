@@ -20,6 +20,7 @@ import re
 from dataclasses import dataclass, field
 
 MAX_PROMPT_TOKENS = 256  # GPT-2 입력 상한(왼쪽 자르기)
+ROUNDTRIP_SLACK = 8  # 왼쪽 자른 자리가 글자·병합 가운데일 때 왕복되는 자리까지 앞에서 더 버리는 최대 토큰 수(한국어·영어 실측 최대 2)
 MIN_NEW_TOKENS, MAX_NEW_TOKENS, DEFAULT_NEW_TOKENS = 32, 64, 48  # 요청 상한을 맞추는 범위(최소 길이를 강제하지 않는다)
 CHAT_CONTEXT_TOKENS = 256  # 지시 학습 모델: 템플릿 적용 프롬프트 + 출력(DeepProve 용량 256)
 GPT2_EOS = 50256
@@ -119,7 +120,10 @@ def finish_of(output_ids: list[int], stop_ids: tuple[int, ...] | list[int]) -> s
 
 def gpt2_input(messages: list[dict], tokenizer, limit: int = MAX_PROMPT_TOKENS) -> ModelInput:
     """GPT-2 모델 입력: render_gpt2 글을 토큰화(add_special_tokens=True, GPT-2 는 아무것도 붙이지 않음)하고 limit 을 넘으면
-    앞쪽을 버린다(왼쪽 자르기, 이전 truncation_side=left 와 같은 결과). tokenizer 는 backend.common.tokenizer 어댑터."""
+    앞쪽을 버린다(왼쪽 자르기, 이전 truncation_side=left 와 같은 결과). tokenizer 는 backend.common.tokenizer 어댑터.
+    자른 자리가 글자(UTF-8 바이트 BPE)나 병합 가운데면 디코드한 글이 다시 같은 ID 로 토큰화되지 않는다(한국어는 거의 늘 그렇다).
+    그런 입력은 DeepProve one-shot(글을 다시 토큰화)과 core 가 같은 입력을 만들 수 없으므로, 왕복되는 자리까지 앞에서
+    ROUNDTRIP_SLACK 토큰 안에서 더 버린다. 이미 왕복되는 자리는 그대로다. 끝내 왕복되지 않으면 roundtrip=False(노드가 n2sf_gen 을 내지 않음)."""
     from .tokenizer import left_truncate
 
     text = render_gpt2(messages)
@@ -127,5 +131,9 @@ def gpt2_input(messages: list[dict], tokenizer, limit: int = MAX_PROMPT_TOKENS) 
     if len(ids) <= limit:
         return ModelInput(text, ids)
     cut = left_truncate(ids, limit)
-    shown = tokenizer.decode(cut, skip_special_tokens=False)
-    return ModelInput(shown, cut, truncated=True, roundtrip=tokenizer.encode(shown, add_special_tokens=True) == cut)
+    for skip in range(min(ROUNDTRIP_SLACK, len(cut) - 1) + 1):
+        part = cut[skip:]
+        shown = tokenizer.decode(part, skip_special_tokens=False)
+        if tokenizer.encode(shown, add_special_tokens=True) == part:
+            return ModelInput(shown, part, truncated=True)
+    return ModelInput(tokenizer.decode(cut, skip_special_tokens=False), cut, truncated=True, roundtrip=False)

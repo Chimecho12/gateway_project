@@ -34,7 +34,7 @@ VMSH = ROOT / "deploy" / "vm" / "common" / "n2sf-vm.sh"
 REHEARSAL = ROOT / "deploy" / "vm" / "sim" / "rehearsal"
 SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "recover", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
                "attack", "send", "observe", "path2", "policy-draft", "policy-sign", "wait", "resume", "reset", "model", "clip", "hf-token", "open",
-               "terminal", "terminal-draft", "terminal-sign", "relay")
+               "terminal", "terminal-draft", "terminal-sign", "relay", "audit", "zone-check", "memory", "snapshot")
 VM_PORTS = {"gw": 2231, "term1": 2232, "term2": 2233, "relay": 2234, "node": 2235}
 
 
@@ -192,14 +192,15 @@ def test_pc_tool_open_builds_screen_addresses_from_the_config_without_a_browser_
     expect = {"term": "http://127.0.0.1:18090/", "live": "http://127.0.0.1:18087/ui/pathctl/#/live",
               "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts",
               "flow": "http://127.0.0.1:18087/ui/pathctl/#/flow", "conditions": "http://127.0.0.1:18087/ui/pathctl/#/conditions",
-              "policy": "http://127.0.0.1:18087/ui/admin/#/policy", "terminals": "http://127.0.0.1:18087/ui/admin/#/terminals"}
+              "policy": "http://127.0.0.1:18087/ui/admin/#/policy", "terminals": "http://127.0.0.1:18087/ui/admin/#/terminals",
+              "dp-audit": "http://127.0.0.1:18087/ui/admin/#/dp-audit"}
     for page, url in expect.items():
         r = _ps_env("open", page, env=sim)
         assert r.returncode == 0 and f"주소: {url}" in r.stdout, (page, r.stdout + r.stderr)
     r = _ps_env("open", "risk", "-NoBrowser", env={**os.environ, "N2SF_CONFIG": str(ROOT / "deploy" / "virtualbox" / "n2sf.config.json")})
     assert r.returncode == 0 and "주소: http://192.168.60.10:8087/ui/pathctl/#/risk" in r.stdout
     r = _ps_env("open", "nothing", env=sim)
-    assert r.returncode == 2 and "사용: open <term|live|flow|risk|conditions|admin|policy|terminals>" in r.stdout
+    assert r.returncode == 2 and "사용: open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit>" in r.stdout
     text = PS1.read_text(encoding="utf-8-sig")
     assert 'if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }' in text
     ui = text[text.index("function Cmd-Ui"):text.index("function Cmd-Attack")]
@@ -235,7 +236,7 @@ def test_command_file_blocks_are_numbered_located_and_free_of_secrets():
     blocks = _command_blocks()
     assert len(blocks) >= 40
     for bid, b in blocks.items():
-        assert re.search(r"^# 실행 위치: \[(PC PowerShell|PC PowerShell\(관리자\)|VM 안)\]", b, re.M), bid
+        assert re.search(r"^# 실행 위치: \[(PC PowerShell|PC PowerShell\(관리자\)|VM 안|팀 PC WSL)\]", b, re.M), bid
         assert re.search(r"^# 바꿀 값: ", b, re.M), bid
         if "n2sf.ps1" in b and "Set-Location" in b:  # 저장소 폴더를 쓰는 블록은 맨 위에 $REPO 를 둔다
             assert '$REPO = "C:\\n2sf\\gateway_project"' in b, bid
