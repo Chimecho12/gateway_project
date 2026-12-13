@@ -27,7 +27,7 @@
 
 | 모드 | 띄우는 화면 | 응답 |
 | --- | --- | --- |
-| 테스트 모드(Docker 없이) | 앱에 내장된 단말(`<테스트 서버>/termui/`) | 게이트웨이 판정 결과 문구. **실제 LLM 을 부르지 않는다.** 📎 첨부로 예시 파일·PC 파일을 붙여 등급 판정을 시험하고, '보기'·첨부 이름으로 파일 내용을 열람할 수 있다 |
+| 테스트 모드(Docker 없이) | 앱에 내장된 단말(`<테스트 서버>/termui/`) | 게이트웨이 판정 결과 문구. **실제 LLM 을 부르지 않는다.** 📎 첨부로 예시 파일·PC 파일을 여러 개(10건·합계 60,000자까지) 붙여 등급 판정을 시험하고, '보기'·첨부 이름으로 파일 내용을 앱 창 전체를 덮는 열람 창에서 볼 수 있다 |
 | 실제 모드(게이트웨이 구동 뒤) | 실제 업무 단말 `http://127.0.0.1:8090/` | 게이트웨이 → OHTTP → 외부 AI 노드, 또는 내부 AI 노드가 만든 답. 응답 카드의 '모델' 칸에 답한 모델이 나온다 |
 
 실제 AI 연동은 **실제 모드에서만** 보인다. 이 문서의 절차는 모두 실제 모드 기준이다.
@@ -374,7 +374,8 @@ bash scripts/hybrid_demo.sh ask --text "이 문서를 한 문장으로 요약해
 
 ### 6.2 쓰는 법
 
-1. 업무 단말 화면(실제 모드)에서 **시연용 자료 첨부(표지 등급)** 의 체크 상자로 자료를 고른다(최대 3건).
+1. 업무 단말 화면(실제 모드)에서 **시연용 자료 첨부(표지 등급)** 의 체크 상자로 자료를 고른다(최대 3건, `lab/terminal/termui.py` 의 `MAX_DOCS`).
+   - 테스트 모드 단말은 10건·합계 60,000자까지 붙인다. 실제 모드는 외부 AI 창(3.8, 256토큰)에 맞춰 3건으로 둔다.
 2. 템플릿은 '자동'으로 둔다. 자료가 있으면 '자료 근거 질의응답'(TPL-QA-DOC-01)이 된다. '자료 요약'(TPL-SUMMARY-01)을 골라 길이·언어를 정할 수도 있다.
 3. 등급 신고와 목적지를 고르고 질문한다.
 4. 응답 카드에서 다음을 본다.
@@ -384,16 +385,19 @@ bash scripts/hybrid_demo.sh ask --text "이 문서를 한 문장으로 요약해
 
 ### 6.3 테스트 모드 예시 파일을 실제 등록부에 넣기
 
-테스트 모드용 예시 파일 6건(`lab/datasets/attachments/`)을 실제 환경에서도 쓰려면 등록부에 넣고 상태를 새로 만든다.
+테스트 모드용 예시 파일 9건(`lab/datasets/attachments/`, 등급마다 txt·csv·md 한 건씩)을 실제 환경에서도 쓰려면 등록부에 넣고 상태를 새로 만든다.
 
 ```bash
 PY=.venv/Scripts/python.exe; A=lab/datasets/attachments
-$PY -m lab.tools.add_document --id D-1101 --grade O --file "$A/O_보도자료_2026하반기_시민안전교육.txt"     --law "공표된 공공데이터(기본지침 제2조 공개등급 가목)" --detail "보도자료"
-$PY -m lab.tools.add_document --id D-1102 --grade O --file "$A/O_공개통계_2025_시민안전교육_참여현황.csv"  --law "공표된 공공데이터(기본지침 제2조 공개등급 가목)" --detail "연간 공개 통계"
-$PY -m lab.tools.add_document --id D-2101 --grade S --file "$A/S_내부검토_2027_교육위탁사업자_선정.txt"     --law "정보공개법 제9조제1항제5호" --detail "입찰계약·내부검토 과정"
-$PY -m lab.tools.add_document --id D-2102 --grade S --file "$A/S_민원처리_대상자명단_가명.csv"             --law "정보공개법 제9조제1항제6호" --detail "개인에 관한 사항"
-$PY -m lab.tools.add_document --id D-3101 --grade C --file "$A/C_대외비_비상대비_자원배치계획(안).txt"     --law "보안업무규정 시행규칙 제16조제3항" --detail "대외비"
-$PY -m lab.tools.add_document --id D-3102 --grade C --file "$A/C_대외비_정보시스템_침해사고_대응보고.md"   --law "보안업무규정 시행규칙 제16조제3항" --detail "대외비"
+$PY -m lab.tools.add_document --id D-1101 --grade O --file "$A/O_보도자료_2026하반기_시민안전교육.txt"       --law "공표된 공공데이터(기본지침 제2조 공개등급 가목)" --detail "보도자료"
+$PY -m lab.tools.add_document --id D-1102 --grade O --file "$A/O_공개통계_2025_시민안전교육_참여현황.csv"    --law "공표된 공공데이터(기본지침 제2조 공개등급 가목)" --detail "연간 공개 통계"
+$PY -m lab.tools.add_document --id D-1103 --grade O --file "$A/O_안내_시민안전교육_자주묻는질문.md"         --law "공표된 공공데이터(기본지침 제2조 공개등급 가목)" --detail "시민 안내(FAQ)"
+$PY -m lab.tools.add_document --id D-2101 --grade S --file "$A/S_내부검토_2027_교육위탁사업자_선정.txt"       --law "정보공개법 제9조제1항제5호" --detail "입찰계약·내부검토 과정"
+$PY -m lab.tools.add_document --id D-2102 --grade S --file "$A/S_민원처리_대상자명단_가명.csv"               --law "정보공개법 제9조제1항제6호" --detail "개인에 관한 사항"
+$PY -m lab.tools.add_document --id D-2103 --grade S --file "$A/S_회의록_2026-12_시민안전과_업무조정.md"      --law "정보공개법 제9조제1항제5호" --detail "의사결정 과정(회의록)"
+$PY -m lab.tools.add_document --id D-3101 --grade C --file "$A/C_대외비_비상대비_자원배치계획(안).txt"       --law "보안업무규정 시행규칙 제16조제3항" --detail "대외비"
+$PY -m lab.tools.add_document --id D-3102 --grade C --file "$A/C_대외비_정보시스템_침해사고_대응보고.md"     --law "보안업무규정 시행규칙 제16조제3항" --detail "대외비"
+$PY -m lab.tools.add_document --id D-3103 --grade C --file "$A/C_대외비_비상연락망_2026-4분기.csv"           --law "보안업무규정 시행규칙 제16조제3항" --detail "대외비(비상연락망)"
 ```
 
 - 이 도구는 `lab/datasets/registry_source.json` 을 고치고 `lab/datasets/documents/` 에 파일을 복사한다. 시연 PC 에서만 쓸지, 저장소에 커밋할지 정한다.
@@ -404,14 +408,14 @@ $PY -m lab.tools.add_document --id D-3102 --grade C --file "$A/C_대외비_정�
 - 단말 화면의 제목·표지 등급 표시는 `lab/terminal/termui.py` 의 `DOC_LABELS` 표를 따른다.
   - 표에 없으면 ID 와 '표지 없음'으로 보이고 O 로 신고된다.
   - 판정은 등록부 등급으로 하므로 결과는 같다.
-  - 제목을 보이려면 표에 6건을 더한다(코드 수정).
+  - 제목을 보이려면 표에 9건을 더한다(코드 수정).
 
 ### 6.4 길이: 외부 AI 로 갈 자료는 짧게
 
 - 3.8 의 256토큰 창 때문에 외부 AI(Gemma 3·GPT-2)로 가는 자료는 길면 앞부분이 잘린다.
   - 기본 자료는 52~166자로 이 창에 맞춰져 있다.
-  - 테스트 모드 예시 파일은 387~756자이고 머리 줄(문서번호·보안등급 등)도 있다.
-- 외부 AI 로 가는 것은 O 자료뿐이다. 그래서 **O 예시 두 건은 본문 3~4문장(150자 안팎)으로 줄인 판**을 따로 만들어 등록한다.
+  - 테스트 모드 예시 파일은 769~1,654자이고 머리 줄(문서번호·보안등급 등)도 있다. 앱의 열람 창에서 넓게 읽도록 본문·표를 갖춘 길이다.
+- 외부 AI 로 가는 것은 O 자료뿐이다. 그래서 **O 예시 세 건은 본문 3~4문장(150자 안팎)으로 줄인 판**을 따로 만들어 등록한다.
 - S 자료는 내부 AI 로 가고, C 자료는 AI 로 가지 않는다. 그래서 Ollama 를 붙인 뒤에는 S 예시를 그대로 써도 된다. Ollama 의 창은 `num_ctx` 로 정한다.
 
 ### 6.5 PC 파일 임의 첨부는 실제 환경에 없다

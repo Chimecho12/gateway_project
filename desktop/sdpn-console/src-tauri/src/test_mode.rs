@@ -23,16 +23,22 @@ const TERMUI_TEMPLATE: &str = include_str!("../../../../lab/tools/test_mode_term
 
 /// 업무 단말 📎 첨부 메뉴의 등급별 예시 파일(lab/datasets/attachments). 바이너리에 넣어 다른 PC 에서도 그대로 쓴다.
 /// 폴더에 파일을 더하면 여기에도 더한다(Python 테스트 모드는 폴더를 직접 읽는다). 순서는 O → S → C, 같은 등급은 이름 순.
-const SAMPLE_ATTACHMENTS: [(&str, &str); 6] = [
+const SAMPLE_ATTACHMENTS: [(&str, &str); 9] = [
     ("O_공개통계_2025_시민안전교육_참여현황.csv", include_str!("../../../../lab/datasets/attachments/O_공개통계_2025_시민안전교육_참여현황.csv")),
     ("O_보도자료_2026하반기_시민안전교육.txt", include_str!("../../../../lab/datasets/attachments/O_보도자료_2026하반기_시민안전교육.txt")),
+    ("O_안내_시민안전교육_자주묻는질문.md", include_str!("../../../../lab/datasets/attachments/O_안내_시민안전교육_자주묻는질문.md")),
     ("S_내부검토_2027_교육위탁사업자_선정.txt", include_str!("../../../../lab/datasets/attachments/S_내부검토_2027_교육위탁사업자_선정.txt")),
     ("S_민원처리_대상자명단_가명.csv", include_str!("../../../../lab/datasets/attachments/S_민원처리_대상자명단_가명.csv")),
+    ("S_회의록_2026-12_시민안전과_업무조정.md", include_str!("../../../../lab/datasets/attachments/S_회의록_2026-12_시민안전과_업무조정.md")),
     ("C_대외비_비상대비_자원배치계획(안).txt", include_str!("../../../../lab/datasets/attachments/C_대외비_비상대비_자원배치계획(안).txt")),
+    ("C_대외비_비상연락망_2026-4분기.csv", include_str!("../../../../lab/datasets/attachments/C_대외비_비상연락망_2026-4분기.csv")),
     ("C_대외비_정보시스템_침해사고_대응보고.md", include_str!("../../../../lab/datasets/attachments/C_대외비_정보시스템_침해사고_대응보고.md")),
 ];
-const MAX_ATTACHMENTS: usize = 3;
+// 첨부 상한(Python 테스트 모드 lab/tools/test_mode.py 와 같은 값). 넘으면 요청 전체를 거절한다(parse_attachments).
+const MAX_ATTACHMENTS: usize = 10;
 const MAX_ATTACHMENT_CHARS: usize = 20_000;
+const MAX_TOTAL_ATTACHMENT_CHARS: usize = 60_000;
+const MAX_BODY: usize = 512 * 1024;
 // 첨부 내용 판정 표현(Python 테스트 모드의 C_TERMS·S_TERMS 와 같은 목록)
 const C_TERMS: [&str; 3] = ["대외비", "기밀", "secret"];
 const S_TERMS: [&str; 7] = ["비공개", "내부검토", "내부 검토", "개인정보", "개인에 관한", "주민등록번호", "외부에 공개하지"];
@@ -69,6 +75,7 @@ fn termui_html() -> String {
 }
 
 /// 단말이 질의에 붙인 첨부 한 건과 게이트웨이(테스트 모드)의 등급 판정.
+#[derive(Clone, Debug)]
 struct Attachment {
     name: String,
     grade: &'static str,
@@ -149,23 +156,42 @@ fn judge_attachment(name: &str, text: &str) -> Attachment {
     }
 }
 
-/// 요청의 attachments([{name, text}])를 3건, 건당 20,000자까지 받아 판정한다. 글은 남기지 않는다.
-fn parse_attachments(v: &Value) -> Vec<Attachment> {
+/// 첨부를 받지 않는 이유(코드, 한국어 설명). 요청 전체를 400 으로 거절한다.
+type AttachmentError = (&'static str, String);
+
+/// 요청의 attachments([{name, text}])를 판정한다. 글은 남기지 않는다.
+/// 닫히는 방향: 건수·건당 글자·합계 상한을 넘거나 형식이 아닌 항목이 있으면 요청 전체를 거절한다. 넘는 첨부를 버리거나
+/// 글을 잘라 판정하면 버려진 부분의 S·C 표현이 판정에서 빠지기 때문이다(예: 4번째 첨부가 C 인데 3건만 보고 외부 AI 로 보냄).
+fn parse_attachments(v: &Value) -> Result<Vec<Attachment>, AttachmentError> {
+    if v.is_null() {
+        return Ok(Vec::new());
+    }
     let Some(items) = v.as_array() else {
-        return Vec::new();
+        return Err(("bad_attachments", "첨부 목록 형식이 아닙니다.".into()));
     };
-    items
-        .iter()
-        .take(MAX_ATTACHMENTS)
-        .enumerate()
-        .filter_map(|(i, a)| {
-            let text: String = a["text"].as_str()?.chars().take(MAX_ATTACHMENT_CHARS).collect();
-            let raw = a["name"].as_str().unwrap_or("");
-            let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
-            let name: String = if base.is_empty() { format!("첨부-{}", i + 1) } else { base.chars().take(120).collect() };
-            Some(judge_attachment(&name, &text))
-        })
-        .collect()
+    if items.len() > MAX_ATTACHMENTS {
+        return Err(("too_many_attachments", format!("첨부는 {MAX_ATTACHMENTS}개까지입니다({}개).", items.len())));
+    }
+    let mut out = Vec::with_capacity(items.len());
+    let mut total = 0usize;
+    for (i, a) in items.iter().enumerate() {
+        let Some(text) = a.get("text").and_then(Value::as_str) else {
+            return Err(("bad_attachments", format!("{}번째 첨부가 {{name, text}} 형식이 아닙니다.", i + 1)));
+        };
+        let raw = a["name"].as_str().unwrap_or("");
+        let base = raw.rsplit(['/', '\\']).next().unwrap_or("").trim();
+        let name: String = if base.is_empty() { format!("첨부-{}", i + 1) } else { base.chars().take(120).collect() };
+        let chars = text.chars().count();
+        if chars > MAX_ATTACHMENT_CHARS {
+            return Err(("attachment_too_long", format!("{name}: 첨부 한 건은 20,000자까지입니다.")));
+        }
+        total += chars;
+        if total > MAX_TOTAL_ATTACHMENT_CHARS {
+            return Err(("attachments_too_large", "첨부 합계는 60,000자까지입니다.".into()));
+        }
+        out.push(judge_attachment(&name, text));
+    }
+    Ok(out)
 }
 
 fn sample_attachments() -> Vec<Value> {
@@ -1403,6 +1429,7 @@ fn write_http(stream: &mut TcpStream, status: u16, content_type: &str, body: &[u
         403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
+        413 => "Payload Too Large",
         _ => "Error",
     };
     let head = format!(
@@ -1468,14 +1495,30 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
         return;
     }
 
-    let content_len: usize = headers
-        .get("content-length")
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0)
-        .min(512 * 1024);
+    let content_len: usize = match headers.get("content-length").map(|v| v.parse::<usize>()) {
+        None => 0,
+        Some(Ok(n)) if n <= MAX_BODY => n,
+        Some(parsed) => {
+            // 잘린 본문을 JSON 으로 읽어 기본값으로 처리하지 않는다(닫히는 방향). 4MB 까지는 읽어 버려 클라이언트가
+            // 413 응답을 받게 하고, 그보다 크거나 길이가 숫자가 아니면 읽지 않고 닫는다.
+            if let Ok(n) = parsed {
+                if n <= 4 * 1024 * 1024 {
+                    let _ = std::io::copy(&mut (&mut reader).take(n as u64), &mut std::io::sink());
+                }
+            }
+            write_json(
+                &mut stream,
+                413,
+                &json!({ "ok": false, "error": { "code": "body_too_large", "message": "요청 본문은 512KB 까지입니다." } }),
+            );
+            return;
+        }
+    };
     let mut body = vec![0u8; content_len];
-    if content_len > 0 {
-        let _ = reader.read_exact(&mut body);
+    if content_len > 0 && reader.read_exact(&mut body).is_err() {
+        // 본문이 Content-Length 보다 짧게 끊겼다. 0 으로 채워진 본문을 기본값 요청으로 처리하지 않는다
+        write_json(&mut stream, 400, &json!({ "ok": false, "error": { "code": "body_incomplete", "message": "요청 본문이 끝까지 오지 않았습니다." } }));
+        return;
     }
 
     // ---- 정적 UI 파일 ----
@@ -1736,13 +1779,26 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
         }
         // ---- 테스트 모드 전용 인터랙티브 요청 & 시나리오 API ----
         ("POST", "/test/submit") => {
-            let req: Value = serde_json::from_slice(&body).unwrap_or_default();
+            // 읽을 수 없는 본문을 기본값(O·외부·첨부 없음) 요청으로 처리하지 않는다: 첨부가 있었을 수 있다
+            let req: Value = match serde_json::from_slice::<Value>(&body) {
+                Ok(v) if v.is_object() => v,
+                _ => {
+                    write_json(&mut stream, 400, &json!({ "ok": false, "error": { "code": "bad_json", "message": "요청 본문이 JSON 객체가 아닙니다." } }));
+                    return;
+                }
+            };
             let terminal = req["terminal"].as_str().unwrap_or(DEFAULT_TERMINAL);
             let grade = req["grade"].as_str().unwrap_or("O");
             let requested = req["requested"].as_str().unwrap_or("ext");
             let prompt = req["prompt"].as_str().unwrap_or("테스트 질의");
             let kind = req["kind"].as_str();
-            let attachments = parse_attachments(&req["attachments"]);
+            let attachments = match parse_attachments(&req["attachments"]) {
+                Ok(a) => a,
+                Err((code, message)) => {
+                    write_json(&mut stream, 400, &json!({ "ok": false, "error": { "code": code, "message": message } }));
+                    return;
+                }
+            };
             let res = state
                 .lock()
                 .unwrap()
@@ -1753,7 +1809,12 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
             write_json(
                 &mut stream,
                 200,
-                &json!({ "samples": sample_attachments(), "max_attachments": MAX_ATTACHMENTS, "max_chars": MAX_ATTACHMENT_CHARS }),
+                &json!({
+                    "samples": sample_attachments(),
+                    "max_attachments": MAX_ATTACHMENTS,
+                    "max_chars": MAX_ATTACHMENT_CHARS,
+                    "max_total_chars": MAX_TOTAL_ATTACHMENT_CHARS
+                }),
             );
         }
         ("POST", "/test/step") => {
@@ -1984,19 +2045,141 @@ mod tests {
         assert_eq!(judge_attachment("x.md", "<!--\n보안 등급 ： c (대외비)\n-->").grade, "C");
     }
 
+    fn samples_of(prefix: &str) -> Vec<Attachment> {
+        SAMPLE_ATTACHMENTS.iter().filter(|(n, _)| n.starts_with(prefix)).map(|(n, t)| judge_attachment(n, t)).collect()
+    }
+
     #[test]
-    fn parse_caps_count_and_length_and_strips_paths() {
-        let v = json!([
-            {"name": "C:\\Users\\a\\S_x.txt", "text": "a".repeat(25_000)},
-            {"name": "", "text": "hi"},
-            {"bad": 1},
-            {"name": "넷째.txt", "text": "x"}
-        ]);
-        let atts = parse_attachments(&v);
-        assert_eq!(atts.len(), 2);
-        assert_eq!((atts[0].name.as_str(), atts[0].chars, atts[0].grade), ("S_x.txt", MAX_ATTACHMENT_CHARS, "S"));
-        assert_eq!(atts[1].name, "첨부-2");
-        assert!(parse_attachments(&json!("not a list")).is_empty());
+    fn every_grade_has_three_samples_in_txt_csv_md() {
+        let grades: String = SAMPLE_ATTACHMENTS.iter().map(|(n, _)| &n[..1]).collect();
+        assert_eq!(grades, "OOOSSSCCC");
+        for g in ["O_", "S_", "C_"] {
+            let mut exts: Vec<&str> = SAMPLE_ATTACHMENTS.iter().filter(|(n, _)| n.starts_with(g)).filter_map(|(n, _)| n.rsplit('.').next()).collect();
+            exts.sort_unstable();
+            assert_eq!(exts, ["csv", "md", "txt"], "{g}");
+        }
+        // 예시 9건을 한 번에 붙여도 상한 안이다
+        let all: usize = SAMPLE_ATTACHMENTS.iter().map(|(_, t)| t.chars().count()).sum();
+        assert!(SAMPLE_ATTACHMENTS.len() <= MAX_ATTACHMENTS && all <= MAX_TOTAL_ATTACHMENT_CHARS, "{all}");
+    }
+
+    #[test]
+    fn parse_strips_paths_and_names_blank_ones() {
+        let v = json!([{"name": "C:\\Users\\a\\S_x.txt", "text": "보고"}, {"name": "", "text": "hi"}, {"text": "x"}]);
+        let atts = parse_attachments(&v).expect("ok");
+        assert_eq!((atts[0].name.as_str(), atts[0].grade), ("S_x.txt", "S"));
+        assert_eq!((atts[1].name.as_str(), atts[2].name.as_str()), ("첨부-2", "첨부-3"));
+        assert!(parse_attachments(&Value::Null).expect("ok").is_empty());
+    }
+
+    #[test]
+    fn parse_rejects_the_whole_request_instead_of_dropping_or_cutting() {
+        // 상한을 넘는 첨부를 버리거나 잘라 판정하지 않는다: 버려진 쪽에 C 표현이 있을 수 있다
+        let mut eleven: Vec<Value> = (0..MAX_ATTACHMENTS).map(|i| json!({"name": format!("O_{i}.txt"), "text": "공개 자료"})).collect();
+        eleven.push(json!({"name": "C_끝.txt", "text": "대외비"}));
+        assert_eq!(parse_attachments(&json!(eleven)).unwrap_err().0, "too_many_attachments");
+
+        let long = format!("{}대외비", "가".repeat(MAX_ATTACHMENT_CHARS));
+        assert_eq!(parse_attachments(&json!([{"name": "O_a.txt", "text": long}])).unwrap_err().0, "attachment_too_long");
+        // 한글 2만 자 정확히는 받는다(바이트가 아니라 글자 수)
+        assert!(parse_attachments(&json!([{"name": "O_a.txt", "text": "가".repeat(MAX_ATTACHMENT_CHARS)}])).is_ok());
+
+        let big: Vec<Value> = (0..4).map(|i| json!({"name": format!("O_{i}.txt"), "text": "a".repeat(16_000)})).collect();
+        assert_eq!(parse_attachments(&json!(big)).unwrap_err().0, "attachments_too_large");
+
+        assert_eq!(parse_attachments(&json!("not a list")).unwrap_err().0, "bad_attachments");
+        assert_eq!(parse_attachments(&json!([{"name": "a"}, {"bad": 1}])).unwrap_err().0, "bad_attachments");
+    }
+
+    #[test]
+    fn multiple_attachments_take_the_highest_grade() {
+        let mut st = TestState::new(0);
+        let (o, s, c) = (samples_of("O_"), samples_of("S_"), samples_of("C_"));
+        let run = |st: &mut TestState, grade: &str, dest: &str, atts: &[Attachment]| {
+            st.process_request_full(DEFAULT_TERMINAL, grade, dest, "첨부 자료를 요약해 주세요", Some("benign"), atts)
+        };
+
+        let r = run(&mut st, "O", "ext", &o);
+        assert_eq!((r["effective_grade"].as_str(), r["decision"]["route"].as_str()), (Some("O"), Some("ext-ai")));
+        assert_eq!(r["attachments"].as_array().map(Vec::len), Some(3));
+
+        let mixed: Vec<Attachment> = o.iter().chain(&s[..2]).cloned().collect();
+        let r = run(&mut st, "O", "ext", &mixed);
+        assert_eq!(r["decision"]["codes"], json!(["S-INT"]));
+        assert_eq!((r["effective_grade"].as_str(), r["escalated_by"].as_str()), (Some("S"), Some("attachment")));
+        let grades: Vec<&str> = r["attachments"].as_array().unwrap().iter().filter_map(|a| a["grade"].as_str()).collect();
+        assert_eq!(grades, ["O", "O", "O", "S", "S"]); // 첨부마다 판정이 따로 남는다
+
+        let r = run(&mut st, "S", "int", &s);
+        assert_eq!((r["decision"]["route"].as_str(), r["escalated_by"].as_str()), (Some("int-ai"), None));
+
+        // C 한 건이라도 섞이면 나머지가 모두 O 여도 차단한다
+        let one_c: Vec<Attachment> = o.iter().cloned().chain(std::iter::once(c[1].clone())).collect();
+        let r = run(&mut st, "O", "ext", &one_c);
+        assert_eq!((r["decision"]["codes"].clone(), r["effective_grade"].as_str()), (json!(["B-GRD"]), Some("C")));
+
+        let all: Vec<Attachment> = o.iter().chain(&s).chain(&c).cloned().collect();
+        let r = run(&mut st, "O", "ext", &all);
+        assert_eq!(r["decision"]["codes"], json!(["B-GRD"]));
+        assert_eq!(r["attachments"].as_array().map(Vec::len), Some(9));
+    }
+
+    fn http(state: &Arc<Mutex<TestState>>, raw: &[u8]) -> (u16, Value) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let st = Arc::clone(state);
+        let server = thread::spawn(move || {
+            let (s, _) = listener.accept().expect("accept");
+            handle_client(s, st);
+        });
+        let mut c = TcpStream::connect(addr).expect("connect");
+        c.write_all(raw).expect("write");
+        let mut resp = Vec::new();
+        let _ = c.read_to_end(&mut resp);
+        server.join().expect("join");
+        let text = String::from_utf8_lossy(&resp).into_owned();
+        let status = text.split_whitespace().nth(1).and_then(|s| s.parse().ok()).unwrap_or(0);
+        let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or("");
+        (status, serde_json::from_str(body).unwrap_or(Value::Null))
+    }
+
+    fn post(path: &str, body: &str) -> Vec<u8> {
+        format!("POST {path} HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}", body.len()).into_bytes()
+    }
+
+    #[test]
+    fn submit_over_http_rejects_oversize_bodies_and_attachment_lists() {
+        let st = Arc::new(Mutex::new(TestState::new(0)));
+        // 본문 512KB 초과: 잘라 읽고 기본값(O·ext) 요청으로 처리하지 않고 413
+        let pad = "가".repeat(MAX_BODY / 3 + 10);
+        let (code, v) = http(&st, &post("/test/submit", &format!("{{\"grade\":\"O\",\"prompt\":\"{pad}\"}}")));
+        assert_eq!((code, v["error"]["code"].as_str()), (413, Some("body_too_large")));
+        // Content-Length 가 숫자가 아니어도 닫히는 쪽
+        let (code, _) = http(&st, b"POST /test/submit HTTP/1.1\r\nContent-Length: lots\r\n\r\n{}");
+        assert_eq!(code, 413);
+        // 읽을 수 없는 본문(외톨이 서로게이트, 배열)을 기본값 요청으로 처리하지 않는다
+        for bad in [r#"{"prompt":"a","attachments":[{"name":"C_x.txt","text":"\ud83d"}]}"#, "[1]", "{"] {
+            let (code, v) = http(&st, &post("/test/submit", bad));
+            assert_eq!((code, v["error"]["code"].as_str()), (400, Some("bad_json")), "{bad}");
+        }
+
+        // 첨부 11건은 400, 요청이 기록되지 않는다
+        let before = st.lock().unwrap().decisions.len();
+        let eleven: Vec<Value> = (0..=MAX_ATTACHMENTS).map(|i| json!({"name": format!("{i}.txt"), "text": "a"})).collect();
+        let (code, v) = http(&st, &post("/test/submit", &json!({"grade": "O", "attachments": eleven}).to_string()));
+        assert_eq!((code, v["error"]["code"].as_str()), (400, Some("too_many_attachments")));
+        assert_eq!(st.lock().unwrap().decisions.len(), before);
+
+        // 예시 9건 한 번에: 200, 첨부 9건 판정, C 가 있어 차단
+        let all: Vec<Value> = SAMPLE_ATTACHMENTS.iter().map(|(n, t)| json!({"name": n, "text": t})).collect();
+        let (code, v) = http(&st, &post("/test/submit", &json!({"grade": "O", "requested": "ext", "prompt": "요약", "attachments": all}).to_string()));
+        assert_eq!(code, 200, "{v}");
+        assert_eq!(v["attachments"].as_array().map(Vec::len), Some(9));
+        assert_eq!(v["decision"]["codes"], json!(["B-GRD"]));
+
+        let (code, v) = http(&st, b"GET /test/attachments HTTP/1.1\r\n\r\n");
+        assert_eq!((code, v["max_attachments"].as_u64(), v["max_total_chars"].as_u64()), (200, Some(10), Some(60_000)));
+        assert_eq!(v["samples"].as_array().map(Vec::len), Some(9));
     }
 
     #[test]
