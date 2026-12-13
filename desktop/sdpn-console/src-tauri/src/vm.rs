@@ -128,6 +128,76 @@ pub async fn vm_terminal_panel(
     Ok(())
 }
 
+// Poll only the reference. The local launcher reads displayed text once when opening
+// the matching analysis. The remote WebView never receives launcher permissions.
+#[tauri::command]
+pub async fn vm_panel_selection(window: Window, detailed: bool) -> Result<Value, String> {
+    let Some(panel) = window.get_webview(TERMINAL_PANEL) else {
+        return Ok(Value::Null);
+    };
+    if !active()
+        || panel.url().ok().as_ref().map(Url::as_str) != Some("http://127.0.0.1:8090/?panel=1")
+    {
+        return Ok(Value::Null);
+    }
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    let script = format!("{}({detailed})", include_str!("vm_selection.js").trim());
+    panel
+        .eval_with_callback(script, move |raw| {
+            let _ = tx.try_send(raw);
+        })
+        .map_err(|_| "단말 선택 확인 실패")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        rx.recv_timeout(std::time::Duration::from_secs(2))
+            .ok()
+            .filter(|raw| raw.len() < 128_000)
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or(Value::Null)
+    })
+    .await
+    .map_err(|_| "단말 응답 대기 실패".into())
+}
+
+fn match_integrity(snapshot: &Value, request: &str) -> Option<Value> {
+    if snapshot["test_mode"] == true
+        || request.len() != 12
+        || !request.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    let mut rows = snapshot["decisions"]
+        .as_array()?
+        .iter()
+        .filter(|d| d["request"] == request);
+    let row = rows.next()?;
+    if rows.next().is_some() || row["integrity"]["simulated"] == true {
+        return None;
+    }
+    let config = &snapshot["dp_audit"];
+    let total = &snapshot["integrity"]["dp"];
+    Some(serde_json::json!({
+        "decision": row,
+        "audit": {
+            "enabled": config["enabled"], "available": config["available"], "rate": config["rate"],
+            "sampled": total["sampled"], "exported": total["exported"], "excluded": total["excluded"]
+        }
+    }))
+}
+
+#[tauri::command]
+pub async fn vm_integrity(request: String) -> Result<Option<Value>, String> {
+    if !active() {
+        return Ok(None);
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let addr = SocketAddr::from(([192, 168, 60, 10], 8087));
+        let snap = json(get_from(addr, "/sdpn/api/snapshot?since=999999999"));
+        match_integrity(&snap, &request)
+    })
+    .await
+    .map_err(|_| "VM 판정 조회 실패".into())
+}
+
 fn json(response: Option<(u16, String)>) -> Value {
     match response {
         Some((200, body)) => serde_json::from_str(&body).unwrap_or_default(),
@@ -265,6 +335,25 @@ mod tests {
         assert!(bounds(0.0, 50.0, 0.0, 600.0).rect(viewport).is_err());
         assert!(bounds(0.0, 700.0, 360.0, 600.0).rect(viewport).is_err());
         assert!(bounds(0.0, 0.0, f64::NAN, 600.0).rect(viewport).is_err());
+    }
+
+    #[test]
+    fn analysis_requires_unique_real_vm_request() {
+        let id = "1234567890ab";
+        let row = json!({"request": id, "action":"BLOCK", "integrity":null});
+        let mut s = json!({"decisions":[row], "dp_audit":{"rate":0.05}});
+        assert_eq!(
+            match_integrity(&s, id).unwrap()["decision"]["action"],
+            "BLOCK"
+        );
+        assert!(match_integrity(&s, "000000000000").is_none());
+        s["test_mode"] = json!(true);
+        assert!(match_integrity(&s, id).is_none());
+        s["test_mode"] = json!(false);
+        s["decisions"] = json!([row, row]);
+        assert!(match_integrity(&s, id).is_none());
+        s["decisions"] = json!([{"request":id, "integrity":{"simulated":true}}]);
+        assert!(match_integrity(&s, id).is_none());
     }
 
     #[test]

@@ -1,4 +1,4 @@
-// 별도 WebView2의 위치만 맞춘다. 로그인, 첨부, 요청과 답변은 모두 단말 안에서 처리한다.
+// 별도 WebView2의 위치와 분석창의 활성 상태를 맞춘다. 로그인·첨부·전송은 단말이 처리한다.
 window.createVmPanel = function createVmPanel(invoke, $) {
   "use strict";
   const slot = $("vmPanelSlot");
@@ -21,13 +21,18 @@ window.createVmPanel = function createVmPanel(invoke, $) {
       const rect = bounds();
       const key = rect && JSON.stringify(rect);
       const refresh = Boolean(rect && reload);
-      if (key === last && !refresh) continue;
+      if (key === last && !refresh) {
+        window.vmAnalysis?.setActive(Boolean(rect));
+        continue;
+      }
       if (rect) reload = false;
       try {
         await invoke("vm_terminal_panel", { bounds: rect, reload: refresh });
         last = key;
         if (rect && online) status.textContent = "";
+        window.vmAnalysis?.setActive(Boolean(rect && split && input && online && !reload));
       } catch (error) {
+        window.vmAnalysis?.setActive(false);
         last = undefined;
         status.textContent = "단말을 표시하지 못했습니다. 새로고침하거나 별도 창을 열어 주세요.";
         console.warn("업무 단말 패널", error);
@@ -36,6 +41,7 @@ window.createVmPanel = function createVmPanel(invoke, $) {
   }
 
   function sync() {
+    if (!split || !input || !online || reload) window.vmAnalysis?.setActive(false);
     dirty = true;
     if (!running) {
       running = Promise.resolve().then(flush).finally(() => {

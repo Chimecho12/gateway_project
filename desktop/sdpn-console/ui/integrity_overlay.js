@@ -4,6 +4,7 @@
 //   단말 → 앱  {type:"n2sf-termui:analysis", req}   (앱이 hello 에 features:["analysis"] 를 주었을 때만, doc_viewer.js 가 답한다)
 // 앱은 그 단말 출처(테스트 모드 서버)의 GET /test/analysis?req= 를 읽어 그린다:
 //   오간 경로(바이트·시간) · 질의와 모델 응답 · 실시간 검증식(SHA-256 · Ed25519 · AES-128-GCM) · 변조 위치(diff) · DeepProve 대조(모의).
+// VM 모드는 vm_analysis.js가 같은 요청의 단말 표시값과 실제 관제 판정을 결합한다.
 // 분석 데이터는 신뢰하지 않는다: 모든 글은 textContent 로만 넣고 길이를 자른다.
 (() => {
   "use strict";
@@ -132,7 +133,8 @@
     qh.append(el("span", "ia-tag", num(p.chars) + "자" + (p.attachments && p.attachments.length ? " · 첨부 " + p.attachments.length + "건" : "")));
     q.append(qh, el("pre", "ia-text", str(p.text, 4000)));
     (Array.isArray(p.attachments) ? p.attachments : []).slice(0, 10).forEach((a) => {
-      q.append(el("div", "ia-att", str(a.grade, 2) + " · " + str(a.name, 120) + " · " + num(a.chars) + "자"));
+      q.append(el("div", "ia-att", d.vm ? "등록 자료 · " + str(a.name, 120) :
+        str(a.grade, 2) + " · " + str(a.name, 120) + " · " + num(a.chars) + "자"));
     });
     const a = el("div", "ia-col");
     const m = d.model;
@@ -144,7 +146,9 @@
       ah.append(el("span", "ia-tag", meta.join(" · ")));
     }
     a.append(ah);
-    if (!m) {
+    if (d.vm && d.received == null) {
+      a.append(el("div", "ia-empty", d.stopped_at ? "응답 전달 중단 · " + str(d.stopped_at, 60) : "단말에 전달된 응답 없음"));
+    } else if (!m && !d.vm) {
       a.append(el("div", "ia-empty", "AI 경로에 닿지 않음 · " + str(d.stopped_at || "-", 20) + " 단계 차단"));
     } else if (d.received == null) {
       a.append(el("div", "ia-empty bad", "캡슐을 열지 못함 · 전달 안 됨"));
@@ -166,6 +170,7 @@
   }
 
   function renderVerify(d) {
+    if (d.vm) return renderVmVerify(d);
     const ev = d.evidence;
     if (!ev) return null;
     const s = section("실시간 검증", d.route === "ext-ai" ? "OHTTP · 처리 증거" : "내부 mTLS · 처리 증거");
@@ -210,6 +215,54 @@
     return s;
   }
 
+  // The VM exposes verification outcomes, not signing material or per-request audit proofs.
+  function renderVmVerify(d) {
+    const v = d.integrity;
+    const s = section("실시간 검증", v ? (v.channel === "ohttp" ? "OHTTP" : "내부 mTLS") + " · VM 실측" : "VM 판정");
+    if (!v) {
+      s.append(el("div", "ia-empty", d.stopped_at ? "검증 전 중단 · " + str(d.stopped_at, 60) : "처리 증거 관측 없음"));
+      return s;
+    }
+    const tbl = el("table", "ia-eq");
+    const label = { pass: "통과", block: "차단", skipped: "생략", not_reached: "미도달", error: "오류" };
+    for (const [stage, title, description] of [
+      ["certificate", "확인서", "요청 확인서"], ["transport", "전송", "전송 구간"],
+      ["precheck", "노드", "추론 전 확인"], ["evidence", "처리 증거", "반입 시 대조"],
+    ]) {
+      const item = v[stage] || {};
+      const value = label[item.result] || "미확인";
+      const extra = item.ref || item.code || (item.codes || []).join(", ");
+      eqRow(tbl, title, description, value + (extra ? " · " + str(extra, 60) : ""),
+        item.result === "pass" ? true : ["block", "error"].includes(item.result) ? false : null);
+    }
+    const ev = v.evidence || {};
+    eqRow(tbl, "모델", "모델 · 노드 키 ID", [ev.model_id, ev.node_kid].filter(Boolean).join(" · ") || "–", null);
+    const steps = el("div", "ia-steps");
+    if (ev.steps_total === 6 && Number.isInteger(ev.steps_passed)) {
+      eqRow(tbl, "6단계", "처리 증거 검증", ev.steps_passed + " / 6", ev.result === "pass" && ev.steps_passed === 6 ? true : ev.failed_step ? false : null);
+      Object.values(STEP_KO).forEach((name, i) => {
+        const state = ev.failed_step === i + 1 ? "block" : i < ev.steps_passed ? "pass" : "skip";
+        steps.append(el("span", "ia-step " + state, (i + 1) + " " + name));
+      });
+    }
+    s.append(tbl, steps);
+    return s;
+  }
+
+  function renderVmAudit(d) {
+    const dp = d.audit || {};
+    const s = section("DeepProve 사후 감사", "VM 전체 집계");
+    const tbl = el("table", "ia-eq");
+    const count = n => Number.isInteger(n) ? num(n) + "건" : "미관측";
+    eqRow(tbl, "감사", "실행 설정", dp.available !== true ? "정보 없음" : dp.enabled ? "활성" : "비활성", null);
+    eqRow(tbl, "비율", "표본 추출 설정", Number.isFinite(dp.rate) ? num(dp.rate * 100) + "%" : "미관측", null);
+    eqRow(tbl, "표본", "선정 / 제외", count(dp.sampled) + " / " + count(dp.excluded), null);
+    eqRow(tbl, "내보냄", "감사 자료", count(dp.exported), null);
+    eqRow(tbl, "이 요청", "개별 감사 결과", "관제에서 제공하지 않음", null);
+    s.append(tbl);
+    return s;
+  }
+
   function renderDiff(d) {
     if (d.received == null || d.node_output == null || d.received === d.node_output) return null;
     const ops = diff(str(d.node_output, 8000), str(d.received, 8000));
@@ -227,6 +280,7 @@
   }
 
   function renderDeepProve(d) {
+    if (d.vm) return renderVmAudit(d);
     const dp = d.deepprove;
     if (!dp) return null;
     const s = section("DeepProve 사후 감사", "모의 · 신뢰 모드 " + str(dp.trust_mode || "L", 2));
@@ -262,7 +316,7 @@
     const title = el("div", "ia-title");
     title.append(el("b", "", "응답 무결성 분석"), el("span", "ia-req", str(data.req_id, 40)));
     const ok = data.action === "PASS";
-    const verdict = el("span", "ia-badge " + (ok ? "ok" : "bad"), (ok ? "전달" : "차단") + ((data.codes || []).length ? " · " + data.codes.slice(0, 6).join(", ") : ""));
+    const verdict = el("span", "ia-badge " + (ok ? "ok" : "bad"), (ok ? "전달" : data.action === "HOLD" ? "보류" : "차단") + ((data.codes || []).length ? " · " + data.codes.slice(0, 6).join(", ") : ""));
     title.append(verdict);
     if (data.route) title.append(el("span", "ia-badge", str(data.route, 12) + (data.model ? " · " + str(data.model.name, 60) : "")));
     if (data.fail) title.append(el("span", "ia-badge bad", FAIL_KO[data.fail] || str(data.fail, 20)));
@@ -343,5 +397,9 @@
     if (btn) btn.addEventListener("click", () => { if (last) load(last.origin, last.req, false); });
   });
 
-  window.N2SF_INTEGRITY_OVERLAY = { _test: { diff, tokens } };
+  window.N2SF_INTEGRITY_OVERLAY = {
+    showVm(data) { last = null; render(data, null); },
+    clearVm() { close(false); $("openIntegrity").hidden = true; },
+    _test: { diff, tokens },
+  };
 })();
