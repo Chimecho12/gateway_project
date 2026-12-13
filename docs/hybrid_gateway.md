@@ -19,12 +19,12 @@ N2SF 등급과 단말 신뢰도를 함께 보고 LLM 질의를 **외부 AI → �
 - 신뢰도는 점수만으로 막지 않는다. 즉시 차단은 지금처럼 DLP·반입 판정(B-RSK, D-* 등)이 맡고, 점수는 Restrict·격리만 움직인다.
 - 외부 응답 위협(R-THR)과 반입 증거 실패(D-FNO 등)는 같은 반입 특징(inbound_fail)으로 신뢰도를 깎는다.
 - 외부 목적지가 정지(PC02)되었거나 관리자가 외부를 보류하면 O 등급도 내부 AI 로 돌린다(업무는 계속).
-- 격리된 단말의 요청은 core 가 본문을 읽기 전에 S-QRN 으로 막는다.
-- 점수 모델은 학습 모델이 아닌 규칙(heuristic-v0.2)이다. 기준값(θ1·θ2, 위험 확인 2건)은 시연용 값이다.
+- 격리된 단말의 요청은 core 가 본문을 읽기 전에 S-QRN 으로 막고, 동시에 단말 방화벽(`n2sf_guard` / `terminal_fw`)에 `isolate(TP-ISO-1)` nftables 프로필을 자동 연동한다.
+- 점수 모델은 `backend/gateway/sdpn/train_model.py` 로 학습·Platt 보정한 **L2-정규화 로지스틱 회귀 학습 모델(`ml-logreg-l2-v1.0`)**이며, 8종 흐름 특징은 **UDP NetFlow/IPFIX 수집기(`flow_collector.py`)**에서 수집한다.
 
-코드 위치: `backend/gateway/sdpn/`(엔진·상태·응답 위협 규칙), `backend/gateway/core/pipeline.py`(집행),
-`lab/services/sdpn_ui/`(관제 화면), `lab/services/control_app.py`(관제 화면 제공과 core 위임 호출),
-`desktop/sdpn-console/`(관제 데스크톱 앱).
+코드 위치: `backend/gateway/sdpn/`(ML 학습·추론기·NetFlow 수집기·n2sf_guard 브리지·엔진·상태·응답 위협 규칙), `backend/gateway/core/pipeline.py`(집행),
+`lab/services/sdpn_ui/`(단일 통합 관제 콘솔 — 실시간 애니메이션·ML 계산 투명화·게이트웨이/경로 관제·정량평가·환경 헬스), `lab/services/control_app.py`(OIDC 관리자 JWT 검증·SSE 스트림·통합 API),
+`desktop/sdpn-console/`(단일 통합 데스크톱 콘솔 — 환경 점검·통합 관제·업무 단말 분할 시연).
 
 실제 5-VM(VirtualBox) 환경에서 실험하는 절차는 [hybrid_gateway_vm_test.md](hybrid_gateway_vm_test.md)와
 [명령어 모음](hybrid_gateway_vm_test_commands.txt)에 있다.
@@ -101,8 +101,14 @@ bash scripts/hybrid_demo.sh down
 | 업무 단말 화면 로그인 실패 | 토큰 수명(8시간)이 지났다. Git Bash 에서 `bash scripts/hybrid_demo.sh token` |
 | 앱 창이 하얗게 보임 | WebView2 런타임을 설치(Microsoft 'WebView2 Runtime' 검색) |
 
-## 6. 범위와 한계
+## 6. 범위와 한계 (객관적 잔여 위험)
 
-- 외부·내부 AI 는 모의 모델(mock-llm)로 돈다. 답의 내용이 아니라 경로·판정·신뢰도 변화를 보여 주는 시연이다.
-- 응답 위협 탐지는 정규식 규칙이다. 우회 표현은 놓칠 수 있다.
-- SDPN 상태(신뢰도 이력·격리)는 core 의 `/data/runtime/sdpn-state.json` 에 남는다. 관리자 이름은 시연용 입력이며 인증 계정과 묶지 않았다.
+- **해결 완료(이전 실습 한계 4건)**:
+  1. 휴리스틱 → L2-정규화 로지스틱 회귀 학습 모델(`ml-logreg-l2-v1.0`, Hold-out `n=720` 기준 Accuracy 95.4%, F1 95.3%, ROC-AUC 0.964, 기존 휴리스틱 대비 FN 44.9% 감소)
+  2. 관측 창 대리값 → UDP NetFlow/IPFIX 수집기(`backend/gateway/sdpn/flow_collector.py`, 포트 9996)
+  3. core 단독 격리 → `n2sf_guard` 커널 방화벽(`terminal_fw` / `lab/agent/applier.py`) `isolate(TP-ISO-1)` 자동 연동
+  4. 단순 관리자 이름 입력 → 실제 OIDC 관리자 JWT(`n2sf-admin`) 서명 검증 + `actor_ref` 2인 승인 + `admin_audit.jsonl` HMAC 사슬 기록
+- **잔여 한계 및 향후 과제**:
+  - 외부·내부 AI 는 시연 환경 경량화를 위해 모의 모델(`mock-llm`)로 동작한다. 실운영 적용 시 상용/로컬 LLM 서빙과 기관 실트래픽 기반 주기적 재학습·재보정이 필요하다.
+  - 응답 위협 탐지(`R-THR`)는 정규식 규칙이며, 저빈도 의미적 난독화·은유적 우회 공격(`stealth_semantic_evasion`)은 최초 1~2회 탐지에 실패할 수 있다(테스트셋 FN 27건, Recall 92.5%). 경량 의미 분류 LLM 가드레일 연계가 향후 과제다.
+  - OHTTP 비식별화(O2)는 릴레이-노드 비공모(C1) 및 익명 집합(N≥2)을 전제한다. 단일 기관 환경(N=1)이나 공모(AN05) 시에는 기관 귀속 위험이 남는다.

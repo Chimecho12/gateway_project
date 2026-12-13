@@ -272,7 +272,13 @@ async def sdpn_gov(request: Request):
         body = await request.json()
         if not isinstance(body, dict):
             raise ValueError
-        result = state.gov(str(body.get("action")), body.get("admin"), body.get("terminal"))
+        result = state.gov(
+            str(body.get("action")),
+            body.get("admin"),
+            body.get("terminal"),
+            actor_ref=body.get("actor_ref") if isinstance(body.get("actor_ref"), str) else None,
+            auth_mode=str(body.get("auth_mode") or "oidc"),
+        )
     except GovError as exc:
         return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=409)
     except ValueError:
@@ -299,6 +305,8 @@ async def chat(request: Request):
             device = await asyncio.to_thread(runtime.devices.verify_pem, chain[0] if chain else None)
         except DeviceAuthError as exc:
             device_error = exc
+    client_addr = request.scope.get("client")
+    peer = (str(client_addr[0]), int(client_addr[1])) if isinstance(client_addr, (list, tuple)) and len(client_addr) >= 2 else None
     meta = RequestMeta(
         authorization=request.headers.get("authorization"),
         terminal_id=request.headers.get("x-n2sf-terminal-id"),
@@ -306,6 +314,7 @@ async def chat(request: Request):
         cert_profile=request.headers.get("x-n2sf-certificate-profile"),
         device=device,
         device_error=device_error,
+        peer=peer,
     )
     try:  # 인증(단말 인증서 → 토큰)을 본문 읽기보다 먼저(R2-M5). 실패면 본문을 읽지 않고 파이프라인이 B-AUT 로 기록한다
         runtime.pipeline.authenticate(meta)

@@ -75,7 +75,7 @@ from pathlib import Path
 
 import httpx
 from fastapi import Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from backend.common import delegation
 from backend.common import http as safe_http
@@ -1130,22 +1130,29 @@ async def ui_file(rel: str):
     return ui.response(rel)
 
 
-# SDPN 하이브리드 라우팅 관제(/sdpn/) ------------------------------------------------------------
-# 관리망(127.0.0.1:8087) 대시보드. 상태는 core 가 갖고(결정은 한 곳), control 은 위임 서명으로 읽기·조치를 넘긴다.
-# 관리자 이름은 시연용 입력이다(두 관리자 원칙은 core 가 이름으로 확인한다). 화면 파일은 lab/services/sdpn_ui 만 낸다.
+# SDPN 통합 관제 콘솔(/sdpn/) -----------------------------------------------------------------
+# 관리망(127.0.0.1:8087) 통합 대시보드: SDPN 실시간 라우팅·ML 계산 투명화·NetFlow 수집기·n2sf_guard·
+# 기존 게이트웨이 관제(/admin/*, /admin/pathmon/*)·시스템 헬스를 한 화면으로 통합한다.
+# 관리 조치(/sdpn/api/gov)는 실제 OIDC 관리자 JWT(n2sf-admin)를 검증해 actor_ref 와 함께 core 로 위임한다.
 SDPN_UI = Path(__file__).resolve().parent / "sdpn_ui"
-SDPN_FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
+SDPN_FILES = {
+    "index.html": "text/html; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "assets/brand-shield.jpg": "image/jpeg",
+    "assets/topology-backdrop.jpg": "image/jpeg",
+}
 SDPN_HEADERS = {
     "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-                               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+                               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self' tauri://localhost http://tauri.localhost https://tauri.localhost",
     "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache",
 }
-SDPN_ACTOR = sha256_hex(b"sdpn-console")[:32]  # 위임 주장의 주체 참조값(대시보드 몫, 관리자 원값 아님)
+SDPN_ACTOR = sha256_hex(b"sdpn-console")[:32]  # 읽기 위임 주장의 주체 참조값(대시보드 몫)
 
 
-async def _sdpn_core(method: str, path: str, params: dict | None = None, body: dict | None = None) -> JSONResponse:
+async def _sdpn_core(method: str, path: str, params: dict | None = None, body: dict | None = None, *, sub_ref: str = SDPN_ACTOR) -> JSONResponse:
     target = httpx.URL(path, params=params).raw_path
-    header = delegation.issue(parts()["delegation_key"], SDPN_ACTOR, target)
+    header = delegation.issue(parts()["delegation_key"], sub_ref, target)
     try:
         async with httpx.AsyncClient(timeout=5.0) as client:
             r = await safe_http.arequest(client, method, f"{config.CORE_URL.rstrip('/')}{target.decode('ascii')}",
@@ -1156,21 +1163,167 @@ async def _sdpn_core(method: str, path: str, params: dict | None = None, body: d
     return JSONResponse(data, status_code=r.status_code, headers={"Cache-Control": "no-store"})
 
 
+async def _sdpn_core_raw(path: str, params: dict | None = None) -> tuple[int, dict | None]:
+    target = httpx.URL(path, params=params).raw_path
+    header = delegation.issue(parts()["delegation_key"], SDPN_ACTOR, target)
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await safe_http.arequest(client, "GET", f"{config.CORE_URL.rstrip('/')}{target.decode('ascii')}",
+                                         headers={delegation.HEADER: header})
+        data = r.json()
+    except (httpx.HTTPError, ValueError, safe_http.UnsafeResponse):
+        return 502, None
+    return r.status_code, data if isinstance(data, dict) else None
+
+
+def _admin_principal(request: Request) -> tuple[Actor | None, str | None, JSONResponse | None]:
+    """실제 OIDC 관리자 JWT 검증(n2sf-admin 역할 필수). (Actor, sub, 에러응답)."""
+    try:
+        p = parts()
+        principal = p["verifier"].verify(request.headers.get("authorization"))
+        actor = Actor(actor_ref(p["actor_key"], principal.sub), principal.roles)
+        if ADMIN_ROLE not in actor.roles:
+            try:
+                _trail().append("access_denied", actor_ref=actor.ref, path=request.url.path[:120], reason="role")
+            except (TrailError, OSError, ValueError, KeyError):
+                pass
+            raise ApprovalError("role", "관리자 역할(n2sf-admin)이 필요하다", 403)
+        return actor, principal.sub, None
+    except (AuthError, ApprovalError) as exc:
+        return None, None, _err(exc)
+
+
 @app.get("/sdpn/api/snapshot")
 async def sdpn_snapshot(since: int = 0):
     return await _sdpn_core("GET", "/v1/sdpn/snapshot", {"since": max(0, min(int(since), 10**9))})
 
 
+@app.get("/sdpn/api/stream")
+async def sdpn_stream(request: Request, since: int = 0):
+    """실시간 런타임 추적 애니메이션용 SSE 스트림(변경 시 즉시 푸시, 2초 하트비트)."""
+    async def gen():
+        last_seq = max(0, min(int(since), 10**9))
+        ticks = 0
+        while True:
+            if await request.is_disconnected():
+                break
+            status, data = await _sdpn_core_raw("/v1/sdpn/snapshot", {"since": last_seq})
+            if status == 200 and data is not None:
+                cur_seq = int(data.get("last_seq") or 0)
+                if ticks == 0 or cur_seq != last_seq or ticks % 5 == 0:
+                    last_seq = cur_seq
+                    yield f"event: snapshot\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
+            elif ticks % 5 == 0:
+                yield f"event: error\ndata: {json.dumps({'code': 'upstream_unavailable'})}\n\n"
+            ticks += 1
+            await asyncio.sleep(0.45)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@app.get("/sdpn/api/auth-info")
+async def sdpn_auth_info(request: Request):
+    """OIDC 인증 구성 및 현재 Bearer 토큰 검증 상태 확인."""
+    demo_path = Path(config.SDPN_DEMO_TOKENS) if config.SDPN_DEMO_TOKENS else None
+    demo_avail = bool(config.lab_only() and demo_path is not None and demo_path.is_file())
+    out: dict = {
+        "auth_required": True,
+        "admin_role": ADMIN_ROLE,
+        "lab_demo_tokens_available": demo_avail,
+        "authenticated": False,
+    }
+    if request.headers.get("authorization"):
+        actor, sub, denied = _admin_principal(request)
+        if denied is None and actor is not None:
+            out.update(authenticated=True, sub=sub, actor_ref=actor.ref, roles=sorted(actor.roles))
+    return JSONResponse(out, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/sdpn/api/demo-tokens")
+async def sdpn_demo_tokens():
+    """시험·시연 조립(N2SF_LAB_ONLY=1)에서만 사전 발급된 단기 OIDC 관리자 JWT(admin, admin-author)를 반환한다."""
+    if not config.lab_only():
+        return JSONResponse({"error": {"code": "forbidden", "message": "시험 조립(N2SF_LAB_ONLY=1)에서만 사용 가능하다"}}, status_code=403)
+    path = Path(config.SDPN_DEMO_TOKENS) if config.SDPN_DEMO_TOKENS else None
+    if path is None or not path.is_file():
+        return JSONResponse({"error": {"code": "not_found", "message": "시연용 OIDC 토큰 파일이 없다"}}, status_code=404)
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return JSONResponse({"error": {"code": "unavailable"}}, status_code=503)
+    picked = {k: raw[k] for k in ("admin", "admin-author", "auditor") if isinstance(raw.get(k), str)}
+    return JSONResponse({"tokens": picked, "auth_mode": "oidc"}, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/sdpn/api/system-health")
+async def sdpn_system_health():
+    """통합 대시보드 환경·헬스 탭용 실시간 서비스 상태 집계."""
+    p = parts()
+    b = p["watch"].current()
+    trail_ok, trail_stats = False, {}
+    try:
+        tr = _trail()
+        chk = await asyncio.to_thread(tr.verify)
+        trail_ok = bool(chk.get("ok"))
+        trail_stats = {**tr.stats(), "verify": chk}
+    except (TrailError, OSError, ValueError):
+        pass
+
+    async def probe(url: str) -> tuple[bool, int, dict | None]:
+        try:
+            async with httpx.AsyncClient(timeout=3.0) as client:
+                r = await safe_http.arequest(client, "GET", url)
+            return r.status_code == 200, r.status_code, (r.json() if r.headers.get("content-type", "").startswith("application/json") else None)
+        except (httpx.HTTPError, ValueError, safe_http.UnsafeResponse):
+            return False, 0, None
+
+    core_ok, core_code, core_body = await probe(f"{config.CORE_URL.rstrip('/')}/healthz")
+    pathmon_ok, pathmon_code, _ = (await probe(f"{config.PATHMON_URL.rstrip('/')}/healthz")) if config.PATHMON_URL else (False, 0, None)
+    snap_code, snap_body = await _sdpn_core_raw("/v1/sdpn/snapshot", {"since": 999999999})
+    sdpn_ok = snap_code == 200 and bool((snap_body or {}).get("enabled"))
+    return JSONResponse({
+        "now": round(time.time(), 3),
+        "control": {"ok": True, "policy_version": b.policy_version, "issue": b.issue, "scope_version": b.scope_version, "audit_chain_ok": trail_ok, "audit": trail_stats},
+        "core": {"ok": core_ok and bool((core_body or {}).get("ok")), "status": core_code, "detail": core_body},
+        "pathmon": {"ok": pathmon_ok, "status": pathmon_code, "configured": bool(config.PATHMON_URL)},
+        "sdpn": {
+            "ok": sdpn_ok,
+            "model_kind": (snap_body or {}).get("model_kind"),
+            "trained": bool((snap_body or {}).get("trained")),
+            "flow_collector": (snap_body or {}).get("flow_collector"),
+            "n2sf_guard": ((snap_body or {}).get("governance") or {}).get("n2sf_guard"),
+        },
+        "oidc": {"admin_role": ADMIN_ROLE, "enforced": True},
+    }, headers={"Cache-Control": "no-store"})
+
+
 @app.post("/sdpn/api/gov")
 async def sdpn_gov(request: Request):
+    """OIDC 관리자 JWT 검증 + HMAC 조작 기록 사슬 기록 후 core SDPN 관리 조치를 위임 호출한다."""
+    actor, sub, denied = _admin_principal(request)
+    if denied is not None:
+        return denied
+    assert actor is not None and sub is not None
     try:
         body = await request.json()
     except ValueError:
         return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
     if not isinstance(body, dict):
         return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
-    keep = {k: body.get(k) for k in ("action", "admin", "terminal") if isinstance(body.get(k), str) and len(body[k]) <= 64}
-    return await _sdpn_core("POST", "/v1/sdpn/gov", body=keep)
+    action = body.get("action")
+    terminal = body.get("terminal")
+    if not isinstance(action, str) or len(action) > 64:
+        return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
+    payload: dict = {"action": action, "admin": sub, "actor_ref": actor.ref, "auth_mode": "oidc"}
+    if isinstance(terminal, str) and len(terminal) <= 64:
+        payload["terminal"] = terminal
+    resp = await _sdpn_core("POST", "/v1/sdpn/gov", body=payload, sub_ref=actor.ref)
+    if resp.status_code < 400:
+        try:
+            _trail().append("sdpn_gov", actor_ref=actor.ref, action=action, terminal=terminal[:12] if isinstance(terminal, str) else None)
+        except (TrailError, OSError, ValueError, KeyError):
+            pass
+    return resp
 
 
 @app.get("/sdpn")

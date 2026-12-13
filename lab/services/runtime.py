@@ -34,7 +34,7 @@ from backend.gateway.core.pipeline import GatewayPipeline
 from backend.gateway.core.policy_store import PolicyStore
 from backend.gateway.core.posture import RegistryPosture
 from backend.gateway.core.records import RECHECK_SECONDS, VerdictStore
-from backend.gateway.sdpn import SdpnState
+from backend.gateway.sdpn import FlowCollector, N2sfGuardBridge, SdpnState
 from lab import config
 from lab.store import load_ring, load_signing_key, read_json
 
@@ -139,6 +139,26 @@ def terminal_policy_watcher(state: Path, approval_ring: KeyRing | None = None,
     return tpol.TerminalPolicyWatcher(live, ring, fallback, floor, approval_ring)
 
 
+def _build_sdpn() -> SdpnState | None:
+    if not config.SDPN_ENABLED:
+        return None
+    collector = FlowCollector(host="0.0.0.0" if config.SDPN_FLOW_PORT > 0 else "127.0.0.1", port=config.SDPN_FLOW_PORT, start_udp=False)
+    if config.SDPN_FLOW_PORT > 0:
+        try:
+            collector.start()
+        except OSError:
+            pass
+    fw_bridge = N2sfGuardBridge(
+        override_dir=Path(config.SDPN_FW_DIR) if config.SDPN_FW_DIR else None,
+        fw_status_dir=Path(config.SDPN_FW_STATUS_DIR) if config.SDPN_FW_STATUS_DIR else None,
+    )
+    return SdpnState(
+        Path(config.RUNTIME_DIR) / "sdpn-state.json" if config.RUNTIME_DIR else None,
+        flow_collector=collector,
+        fw_bridge=fw_bridge,
+    )
+
+
 def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
     if not config.DEVICE_MTLS and not config.lab_only():
         # 단말 인증서 요구를 끄면 헤더만으로 단말 신원이 선다(FR-GW-02). 서명 정책 밖의 환경 값이므로 시험 조립 명시가 없으면 기동하지 않는다
@@ -181,7 +201,7 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None,
                                     terminal_policy=terminal_policy_watcher(state)),
             device_required=config.DEVICE_MTLS,
-            sdpn=SdpnState(Path(config.RUNTIME_DIR) / "sdpn-state.json" if config.RUNTIME_DIR else None) if config.SDPN_ENABLED else None,
+            sdpn=_build_sdpn(),
         )
         devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None
         audit = AuditService.build(state, audit_dir if audit_dir is not None else config.AUDIT_DIR, store, pipeline.importer.node_keys)

@@ -11,15 +11,15 @@
     "windows": [
       {
         "label": "main",
-        "title": "N2SF 하이브리드 AI 게이트웨이 · 환경 점검",
-        "width": 1120,
-        "height": 860,
-        "minWidth": 860,
-        "minHeight": 640
+        "title": "CUSTODY · N2SF 하이브리드 AI 게이트웨이 통합 콘솔",
+        "width": 1480,
+        "height": 940,
+        "minWidth": 1024,
+        "minHeight": 700
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; frame-src 'none'"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:8087; object-src 'none'; base-uri 'none'; frame-src http://127.0.0.1:8087 http://127.0.0.1:8090"
     }
   },
   "bundle": {

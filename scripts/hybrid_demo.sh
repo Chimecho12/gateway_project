@@ -34,7 +34,7 @@ provision() {
   mkdir -p "$WORK/audit" "$WORK/ui"
   "$PY" -m lab.tools.provision --out "$WORK/state" >/dev/null || die "provision"
   mkdir -p "$WORK/state/control_data" "$WORK/state/obs" "$WORK/state/terminals"
-  for s in core egress pathmon node node_int agent fw control_agent; do mkdir -p "$WORK/state/runtime/$s"; done
+  for s in core egress pathmon node node_int agent fw sdpn_fw control_agent; do mkdir -p "$WORK/state/runtime/$s"; done
 }
 
 ui_token() {
@@ -100,7 +100,12 @@ node_mode() {
   docker exec "$nid" python3 -m lab.tools.ctl node mode "$1" >/dev/null || die "노드 모드 $1"
 }
 
-gov() { curl -s -X POST "$CONTROL/sdpn/api/gov" -H 'Content-Type: application/json' --data "{\"action\":\"$1\",\"admin\":\"${2:-admin-a}\"}" >/dev/null; }
+gov() {
+  local tok="${N2SF_TOKEN_ADMIN:-}"
+  if [ "${2:-}" = "author" ]; then tok="${N2SF_TOKEN_ADMIN_AUTHOR:-$tok}"; fi
+  curl -s -X POST "$CONTROL/sdpn/api/gov" -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer $tok" --data "{\"action\":\"$1\"}" >/dev/null
+}
 
 summary() {
   curl -s "$CONTROL/sdpn/api/snapshot?since=999999999" | "$PY" -c '

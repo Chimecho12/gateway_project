@@ -92,6 +92,7 @@ class RequestMeta:
     cert_profile: str | None = None  # x-n2sf-certificate-profile: external(기본) | current(O1 실험, 정책·역할 둘 다 필요)
     device: DeviceIdentity | None = None  # mTLS 로 확인한 단말 인증서 신원(FR-GW-02)
     device_error: DeviceAuthError | None = None  # 단말 인증서 확인 실패(없음·폐기·형식·폐기 목록)
+    peer: tuple[str, int] | None = None  # 실제 연결 피어 (src_ip, src_port) — NetFlow 수집기용
 
 
 @dataclass
@@ -649,12 +650,22 @@ class GatewayPipeline:
                         "outbound_body": decision.outbound_body, "node_payload": payload_out, "evidence_hash": import_result.evidence_hash or "",
                         "model_id": import_result.model_id or "", "model_hash": import_result.model_hash or ""}
         # 기록·텔레메트리는 스레드에서: 정지를 일으키는 이벤트의 바로 보내기(짧은 시간 제한·재시도)가 이벤트 루프를 막지 않게 한다
-        record = await asyncio.to_thread(self._record, decision, action, codes, stages, evidence_hash, resp_kind, relay_id)
+        record = await asyncio.to_thread(self._record, decision, action, codes, stages, evidence_hash, resp_kind, relay_id, meta.peer)
         if material is not None:
             material["policy_version"] = record.get("policy_version") or ""
         return Outcome(action, codes, decision, content if action == "PASS" else None, record, import_result, material)
 
-    def _record(self, decision: Decision, action: str, codes: list[str], stages: list[StageResult], evidence_hash: str | None, resp_kind: str, relay_id: str | None) -> dict:
+    def _record(
+        self,
+        decision: Decision,
+        action: str,
+        codes: list[str],
+        stages: list[StageResult],
+        evidence_hash: str | None,
+        resp_kind: str,
+        relay_id: str | None,
+        peer: tuple[str, int] | None = None,
+    ) -> dict:
         t = time.perf_counter()
         seen = {s.stage for s in stages}
         filled = stages + [StageResult(s, "not_reached", [], 0.0) for s in STAGES if s not in seen and s != "record"]
@@ -662,12 +673,25 @@ class GatewayPipeline:
         record["stages"].append(StageResult("record", "pass", [], (time.perf_counter() - t) * 1000).record())
         self.store.append(record)
         self._emit(decision, record, resp_kind, relay_id)
-        if self.sdpn is not None:  # 결과(반입 실패·응답 위협 포함)를 같은 단말 신뢰도에 쌓는다
+        if self.sdpn is not None:  # 결과(반입 실패·응답 위협·실제 단계·NetFlow 포함)를 같은 단말 신뢰도에 쌓는다
             try:
-                self.sdpn.observe(record["terminal_ref"], request_ref=record["request_ref"], plan=decision.audit.get("sdpn"), action=action,
-                                  codes=list(codes), grade=record["aggregate_grade"], dest_id=record["dest_id"], path_mode=record["path_mode"],
-                                  req_bytes=len(canonical_json(decision.outbound_body)) if decision.outbound_body else 0,
-                                  resp_bytes=int(decision.audit.get("resp_bytes") or 0), threats=decision.audit.get("response_threat"))
+                total_ms = sum(float(s.get("latency_ms") or 0.0) for s in record["stages"])
+                self.sdpn.observe(
+                    record["terminal_ref"],
+                    request_ref=record["request_ref"],
+                    plan=decision.audit.get("sdpn"),
+                    action=action,
+                    codes=list(codes),
+                    grade=record["aggregate_grade"],
+                    dest_id=record["dest_id"],
+                    path_mode=record["path_mode"],
+                    req_bytes=len(canonical_json(decision.outbound_body)) if decision.outbound_body else 0,
+                    resp_bytes=int(decision.audit.get("resp_bytes") or 0),
+                    threats=decision.audit.get("response_threat"),
+                    stages=record["stages"],
+                    latency_ms=total_ms,
+                    peer=peer,
+                )
             except Exception:  # 관측 실패는 판정을 바꾸지 않는다
                 pass
         return record

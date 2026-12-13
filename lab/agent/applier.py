@@ -34,6 +34,7 @@ from pathlib import Path
 
 PROFILES = {"base": "profile.json", "isolate": "isolate.json"}
 REQUEST_FILE = "fw_request.json"
+SDPN_OVERRIDE_FILE = "sdpn_override.json"
 STATUS_FILE = "fw_status.json"
 STATUS_VERSION = "1"
 TABLE_RE = re.compile(r"^inet [a-z][a-z0-9_]{0,31}$")
@@ -211,16 +212,27 @@ def read_request(folder: Path) -> dict:
 
 
 class Applier:
-    def __init__(self, profiles: Path, requests: Path, status: Path, netns: Netns) -> None:
+    def __init__(self, profiles: Path, requests: Path, status: Path, netns: Netns, *, sdpn_override: Path | None = None) -> None:
         self.profiles, self.requests, self.status_dir, self.netns = profiles, requests, status, netns
+        self.sdpn_override = sdpn_override
         self.applied: dict | None = None  # {"key", "profile", "sha256", "listing", "ns", "resync"}
         self.drift = False
         self.error: str | None = None
         self.last_write = 0.0
         self.last_doc: dict | None = None
 
-    def tick(self) -> dict:
+    def _effective_request(self) -> tuple[dict, bool]:
         req = read_request(self.requests)
+        sdpn_active = False
+        if self.sdpn_override is not None:
+            ov = _read_json(self.sdpn_override / SDPN_OVERRIDE_FILE) or {}
+            if ov.get("active") is True and ov.get("profile") == "isolate":
+                req = {**req, "profile": "isolate"}
+                sdpn_active = True
+        return req, sdpn_active
+
+    def tick(self) -> dict:
+        req, sdpn_active = self._effective_request()
         try:
             template = load_template(self.profiles, req["profile"])
             ns = self.netns.refresh()
@@ -255,7 +267,7 @@ class Applier:
         doc = {"status_version": STATUS_VERSION, "enforcer": "nft", "requested": req["profile"], "nonce": req["nonce"], "issue": req["issue"],
                "profile": a.get("profile"), "profile_id": a.get("profile_id"), "profile_sha256": a.get("sha256"),
                "listing_sha256": a.get("listing"), "applied_at": a.get("at"), "resync": a.get("resync"), "hosts": a.get("hosts", {}),
-               "drift": self.drift, "error": self.error}
+               "sdpn_override": sdpn_active, "drift": self.drift, "error": self.error}
         now = time.time()
         if doc != self.last_doc or now - self.last_write >= HEARTBEAT:
             _write_json(self.status_dir / STATUS_FILE, {**doc, "updated_at": round(now, 3)})
@@ -271,6 +283,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--profiles", required=True, type=Path)
         p.add_argument("--requests", required=True, type=Path)
         p.add_argument("--status", required=True, type=Path)
+        p.add_argument("--sdpn-override", default=None, type=Path, help="SDPN 실시간 격리 지시 폴더(sdpn_override.json)")
         p.add_argument("--container", default=None, help="호스트 서비스: 이 이름의 단말 컨테이너 망 이름공간에 건다(nsenter)")
         p.add_argument("--interval", type=float, default=TICK)
     r = sub.add_parser("render")
@@ -292,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
             addresses.setdefault(n, []).append(ip)
         print(render(load_template(a.profiles, a.profile), addresses), end="")
         return 0
-    applier = Applier(a.profiles, a.requests, a.status, Netns(a.container))
+    applier = Applier(a.profiles, a.requests, a.status, Netns(a.container), sdpn_override=a.sdpn_override)
     if a.cmd == "once":
         doc = applier.tick()
         print(json.dumps(doc, ensure_ascii=False, sort_keys=True))

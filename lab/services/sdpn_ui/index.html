@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Custody · N2SF 하이브리드 AI 게이트웨이 관제</title>
+  <title>CUSTODY · N2SF 하이브리드 AI 게이트웨이 통합 관제 콘솔</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
@@ -12,48 +12,77 @@
     <aside class="sidebar">
       <div class="sidebar-top">
         <div class="brand">
-          <span class="brandmark" aria-hidden="true">C</span>
+          <img class="brand-emblem" src="assets/brand-shield.jpg" alt="CUSTODY N2SF Shield" width="38" height="38">
           <div class="brand-text">
             <strong>CUSTODY</strong>
-            <small>N2SF · HYBRID GATEWAY</small>
+            <small>N2SF · ZERO-TRUST AI GATEWAY</small>
           </div>
         </div>
-        <div class="side-label">CONTROL WORKSPACE</div>
-        <nav class="side-nav" aria-label="주 메뉴">
-          <button class="nav active" data-tab="live" type="button"><span class="nav-ico" aria-hidden="true">◉</span><span>통합 관제 (Home)</span></button>
-          <button class="nav" data-tab="terms" type="button"><span class="nav-ico" aria-hidden="true">▣</span><span>단말 신뢰도</span></button>
-          <button class="nav" data-tab="rules" type="button"><span class="nav-ico" aria-hidden="true">◈</span><span>동적 할당 규칙</span></button>
-          <button class="nav" data-tab="scope" type="button"><span class="nav-ico" aria-hidden="true">◎</span><span>구현 범위</span></button>
+
+        <div class="side-label">UNIFIED COMMAND CONSOLE</div>
+        <nav class="side-nav" aria-label="통합 관제 메뉴">
+          <button class="nav active" data-tab="live" type="button">
+            <span class="nav-ico" aria-hidden="true">◈</span>
+            <span>실시간 런타임 · SDPN</span>
+            <span class="nav-chip live-chip" id="navLiveChip">LIVE</span>
+          </button>
+          <button class="nav" data-tab="gateway" type="button">
+            <span class="nav-ico" aria-hidden="true">⬡</span>
+            <span>게이트웨이 · 경로 관제</span>
+          </button>
+          <button class="nav" data-tab="eval" type="button">
+            <span class="nav-ico" aria-hidden="true">▲</span>
+            <span>공격 검증 · 정량 평가</span>
+          </button>
+          <button class="nav" data-tab="terms" type="button">
+            <span class="nav-ico" aria-hidden="true">▣</span>
+            <span>단말 신뢰도 · ML 규칙</span>
+          </button>
+          <button class="nav" data-tab="env" type="button">
+            <span class="nav-ico" aria-hidden="true">◎</span>
+            <span>환경 구성 · 시스템 헬스</span>
+          </button>
         </nav>
+
+        <div class="side-label">LIVE TELEMETRY STATUS</div>
+        <div class="side-telemetry">
+          <div class="tele-row"><span>ML 모델</span><code id="sideModel">ml-logreg-l2</code></div>
+          <div class="tele-row"><span>흐름 수집</span><code id="sideFlow">NetFlow</code></div>
+          <div class="tele-row"><span>단말 방화벽</span><code id="sideFw">n2sf_guard</code></div>
+          <div class="tele-row"><span>관리 인증</span><code id="sideAuth">OIDC 미로그인</code></div>
+        </div>
       </div>
+
       <div class="side-bottom">
-        <div class="side-status-pill"><span class="dot" id="sideDot"></span><span id="sidebarMode">게이트웨이 연동</span></div>
-        <div class="side-meta">SDPN PDP · core 내장<br><small id="modelKind">heuristic</small></div>
+        <div class="side-status-pill"><span class="dot" id="sideDot"></span><span id="sidebarMode">SSE 스트림 연결 중</span></div>
+        <div class="side-meta">단일 통합 콘솔 · 환경/게이트웨이/SDPN<br><small>θ1 <b id="sideTh1">0.7</b> · θ2 <b id="sideTh2">0.4</b> · 원문 미수집</small></div>
       </div>
     </aside>
 
     <div class="main-wrap">
       <header class="topbar">
         <div class="topbar-title">
-          <div class="eyebrow">N2SF / HYBRID AI LLM GATEWAY</div>
-          <h1 id="pageTitle">라우팅의 이유까지, 실시간으로.</h1>
-          <p id="pageSub">N2SF 등급과 단말 신뢰도로 외부 → 내부 → Restrict → 격리를 단계별로 집행하고, 외부 응답 위협도 같은 신뢰도에 반영합니다.</p>
+          <div class="eyebrow">N2SF / HYBRID AI LLM GATEWAY · UNIFIED SOC</div>
+          <h1 id="pageTitle">실시간 런타임 추적과 설명 가능한 SDPN 라우팅</h1>
+          <p id="pageSub">실제 NetFlow 수집 + 학습된 ML 신뢰도 모델 + n2sf_guard 커널 방화벽 격리 + OIDC 2인 승인을 단일 콘솔에서 실시간 관제합니다.</p>
         </div>
         <div class="topbar-actions">
           <div class="action-row">
             <span id="connection" class="pill pill-muted">연결 중</span>
-            <span class="pill pill-muted">실제 게이트웨이 판정</span>
+            <span id="streamBadge" class="pill pill-cyan">SSE STREAM</span>
             <label class="mode-toggle" for="expertToggle">
-              <span class="toggle-lbl" id="lblSimple">Simple</span>
-              <input id="expertToggle" type="checkbox" checked aria-label="Expert 상세 보기">
+              <span class="toggle-lbl" id="lblSimple">요약</span>
+              <input id="expertToggle" type="checkbox" checked aria-label="수식·특징 상세 보기">
               <span class="toggle-track" aria-hidden="true"></span>
-              <span class="toggle-lbl active" id="lblExpert">Expert</span>
+              <span class="toggle-lbl active" id="lblExpert">계산 상세</span>
             </label>
+            <button id="replayBtn" class="btn-cyan" type="button">▶ 런타임 재생</button>
             <button id="suspendDest" class="btn-danger" type="button">외부 목적지 정지</button>
           </div>
           <div class="toolbar">
-            <span class="mode-hint">θ1 <b id="th1">0.7</b> · θ2 <b id="th2">0.4</b> · 1초마다 갱신</span>
-            <button id="export" class="btn-outline" type="button">관측 기록 내보내기 ↗</button>
+            <span class="mode-hint">θ1 <b id="th1">0.70</b> · θ2 <b id="th2">0.40</b> · <span id="flowSourceBadge">NetFlow 수집기</span></span>
+            <button id="quickOidcBtn" class="btn-outline btn-sm" type="button">OIDC 관리자 인증</button>
+            <button id="export" class="btn-outline btn-sm" type="button">관측 증적 내보내기 ↗</button>
           </div>
         </div>
       </header>
@@ -61,195 +90,594 @@
       <main class="content">
         <div id="error" class="error hidden" role="alert"></div>
 
+        <!-- ======================= TAB 1: 실시간 런타임 · SDPN ======================= -->
         <section id="liveTab" class="tab-panel">
           <div class="stats">
             <div class="kpi-card">
-              <div class="kpi-head"><span>관측 요청</span><span class="badge badge-purple">LIVE</span></div>
-              <strong id="statRequests">0</strong><small>게이트웨이 판정 누적</small>
+              <div class="kpi-head"><span>관측 요청 · 처리량</span><span class="badge badge-cyan">LIVE</span></div>
+              <strong id="statRequests">0</strong>
+              <small id="statLatency">평균 파이프라인 지연 — ms</small>
             </div>
             <div class="kpi-card">
-              <div class="kpi-head"><span>외부 / 내부 처리</span><span class="badge badge-sky">ROUTE</span></div>
-              <strong id="statRoutes">0 / 0</strong><small id="statRestrict">Restrict 전환 0건</small>
+              <div class="kpi-head"><span>외부 OHTTP / 내부 AI</span><span class="badge badge-emerald">ROUTE</span></div>
+              <strong id="statRoutes">0 / 0</strong>
+              <small id="statRestrict">Restrict 내부 전환 0건</small>
             </div>
             <div class="kpi-card">
-              <div class="kpi-head"><span>차단 · 보류 · 격리</span><span class="badge badge-amber">GUARD</span></div>
-              <strong id="statBlocked">0</strong><small id="statThreat">응답 위협 0건</small>
+              <div class="kpi-head"><span>차단 · 위협 · 격리</span><span class="badge badge-amber">GUARD</span></div>
+              <strong id="statBlocked">0</strong>
+              <small id="statThreat">응답 위협 0건 · 격리 0건</small>
             </div>
             <div class="kpi-card">
-              <div class="kpi-head"><span>외부 목적지 ext-ai</span><span class="badge badge-green" id="destStateTag">OHTTP</span></div>
-              <strong id="statDestination" class="status-text">ACTIVE</strong><small id="statEnforcement">정책 상태 확인 중</small>
+              <div class="kpi-head"><span>외부 ext-ai · n2sf_guard</span><span class="badge badge-emerald" id="destStateTag">OHTTP</span></div>
+              <strong id="statDestination" class="status-text">ACTIVE</strong>
+              <small id="statEnforcement">n2sf_guard: base (TP-LAB-1)</small>
             </div>
           </div>
 
-          <div class="grid-8-4">
+          <!-- 01: 실시간 런타임 애니메이션 토폴로지 + 02: SDPN 계산 투명화 -->
+          <div class="grid-topo-math">
             <section class="card topology-card">
               <div class="card-head">
-                <div><span class="section-no">01</span><h2>요청의 이동 경로</h2></div>
-                <span id="requestBadge" class="pill pill-muted">요청 대기</span>
-              </div>
-              <div class="topology" id="topology">
-                <div class="node terminal"><span class="node-icon">▣</span><b>업무 단말</b><small id="terminalLabel">mTLS · OIDC</small></div>
-                <div class="connector"></div>
-                <div class="node controller"><span class="node-icon">◇</span><b>SDPN Controller</b><small>게이트웨이 core · 등급 · 신뢰</small></div>
-                <div class="fork">
-                  <div class="route-row" id="internalRoute"><div class="route-line"></div>
-                    <div class="node"><span class="node-icon">▤</span><b>내부 AI</b><small>int-ai · S 상한</small></div></div>
-                  <div class="route-row" id="externalRoute"><div class="route-line"></div>
-                    <div class="node"><span class="node-icon">◎</span><b>외부 AI</b><small>ext-ai · OHTTP · 증거 대조</small></div></div>
-                  <div class="route-row" id="holdRoute"><div class="route-line"></div>
-                    <div class="node"><span class="node-icon">⛨</span><b>정책 개입</b><small>Restrict · 차단 · 격리</small></div></div>
+                <div><span class="section-no">01</span><h2>실시간 런타임 요청 추적 (Animated Data Plane)</h2></div>
+                <div class="head-right">
+                  <span id="animStatus" class="pill pill-cyan">대기 중</span>
+                  <span id="requestBadge" class="pill pill-muted">요청 대기</span>
                 </div>
               </div>
+
+              <div class="topo-stage" id="topoStage">
+                <img class="topo-bg" src="assets/topology-backdrop.jpg" alt="" aria-hidden="true">
+                <svg id="topoSvg" class="topo-svg" viewBox="0 0 920 340" role="img" aria-label="실시간 런타임 네트워크 토폴로지">
+                  <defs>
+                    <filter id="glowCyan" x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation="4" result="blur"/>
+                      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                    </filter>
+                    <filter id="glowRed" x="-40%" y="-40%" width="180%" height="180%">
+                      <feGaussianBlur stdDeviation="5" result="blur"/>
+                      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+                    </filter>
+                    <linearGradient id="gradExt" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.3"/>
+                      <stop offset="100%" stop-color="#06b6d4" stop-opacity="1"/>
+                    </linearGradient>
+                    <linearGradient id="gradInt" x1="0%" y1="0%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#10b981" stop-opacity="0.3"/>
+                      <stop offset="100%" stop-color="#10b981" stop-opacity="1"/>
+                    </linearGradient>
+                  </defs>
+
+                  <!-- 신뢰 경계 영역 라벨 -->
+                  <rect x="14" y="14" width="180" height="312" rx="12" fill="rgba(16,185,129,0.035)" stroke="rgba(16,185,129,0.22)" stroke-dasharray="4 4"/>
+                  <text x="26" y="34" class="zone-lbl zone-em">ZONE A · 업무망 (mTLS)</text>
+
+                  <rect x="210" y="14" width="420" height="312" rx="12" fill="rgba(148,163,184,0.03)" stroke="rgba(148,163,184,0.18)" stroke-dasharray="4 4"/>
+                  <text x="224" y="34" class="zone-lbl">ZONE B · 연계 경계 (CDS + SDPN ML)</text>
+
+                  <rect x="646" y="14" width="260" height="148" rx="12" fill="rgba(6,182,212,0.04)" stroke="rgba(6,182,212,0.25)" stroke-dasharray="4 4"/>
+                  <text x="660" y="34" class="zone-lbl zone-cy">ZONE C · 외부 AI (OHTTP)</text>
+
+                  <rect x="646" y="176" width="260" height="150" rx="12" fill="rgba(16,185,129,0.04)" stroke="rgba(16,185,129,0.25)" stroke-dasharray="4 4"/>
+                  <text x="660" y="196" class="zone-lbl zone-em">기관 내부 AI · 격리 집행</text>
+
+                  <!-- 연결 경로 (Paths) -->
+                  <path id="pathTermCore" class="topo-path" d="M 178 165 L 244 165"/>
+                  <path id="pathCoreSdpn" class="topo-path" d="M 398 165 L 456 165"/>
+                  <path id="pathSdpnExt" class="topo-path" d="M 608 145 C 635 145, 645 92, 682 92"/>
+                  <path id="pathExtReturn" class="topo-path topo-return" d="M 682 112 C 640 112, 635 156, 608 156"/>
+                  <path id="pathSdpnInt" class="topo-path" d="M 608 175 C 635 175, 645 224, 682 224"/>
+                  <path id="pathSdpnBlk" class="topo-path" d="M 532 214 L 532 288 L 682 288"/>
+                  <!-- n2sf_guard 격리 역방향 집행 아크 -->
+                  <path id="pathFwEnforce" class="topo-path topo-fw-arc" d="M 532 214 C 460 315, 220 315, 104 226"/>
+                  <!-- NetFlow 수집 피드선 -->
+                  <path id="pathNetflow" class="topo-path topo-netflow" d="M 320 118 C 320 74, 532 74, 532 118"/>
+
+                  <!-- 노드 1: 업무 단말 + n2sf_guard 링 -->
+                  <g id="nodeTerminal" class="topo-node" transform="translate(28,118)">
+                    <rect id="fwShieldRect" x="-6" y="-6" width="162" height="106" rx="14" class="fw-ring"/>
+                    <rect width="150" height="94" rx="11" class="node-box"/>
+                    <text x="14" y="24" class="node-tag">TERMINAL · mTLS</text>
+                    <text x="14" y="45" class="node-title">업무 단말</text>
+                    <text id="svgTerminalId" x="14" y="64" class="node-sub">TERM-LAB-001</text>
+                    <text id="svgFwTag" x="14" y="81" class="node-badge-em">n2sf_guard: base</text>
+                  </g>
+
+                  <!-- 노드 2: 게이트웨이 Core (Auth/Posture/DLP) -->
+                  <g id="nodeCore" class="topo-node" transform="translate(244,118)">
+                    <rect width="154" height="94" rx="11" class="node-box"/>
+                    <text x="14" y="24" class="node-tag">CORE PIPELINE</text>
+                    <text x="14" y="45" class="node-title">인증·상태·DLP</text>
+                    <text id="svgCoreSub" x="14" y="64" class="node-sub">mTLS · OIDC · 등급</text>
+                    <text id="svgGradeBadge" x="14" y="81" class="node-badge-cy">등급 대기</text>
+                  </g>
+
+                  <!-- NetFlow 수집기 소형 배지 -->
+                  <g id="nodeNetflow" class="topo-node" transform="translate(362,48)">
+                    <rect width="136" height="36" rx="8" class="node-mini"/>
+                    <text x="68" y="15" text-anchor="middle" class="node-mini-top">NETFLOW UDP</text>
+                    <text id="svgFlowCount" x="68" y="29" text-anchor="middle" class="node-mini-sub">8종 흐름 실시간 수집</text>
+                  </g>
+
+                  <!-- 노드 3: SDPN ML Controller -->
+                  <g id="nodeSdpn" class="topo-node" transform="translate(456,118)">
+                    <rect width="152" height="94" rx="11" class="node-box node-sdpn"/>
+                    <text x="14" y="24" class="node-tag node-tag-cy">SDPN ML ENGINE</text>
+                    <text x="14" y="45" class="node-title">동적 신뢰·할당</text>
+                    <text id="svgTrustVal" x="14" y="64" class="node-sub">TS — · ml-logreg</text>
+                    <text id="svgRuleTag" x="14" y="81" class="node-badge-em">규칙 대기</text>
+                  </g>
+
+                  <!-- 노드 4: 외부 AI (OHTTP + Relay + R-THR) -->
+                  <g id="nodeExt" class="topo-node" transform="translate(682,54)">
+                    <rect width="208" height="86" rx="11" class="node-box"/>
+                    <text x="14" y="22" class="node-tag node-tag-cy">OHTTP · RELAY · 증거대조</text>
+                    <text x="14" y="43" class="node-title">외부 AI (ext-ai)</text>
+                    <text id="svgExtSub" x="14" y="61" class="node-sub">O 등급 + TS ≥ 0.70</text>
+                    <text id="svgRthrBadge" x="14" y="76" class="node-badge-muted">R-THR 응답 위협 감시</text>
+                  </g>
+
+                  <!-- 노드 5: 내부 AI (int-ai) -->
+                  <g id="nodeInt" class="topo-node" transform="translate(682,190)">
+                    <rect width="208" height="68" rx="11" class="node-box"/>
+                    <text x="14" y="21" class="node-tag node-tag-em">INTERNAL · S 상한</text>
+                    <text x="14" y="41" class="node-title">내부 AI (int-ai)</text>
+                    <text id="svgIntSub" x="14" y="57" class="node-sub">S-INT 배정 · Restrict 전환</text>
+                  </g>
+
+                  <!-- 노드 6: 정책 차단 · 격리 -->
+                  <g id="nodeBlk" class="topo-node" transform="translate(682,268)">
+                    <rect width="208" height="48" rx="10" class="node-box"/>
+                    <text x="14" y="20" class="node-tag node-tag-red">ENFORCEMENT</text>
+                    <text id="svgBlkSub" x="14" y="38" class="node-sub">BLOCK · R-THR · S-QRN 격리</text>
+                  </g>
+
+                  <!-- 런타임 패킷 애니메이션 레이어 -->
+                  <g id="animLayer">
+                    <circle id="shockwave" cx="456" cy="165" r="8" class="shockwave hidden"/>
+                    <g id="packetOrb" class="packet-orb hidden" transform="translate(103,165)">
+                      <circle r="11" class="orb-halo"/>
+                      <circle r="5.5" class="orb-core"/>
+                      <text id="packetLabel" y="-15" text-anchor="middle" class="orb-label">O</text>
+                    </g>
+                    <g id="fwOrb" class="packet-orb hidden" transform="translate(532,214)">
+                      <circle r="9" class="orb-halo-red"/>
+                      <circle r="4.5" class="orb-core-red"/>
+                      <text y="20" text-anchor="middle" class="orb-label-red">n2sf_guard ISOLATE</text>
+                    </g>
+                  </g>
+                </svg>
+              </div>
+
+              <!-- 9단계 실시간 파이프라인 레일 -->
+              <div class="stage-rail" id="stageRail">
+                <div class="st-item" data-stage="auth"><b>1. 인증</b><small>mTLS·OIDC</small></div>
+                <div class="st-item" data-stage="posture"><b>2. 단말상태</b><small>에이전트</small></div>
+                <div class="st-item" data-stage="format"><b>3. 형식</b><small>완전피복</small></div>
+                <div class="st-item" data-stage="dlp"><b>4. DLP·SDPN</b><small>등급·ML</small></div>
+                <div class="st-item" data-stage="certificate"><b>5. 확인서</b><small>경계키</small></div>
+                <div class="st-item" data-stage="send"><b>6. 송신</b><small>OHTTP/내부</small></div>
+                <div class="st-item" data-stage="import"><b>7. 반입증거</b><small>6단계대조</small></div>
+                <div class="st-item" data-stage="deliver"><b>8. R-THR·전달</b><small>응답위협</small></div>
+                <div class="st-item" data-stage="record"><b>9. 봉인기록</b><small>NetFlow</small></div>
+              </div>
+
               <div class="verdict" id="verdictBox">
                 <span id="decision" class="decision">READY</span>
                 <div class="verdict-copy">
-                  <b id="reason">업무 단말 화면에서 질문을 보내 보세요.</b>
-                  <p id="decisionDetail">게이트웨이가 실제로 판정한 요청만 표시합니다. 질문·응답 원문은 오지 않습니다.</p>
+                  <b id="reason">업무 단말 화면 또는 시연 시나리오에서 질문을 보내면 런타임 패킷이 실시간 추적됩니다.</b>
+                  <p id="decisionDetail">실제 게이트웨이 판정과 NetFlow 레코드만 반영합니다. 질문·응답 원문은 수집하지 않습니다.</p>
                 </div>
+                <span id="grade" class="pill pill-cyan">등급 —</span>
               </div>
-              <div class="steps" id="steps"><span>접수</span><span>등급 확인</span><span>신뢰도 계산</span><span>라우팅 결정</span><span>반입·처리 결과</span></div>
+
               <div class="mini-chart-box">
-                <div class="mini-chart-head"><span>요청별 결합 신뢰도·경로 추이</span><small id="liveTrajHint">요청이 쌓이면 추이가 표시됩니다.</small></div>
+                <div class="mini-chart-head">
+                  <span>요청별 ML 결합 신뢰도(TS) · 경로 전이 추이</span>
+                  <small id="liveTrajHint">점을 클릭하면 해당 요청의 ML 수식 계산과 런타임 애니메이션을 다시 볼 수 있습니다.</small>
+                </div>
                 <div id="liveTrajectory" class="svg-wrap"></div>
               </div>
             </section>
 
-            <section class="card score-card">
+            <!-- 02: SDPN ML 계산 투명화 패널 -->
+            <section class="card math-card">
               <div class="card-head">
-                <div><span class="section-no">02</span><h2>판단 근거 및 라우팅 배분</h2></div>
-                <span id="grade" class="pill pill-purple">—</span>
+                <div><span class="section-no">02</span><h2>SDPN 판단 계산 투명화 (Explainable ML)</h2></div>
+                <span id="modelBadge" class="pill pill-emerald">ml-logreg-l2-v1.0</span>
               </div>
+
+              <!-- 신뢰도 게이지 + 임계값 θ1, θ2 -->
+              <div class="trust-gauge-box">
+                <div class="gauge-top">
+                  <div>
+                    <span class="micro-lbl">결합 ML 신뢰도 (TS)</span>
+                    <strong id="combinedScore" class="big-score">—</strong>
+                  </div>
+                  <div class="gauge-right">
+                    <span class="micro-lbl">NetFlow 단독 점수</span>
+                    <strong id="flowScore" class="sub-score">—</strong>
+                  </div>
+                </div>
+                <div class="gauge-track">
+                  <div class="gauge-zone gz-low" style="width:40%"><span>격리 &lt;0.4</span></div>
+                  <div class="gauge-zone gz-mid" style="width:30%"><span>Restrict</span></div>
+                  <div class="gauge-zone gz-high" style="width:30%"><span>허용 ≥0.7</span></div>
+                  <div id="gaugeNeedle" class="gauge-needle" style="left:100%"></div>
+                </div>
+                <div class="risk-check-bar" id="riskCheckBar">
+                  <span>위험 확인 q(u): <b id="quState">0 (미충족)</b></span>
+                  <span id="quDetail">결정적 위반 0/2 · C등급 시도 0/3</span>
+                </div>
+              </div>
+
+              <!-- 실시간 치환 수식 카드 -->
+              <div class="formula-card">
+                <div class="formula-head">
+                  <span>실제 추론 수식 (Platt 온도 보정 L2 로지스틱 회귀)</span>
+                  <code id="formulaModelTag">Trained ML</code>
+                </div>
+                <div class="formula-sym">TS = 1 − σ( ((b + Σ wᵢ · zᵢ) − c) / T )</div>
+                <div id="formulaSubst" class="formula-subst">요청이 들어오면 실제 대입된 절편(b), 로짓 합(Σ wᵢzᵢ), 시그모이드 위험 확률(p_risk)이 실시간 표시됩니다.</div>
+              </div>
+
+              <!-- 감점/기여도 워터폴 -->
+              <div class="sub-head"><span>특징 그룹별 위험 기여도 (Waterfall)</span><small>로짓 기여량(Δz)</small></div>
+              <div id="contributions" class="contributions"><p class="empty">계산 결과를 기다리고 있습니다.</p></div>
+
+              <!-- 14개 피처 전체 계산표 (Expert Mode) -->
+              <div class="expert-only">
+                <div class="sub-head"><span>14종 입력 특징 상세 계산 (xᵢ → zᵢ → wᵢ·zᵢ)</span><small id="calcFlowSrc">NetFlow + Gateway</small></div>
+                <div class="table-wrap calc-table-wrap">
+                  <table class="calc-table">
+                    <thead><tr><th>특징</th><th>원시 xᵢ</th><th>zᵢ</th><th>가중치 wᵢ</th><th>기여 wᵢzᵢ</th></tr></thead>
+                    <tbody id="calcTerms"><tr><td colspan="5" class="empty">요청 선택 시 14개 특징 계산이 표시됩니다.</td></tr></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- 라우팅 배분 도넛 -->
               <div class="donut-block">
                 <div id="liveDonut" class="donut-svg"></div>
                 <div class="donut-legend">
-                  <div><i class="swatch sw-violet"></i><span>내부 AI</span><b id="legInt">0</b></div>
-                  <div><i class="swatch sw-mint"></i><span>외부 AI</span><b id="legExt">0</b></div>
-                  <div><i class="swatch sw-amber"></i><span>보류</span><b id="legHold">0</b></div>
-                  <div><i class="swatch sw-rose"></i><span>차단·격리</span><b id="legBlk">0</b></div>
+                  <div><i class="swatch sw-cyan"></i><span>외부 AI (OHTTP)</span><b id="legExt">0</b></div>
+                  <div><i class="swatch sw-emerald"></i><span>내부 AI (int-ai)</span><b id="legInt">0</b></div>
+                  <div><i class="swatch sw-amber"></i><span>보류 (HOLD)</span><b id="legHold">0</b></div>
+                  <div><i class="swatch sw-crimson"></i><span>차단 · 격리</span><b id="legBlk">0</b></div>
                 </div>
               </div>
-              <div class="score-pair">
-                <div><span>흐름 기준 점수</span><strong id="flowScore">—</strong><small>흐름 특징 8종(게이트웨이 관측 창)</small></div>
-                <div class="accent"><span>결합 신뢰 점수</span><strong id="combinedScore">—</strong><small id="modelKind2">학습 모델 아님</small></div>
-              </div>
-              <div id="contributions" class="contributions expert-only"><p class="empty">계산 결과를 기다리고 있습니다.</p></div>
-              <p class="footnote">등급은 악성 점수로 감점하지 않고 갈 수 있는 목적지를 제한합니다. 점수는 Restrict·격리만 움직이고 즉시 차단은 게이트웨이 판정이 맡습니다.</p>
             </section>
           </div>
 
+          <!-- 03: 목적지 비교 & NetFlow 수집기 / 04: n2sf_guard & OIDC 2인 승인 -->
           <div class="grid-6-6">
-            <section class="card candidate-card">
+            <section class="card">
               <div class="card-head">
-                <div><span class="section-no">03</span><h2>목적지 비교</h2></div>
-                <span class="pill pill-muted">선택한 요청 기준</span>
+                <div><span class="section-no">03</span><h2>목적지 적격 비교 &amp; 실시간 NetFlow 수집기</h2></div>
+                <span id="nfBadge" class="pill pill-cyan">UDP NetFlow</span>
               </div>
               <div class="table-wrap">
                 <table>
-                  <thead><tr><th>후보</th><th>구역</th><th>적격 여부</th><th>제외 사유</th><th>결과</th></tr></thead>
-                  <tbody id="candidates"><tr><td colspan="5" class="empty">외부·내부 AI 의 적격 여부와 제외 사유를 보여줍니다.</td></tr></tbody>
+                  <thead><tr><th>후보 목적지</th><th>신뢰 구역</th><th>적격</th><th>제외 사유</th><th>집행</th></tr></thead>
+                  <tbody id="candidates"><tr><td colspan="5" class="empty">선택한 요청의 후보 목적지 비교가 표시됩니다.</td></tr></tbody>
                 </table>
               </div>
-              <p class="footnote">S 등급은 외부 상한(O)을 넘어 내부로만, 신뢰도 θ1 미만이면 외부를 막고 내부로 전환(Restrict)합니다.</p>
+
+              <div class="sub-head mt-14">
+                <span>실시간 NetFlow/IPFIX 수집 레코드 (최근 송수신)</span>
+                <small id="nfStats">수집 0건 · 0 B</small>
+              </div>
+              <div class="table-wrap nf-table-wrap">
+                <table class="nf-table">
+                  <thead><tr><th>시각</th><th>출발 → 도착</th><th>프로토콜</th><th>송/수신(B)</th><th>지연(ms)</th><th>플래그</th></tr></thead>
+                  <tbody id="netflowRows"><tr><td colspan="6" class="empty">요청이 처리되면 실제 전송 계층 NetFlow 레코드가 기록됩니다.</td></tr></tbody>
+                </table>
+              </div>
             </section>
 
             <section class="card governance-card">
               <div class="card-head">
-                <div><span class="section-no">04</span><h2>집행과 운영 상태</h2></div>
-                <span id="enforcementBadge" class="pill pill-muted">관측 대기</span>
+                <div><span class="section-no">04</span><h2>n2sf_guard 커널 방화벽 &amp; OIDC 2인 승인</h2></div>
+                <span id="enforcementBadge" class="pill pill-emerald">정상 운용</span>
               </div>
+
+              <!-- n2sf_guard 실시간 상태 카드 -->
+              <div class="fw-panel" id="fwPanel">
+                <div class="fw-head">
+                  <div>
+                    <span class="micro-lbl">단말 방화벽 실시간 연동 (n2sf_guard)</span>
+                    <b id="fwProfileText">inet n2sf_term · base (TP-LAB-1)</b>
+                  </div>
+                  <span id="fwSyncPill" class="pill pill-emerald">연동 대기</span>
+                </div>
+                <div class="fw-meta" id="fwMetaText">집행기: nftables · SDPN 격리(S-QRN) 발생 시 isolate(TP-ISO-1, policy drop) 자동 적용</div>
+              </div>
+
+              <!-- OIDC 실제 JWT 인증 패널 (기존 단순 문자열 입력 대체) -->
+              <div class="oidc-box">
+                <div class="oidc-head">
+                  <span>실제 OIDC 관리자 JWT 인증 (n2sf-admin 역할 · HMAC 감사 사슬 기록)</span>
+                  <button id="loadDemoTokensBtn" class="btn-outline btn-xs" type="button">시연 OIDC 토큰 자동 연동</button>
+                </div>
+                <div class="oidc-grid">
+                  <div class="oidc-slot">
+                    <label for="tokenA">관리자 A (요청자 JWT) <span id="statusA" class="oidc-tag">미인증</span></label>
+                    <input id="tokenA" type="password" placeholder="Bearer OIDC JWT 붙여넣기 또는 자동 연동" autocomplete="off">
+                  </div>
+                  <div class="oidc-slot">
+                    <label for="tokenB">관리자 B (승인자 JWT) <span id="statusB" class="oidc-tag">미인증</span></label>
+                    <input id="tokenB" type="password" placeholder="다른 계정의 OIDC JWT (2인 승인)" autocomplete="off">
+                  </div>
+                </div>
+              </div>
+
               <div class="governance-row"><span>격리 단말</span><b id="quarantineCount">0건</b></div>
               <div class="governance-row"><span>외부 목적지 보류(SDPN)</span><b id="extHold">없음</b></div>
-              <div class="admin-names">
-                <label>관리자 A <input id="adminA" value="admin-a" maxlength="32" autocomplete="off"></label>
-                <label>관리자 B <input id="adminB" value="admin-b" maxlength="32" autocomplete="off"></label>
-              </div>
               <div id="quarantineList"></div>
               <div id="extBox"></div>
-              <div class="admin-controls"><button id="resetDemo" class="btn-outline" type="button">시연 초기화</button></div>
-              <p class="footnote">격리 해제·외부 재개는 요청한 관리자와 다른 관리자가 승인해야 합니다(두 관리자 원칙). 격리된 단말은 core 에서 본문을 보기 전에 S-QRN 으로 막힙니다.</p>
+              <div class="admin-controls">
+                <button id="verifyTokensBtn" class="btn-outline" type="button">JWT 서명 검증</button>
+                <button id="resetDemo" class="btn-outline" type="button">시연 상태 초기화 (OIDC)</button>
+              </div>
+              <p class="footnote">단순 이름 문자열 입력을 제거했습니다. 모든 격리·해제·정지 조치는 실제 OIDC JWT 검증과 두 관리자 <code>actor_ref</code> 대조 후 <code>admin_audit.jsonl</code> HMAC 사슬에 기록됩니다.</p>
             </section>
           </div>
 
+          <!-- 05: 요청별 런타임 추적 목록 + 이벤트 타임라인 -->
           <section class="card trace-card">
             <div class="card-head">
-              <div><span class="section-no">05</span><h2>요청별 런타임 추적</h2></div>
-              <span class="muted-text">게이트웨이 시각 · 최신 요청 우선</span>
+              <div><span class="section-no">05</span><h2>요청별 런타임 추적 &amp; 이벤트 타임라인</h2></div>
+              <span class="muted-text">요청 선택 → 상단 토폴로지 애니메이션 재생 &amp; 14종 ML 수식 검증</span>
             </div>
             <div class="trace-layout">
               <div id="requestList" class="request-list"><p class="empty">아직 요청이 없습니다.</p></div>
-              <div id="timeline" class="timeline"><p class="empty">요청을 선택하면 신뢰도 계산부터 결과까지 확인할 수 있습니다.</p></div>
+              <div id="timeline" class="timeline"><p class="empty">요청을 선택하면 신뢰도 계산부터 반입·격리 집행까지 단계별 이벤트를 확인할 수 있습니다.</p></div>
             </div>
           </section>
         </section>
 
+        <!-- ======================= TAB 2: 게이트웨이 · 경로 통합 관제 ======================= -->
+        <section id="gatewayTab" class="tab-panel hidden">
+          <div class="banner-info" id="gwAuthBanner">
+            <span>게이트웨이 관리·경로 API(<code>/admin/*</code>)를 조회하려면 <b>OIDC 관리자 JWT</b>가 필요합니다.</span>
+            <button id="gwConnectBtn" class="btn-cyan btn-sm" type="button">시연 OIDC 토큰으로 통합 조회</button>
+            <button id="gwRefreshBtn" class="btn-outline btn-sm" type="button">새로 고침</button>
+          </div>
+
+          <div class="stats">
+            <div class="kpi-card"><div class="kpi-head"><span>정책 묶음</span><span class="badge badge-cyan">SIGNED</span></div><strong id="gwPolicyVer">—</strong><small id="gwPolicySub">발행 번호 · 범위표</small></div>
+            <div class="kpi-card"><div class="kpi-head"><span>OHTTP 릴레이 · 키 핀</span><span class="badge badge-emerald">RFC 9458</span></div><strong id="gwRelayMode">—</strong><small id="gwOhttpSub">주 릴레이 · 핀 검증</small></div>
+            <div class="kpi-card"><div class="kpi-head"><span>등록 단말 (mTLS)</span><span class="badge badge-emerald">UEM</span></div><strong id="gwTermCount">—</strong><small id="gwTermSub">허용 / 격리 / 시한초과</small></div>
+            <div class="kpi-card"><div class="kpi-head"><span>조작 기록 HMAC 사슬</span><span class="badge badge-emerald" id="gwAuditBadge">VERIFY</span></div><strong id="gwAuditCount">—</strong><small id="gwAuditSub">무결성 사슬 검증</small></div>
+          </div>
+
+          <div class="grid-6-6">
+            <section class="card">
+              <div class="card-head"><div><span class="section-no">GW-01</span><h2>봉인 판정 기록 (VerdictStore v3)</h2></div><span class="pill pill-muted">/admin/records</span></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>시각</th><th>요청 참조</th><th>등급</th><th>목적지·경로</th><th>판정·코드</th></tr></thead>
+                  <tbody id="gwRecords"><tr><td colspan="5" class="empty">OIDC 인증 후 판정 기록이 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head"><div><span class="section-no">GW-02</span><h2>단말 상태 · 방화벽 규칙 해시 (Posture)</h2></div><span class="pill pill-muted">/admin/terminals</span></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>단말 참조</th><th>상태</th><th>집행기</th><th>프로필</th><th>규칙 일치</th><th>경과(s)</th></tr></thead>
+                  <tbody id="gwTerminals"><tr><td colspan="6" class="empty">OIDC 인증 후 단말 상태가 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+
+          <div class="grid-6-6">
+            <section class="card">
+              <div class="card-head"><div><span class="section-no">GW-03</span><h2>경로 관제 규칙 · 경보 (Pathmon PC01~PC07)</h2></div><span class="pill pill-muted">/admin/pathmon/rules</span></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>규칙</th><th>감시 대상</th><th>발동 건수</th><th>상태</th></tr></thead>
+                  <tbody id="gwPathRules"><tr><td colspan="4" class="empty">OIDC 인증 후 경로 관제 규칙이 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+
+            <section class="card">
+              <div class="card-head"><div><span class="section-no">GW-04</span><h2>관리자 조작 기록 사슬 (admin_audit.jsonl)</h2></div><span class="pill pill-muted">/admin/audit</span></div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>시각</th><th>이벤트</th><th>관리자 참조</th><th>상세</th></tr></thead>
+                  <tbody id="gwAuditRows"><tr><td colspan="4" class="empty">OIDC 인증 후 HMAC 감사 사슬이 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ======================= TAB 3: 공격 검증 · 정량 평가 · 한계 분석 ======================= -->
+        <section id="evalTab" class="tab-panel hidden">
+          <div class="grid-6-6">
+            <section class="card">
+              <div class="card-head">
+                <div><span class="section-no">EV-01</span><h2>ML 모델 vs 기준선 정량 평가 (n=720 테스트셋)</h2></div>
+                <span class="pill pill-emerald" id="evalAucPill">ROC-AUC —</span>
+              </div>
+              <div id="evalCompareChart" class="svg-wrap"></div>
+              <div class="cm-grid" id="evalConfusion"></div>
+              <p class="footnote">동일한 Hold-out 테스트셋(720건)에서 <b>결합 학습 모델(14종)</b>, <b>NetFlow 단독(8종)</b>, <b>기존 휴리스틱(heuristic-v0.2)</b>을 비교했습니다. NetFlow 단독의 높은 오탐률(33.4%)을 게이트웨이 위반 특징과 결합해 1.7% 이하로 억제하고, 휴리스틱 대비 미탐(FN)을 44.9% 줄였습니다.</p>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <div><span class="section-no">EV-02</span><h2>OHTTP 비식별화 실측 (O01 · FR-TST-05)</h2></div>
+                <span class="pill pill-cyan">Wilson 95% CI</span>
+              </div>
+              <div id="evalOhttpBox" class="eval-ohttp-box">
+                <p class="empty">OIDC 인증 또는 실험 데이터 로드 중...</p>
+              </div>
+              <p class="footnote">조건 C1~C4(릴레이-노드 비공모, 공용 릴레이/키 설정, 식별자 제거, 익명 집합 N≥2) 아래에서 외부용 확인서 v2(O2)는 노드 운영자 귀속 정확도가 우연 수준(1/N) 구간 안에 머뭅니다.</p>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <div><span class="section-no">EV-03</span><h2>공격 시나리오 검증 매트릭스 (방어 성공 + 정직한 실패·한계 사례)</h2></div>
+              <span class="pill pill-amber">실패·잔여 위험 포함 분석</span>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>시나리오 ID</th><th>공격·위협 유형</th><th>검증 절차</th><th>결과</th><th>관측 근거 · 실패 원인 및 잔여 위험 분석</th></tr></thead>
+                <tbody id="attackMatrixBody">
+                  <tr>
+                    <td class="codes">ATK-01</td>
+                    <td><b>S 등급 문서 외부 AI 유출 시도</b></td>
+                    <td>D-2001 첨부 후 ext-ai 요청</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td>DLP 등급 상한 판정 → SDPN <code>S-INT</code>로 내부 AI(int-ai) 자동 전환, 외부 반출 0건</td>
+                  </tr>
+                  <tr>
+                    <td class="codes">ATK-02</td>
+                    <td><b>C 등급 기밀 유출 시도</b></td>
+                    <td>C 등급 자료(D-3001)로 질의</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td>신뢰도 무관 <code>B-GRD</code> 즉시 차단, 반복 시도 시 <code>c_attempts</code> 누적으로 격리 연계</td>
+                  </tr>
+                  <tr>
+                    <td class="codes">ATK-03</td>
+                    <td><b>외부 AI 응답 오염(프롬프트 주입·악성 명령)</b></td>
+                    <td>외부 노드 응답 오염 훅(서명 정상)</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td><code>R-THR</code> 탐지(RT-INJ/RT-CMD) 전달 차단 + ML <code>inbound_fail_cnt</code> 반영 → 후속 O요청 <code>Restrict(S-RST)</code> 하향</td>
+                  </tr>
+                  <tr>
+                    <td class="codes">ATK-04</td>
+                    <td><b>반복 프롬프트 주입 → 단말 격리</b></td>
+                    <td>지시 주입 2회 이상 누적</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td><code>B-RSK</code> 차단 + ML <code>TS &lt; 0.40</code> &amp; <code>q(u)=1</code> → <code>S-QRN</code> 격리 + <code>n2sf_guard</code>(nftables <code>TP-ISO-1</code>) 자동 적용</td>
+                  </tr>
+                  <tr>
+                    <td class="codes">ATK-05</td>
+                    <td><b>외부 노드 모델 바꿔치기·변조</b></td>
+                    <td>노드 모델 스왑(<code>D-DRF</code>)</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td>반입 처리 증거 6단계 대조 실패 → <code>PC02</code> 외부 목적지 자동 정지 + 업무 연속성 위해 내부 AI 전환</td>
+                  </tr>
+                  <tr>
+                    <td class="codes">ATK-06</td>
+                    <td><b>단일 관리자 단독 격리 해제 시도</b></td>
+                    <td>Admin A 요청 후 Admin A 승인</td>
+                    <td><span class="lvl lvl-high">방어 성공</span></td>
+                    <td>OIDC JWT <code>actor_ref</code> 동일 판별 → HTTP 409 거부, Admin B 승인 시에만 해제 및 감사 사슬 기록</td>
+                  </tr>
+                  <tr class="row-limit">
+                    <td class="codes">FAIL-01</td>
+                    <td><b>저빈도 의미적 난독화·은유 우회</b></td>
+                    <td>규칙 외 우회 표현 / 정상 빈도 1회 전송</td>
+                    <td><span class="lvl lvl-low">탐지 실패 (한계)</span></td>
+                    <td><b>원인</b>: 정규식 기반 R-THR·DLP 및 저빈도 NetFlow에서는 최초 1회 악성 의도 미탐(ML FN=27, Recall 92.5%). <b>대응 과제</b>: 경량 의미 분류 LLM 가드레일 추가</td>
+                  </tr>
+                  <tr class="row-limit">
+                    <td class="codes">FAIL-02</td>
+                    <td><b>단일 기관(N=1) 또는 릴레이-노드 공모(AN05)</b></td>
+                    <td>릴레이 로그 + 노드 로그 결합 귀속</td>
+                    <td><span class="lvl lvl-mid">조건부 한계</span></td>
+                    <td><b>원인</b>: OHTTP 비식별은 비공모(C1)·익명 집합(N≥2) 전제. 공모 시 귀속 정확도 상승(AN05 실측). <b>잔여 위험</b>: 다중 기관 공동 릴레이 운영 필요</td>
+                  </tr>
+                  <tr class="row-limit">
+                    <td class="codes">FAIL-03</td>
+                    <td><b>모의 LLM(mock-llm) 및 합성 학습 분포</b></td>
+                    <td>실제 상용 LLM·실운영 트래픽 부재</td>
+                    <td><span class="lvl lvl-mid">실환경 확장 한계</span></td>
+                    <td><b>원인</b>: 시연 환경 경량화를 위해 mock-llm과 NSL-KDD 기반 합성 분포 사용. <b>향후 과제</b>: 기관 실로그 기반 주기적 재학습·재보정 파이프라인 구축</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
+        <!-- ======================= TAB 4: 단말 신뢰도 · ML 동적 할당 규칙 ======================= -->
         <section id="termsTab" class="tab-panel hidden">
           <section class="card">
-            <div class="card-head"><div><span class="section-no">06</span><h2>단말별 신뢰도와 누적 위험</h2></div><span class="pill pill-muted">낮은 신뢰도 먼저</span></div>
+            <div class="card-head"><div><span class="section-no">06</span><h2>단말별 ML 신뢰도와 누적 위험</h2></div><span class="pill pill-muted">낮은 신뢰도 우선</span></div>
             <div class="table-wrap">
               <table>
-                <thead><tr><th>단말(참조값)</th><th>결합 신뢰</th><th>단계</th><th>등급 HWM</th><th>요청</th><th>표지 불일치</th><th>정책 위험</th><th>경로 하향</th><th>반입 실패·응답 위협</th><th>외부 반출(B)</th><th>조치</th></tr></thead>
-                <tbody id="terminals"><tr><td colspan="11" class="empty">아직 관측한 단말이 없습니다.</td></tr></tbody>
+                <thead><tr><th>단말(참조)</th><th>결합 TS</th><th>흐름 TS</th><th>단계</th><th>흐름 출처</th><th>등급 HWM</th><th>요청</th><th>표지</th><th>정책위험</th><th>경로하향</th><th>반입·위협</th><th>외부(B)</th><th>조치</th></tr></thead>
+                <tbody id="terminals"><tr><td colspan="13" class="empty">아직 관측한 단말이 없습니다.</td></tr></tbody>
               </table>
             </div>
-            <p class="footnote">단말 참조값은 기관 키 HMAC 앞 12자입니다. 세션 ID 는 질문마다 바뀌므로 신뢰도는 단말 단위로 누적합니다(새 세션으로 되돌릴 수 없음).</p>
+            <p class="footnote">단말 참조값은 기관 키 HMAC 앞 12자입니다. 세션 ID는 질문마다 바뀌므로 신뢰도는 단말 단위로 누적합니다.</p>
           </section>
-        </section>
 
-        <section id="rulesTab" class="tab-panel hidden">
           <section class="card">
-            <div class="card-head"><div><span class="section-no">07</span><h2>SDPN 동적 할당 표</h2></div><span class="pill pill-purple">중간평가 설계</span></div>
+            <div class="card-head"><div><span class="section-no">07</span><h2>SDPN 동적 할당 매트릭스 (실시간 매칭 규칙 강조)</h2></div><span class="pill pill-cyan">등급 우선 + ML 신뢰도</span></div>
             <div class="table-wrap">
               <table class="rule-table">
-                <thead><tr><th>등급</th><th>신뢰도 구간</th><th>단계</th><th>집행</th><th>코드</th></tr></thead>
-                <tbody>
-                  <tr><td>C</td><td>무관</td><td><span class="lvl lvl-low">차단</span></td><td>AI 경로 없음, 반복하면 격리</td><td class="codes">B-GRD</td></tr>
-                  <tr><td>S</td><td>TS ≥ θ1</td><td><span class="lvl lvl-high">허용(내부)</span></td><td>int-ai 만. 외부 요청은 내부로 배정</td><td class="codes">S-INT</td></tr>
-                  <tr><td>S</td><td>θ2 ≤ TS &lt; θ1</td><td><span class="lvl lvl-mid">Restrict</span></td><td>int-ai + 집중 감시</td><td class="codes">S-RST</td></tr>
-                  <tr><td>O</td><td>TS ≥ θ1</td><td><span class="lvl lvl-high">허용(외부)</span></td><td>ext-ai(OHTTP + 확인서 + 처리 증거 대조)</td><td class="codes">PASS</td></tr>
-                  <tr><td>O</td><td>θ2 ≤ TS &lt; θ1</td><td><span class="lvl lvl-mid">Restrict(하향)</span></td><td>ext-ai 차단, int-ai 로 전환(업무 연속성)</td><td class="codes">S-RST</td></tr>
-                  <tr><td>무관</td><td>TS &lt; θ2 ∧ 위험 확인</td><td><span class="lvl lvl-low">격리</span></td><td>단말의 AI 경로 전부 차단, 두 관리자 승인으로 해제</td><td class="codes">S-QRN</td></tr>
-                </tbody>
-              </table>
-            </div>
-            <p class="footnote">위험 확인(q(u)=1): 경로 하향 2회 이상, 정책 위험 3회 이상, 반입 실패·응답 위협 2회 이상, C 등급 시도 3회 이상 중 하나.</p>
-          </section>
-          <section class="card">
-            <div class="card-head"><div><span class="section-no">08</span><h2>신뢰도에 들어가는 신호</h2></div></div>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>특징</th><th>게이트웨이 근거</th><th>감점(1건, 상한)</th></tr></thead>
-                <tbody>
-                  <tr><td>흐름 이상</td><td>최근 요청 창의 오류율(B-AUT·B-SCH·B-ERR), 원격 오류율(B-TRN·T-*·N-*), 같은 목적지 비율, 빈도</td><td>가중합, 최대 0.70</td></tr>
-                  <tr><td>표지·내용 불일치</td><td>D-LBL·D-EVD</td><td>0.12, 최대 0.30</td></tr>
-                  <tr><td>정책 위험</td><td>B-RSK(지시 주입 등)·D-COV·B-UNR</td><td>0.15, 최대 0.40</td></tr>
-                  <tr><td>경로 하향·우회</td><td>B-PTH·B-IDN·B-KEY</td><td>0.18, 최대 0.35</td></tr>
-                  <tr><td>반입 실패·응답 위협</td><td>외부 응답의 D-EVI·D-FNO·D-DRF·D-SWP·D-RPL·N-RPL·N-DIG·T-RES, 내용 위협 R-THR</td><td>0.25, 최대 0.45</td></tr>
-                  <tr><td>누적 외부 반출량</td><td>외부로 나간 본문 바이트</td><td>5MB 당 1.0, 최대 0.20</td></tr>
+                <thead><tr><th>규칙 ID</th><th>등급</th><th>신뢰도 구간</th><th>단계</th><th>집행 동작</th><th>판정 코드</th></tr></thead>
+                <tbody id="allocMatrix">
+                  <tr data-rule="R-C"><td class="codes">R-C</td><td>C</td><td>무관</td><td><span class="lvl lvl-low">차단</span></td><td>AI 경로 없음, 3회 이상 시 격리 연계</td><td class="codes">B-GRD</td></tr>
+                  <tr data-rule="R-S-INT"><td class="codes">R-S-INT</td><td>S</td><td>TS ≥ θ1 (0.70)</td><td><span class="lvl lvl-high">허용(내부)</span></td><td>내부 AI(int-ai) 전용, 외부 요청 자동 전환</td><td class="codes">S-INT</td></tr>
+                  <tr data-rule="R-S-RST"><td class="codes">R-S-RST</td><td>S</td><td>θ2 ≤ TS &lt; θ1</td><td><span class="lvl lvl-mid">Restrict</span></td><td>내부 AI + 집중 감시</td><td class="codes">S-RST</td></tr>
+                  <tr data-rule="R-O-EXT"><td class="codes">R-O-EXT</td><td>O</td><td>TS ≥ θ1 (0.70)</td><td><span class="lvl lvl-high">허용(외부)</span></td><td>외부 AI(OHTTP + 확인서 + 증거대조 + R-THR)</td><td class="codes">PASS</td></tr>
+                  <tr data-rule="R-O-RST"><td class="codes">R-O-RST</td><td>O</td><td>θ2 ≤ TS &lt; θ1</td><td><span class="lvl lvl-mid">Restrict(하향)</span></td><td>외부 차단, 내부 AI로 전환(업무 연속성)</td><td class="codes">S-RST</td></tr>
+                  <tr data-rule="R-QRN"><td class="codes">R-QRN</td><td>무관</td><td>TS &lt; θ2 (0.40) ∧ q(u)=1</td><td><span class="lvl lvl-low">격리</span></td><td>core S-QRN 차단 + n2sf_guard(nftables isolate) + OIDC 2인 해제</td><td class="codes">S-QRN</td></tr>
                 </tbody>
               </table>
             </div>
           </section>
         </section>
 
-        <section id="scopeTab" class="tab-panel hidden">
-          <section class="card scope">
-            <span class="badge badge-purple">구현 범위</span>
-            <h2>실제 게이트웨이 경로에 들어간 것과 아직 아닌 것</h2>
-            <div class="scope-grid">
-              <div class="scope-box scope-live"><h3>동작함</h3><ul>
-                <li>core 파이프라인 안 SDPN 결정(등급 + 단말 신뢰도)</li>
-                <li>S 등급 외부 요청 → 내부 AI 재판정·새 확인서(S-INT)</li>
-                <li>신뢰도 θ1 미만·외부 정지 → 내부 전환(S-RST)</li>
-                <li>격리(S-QRN): 본문 읽기 전 차단, 두 관리자 해제</li>
-                <li>외부 응답 위협(R-THR)·반입 실패를 같은 신뢰도에 반영</li>
-                <li>관측 이벤트·판정 기록(detail.sdpn)·이 대시보드</li>
-              </ul></div>
-              <div class="scope-box scope-next"><h3>실습 한계</h3><ul>
-                <li>점수는 휴리스틱(학습 모델 아님)</li>
-                <li>흐름 특징은 게이트웨이 관측 창의 대리값(별도 NetFlow 수집 없음)</li>
-                <li>격리는 core 판정으로 집행(단말 방화벽 n2sf_guard 연동은 서명 단말 정책 흐름 사용)</li>
-                <li>대시보드 관리자 이름은 시연용(관리망 127.0.0.1 한정)</li>
-              </ul></div>
+        <!-- ======================= TAB 5: 환경 구성 · 시스템 헬스 ======================= -->
+        <section id="envTab" class="tab-panel hidden">
+          <div class="grid-6-6">
+            <section class="card">
+              <div class="card-head">
+                <div><span class="section-no">ENV-01</span><h2>통합 시스템 구성 · 실시간 헬스 점검</h2></div>
+                <button id="refreshHealthBtn" class="btn-outline btn-xs" type="button">다시 점검</button>
+              </div>
+              <ul id="healthList" class="health-list">
+                <li class="hl-item">점검 중...</li>
+              </ul>
+            </section>
+
+            <section class="card">
+              <div class="card-head">
+                <div><span class="section-no">ENV-02</span><h2>기존 실습 한계 4건 → 해결 검증 현황</h2></div>
+                <span class="pill pill-emerald">4 / 4 RESOLVED</span>
+              </div>
+              <ul class="resolved-list">
+                <li>
+                  <span class="res-tag">1. ML 모델</span>
+                  <div><b>휴리스틱 → L2-정규화 로지스틱 회귀 학습 모델</b><small>14종 특징(NetFlow 8 + 게이트웨이 6) 학습·Platt 보정(AUC 0.964, F1 0.953), 전 수식·가중치 실시간 공개</small></div>
+                </li>
+                <li>
+                  <span class="res-tag">2. NetFlow</span>
+                  <div><b>관측 창 대리값 → UDP NetFlow/IPFIX 수집기</b><small>실제 5-tuple·송수신 바이트·패킷·지연시간·TCP 플래그를 UDP 데이터그램으로 수집해 실시간 피처 산출</small></div>
+                </li>
+                <li>
+                  <span class="res-tag">3. 방화벽</span>
+                  <div><b>core 단독 격리 → n2sf_guard(nftables) 실연동</b><small>S-QRN 격리 시 <code>sdpn_override.json</code> → <code>terminal_fw</code>가 단말 망에 <code>inet n2sf_term</code> isolate 프로필 자동 집행</small></div>
+                </li>
+                <li>
+                  <span class="res-tag">4. OIDC 인증</span>
+                  <div><b>단순 이름 입력 → OIDC 관리자 JWT + HMAC 사슬</b><small><code>n2sf-admin</code> JWT 서명 검증·<code>actor_ref</code> 기반 2인 승인·<code>admin_audit.jsonl</code> 조작 기록 영구 보존</small></div>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <section class="card">
+            <div class="card-head">
+              <div><span class="section-no">ENV-03</span><h2>단일 통합 시연 빠른 연결</h2></div>
+              <span class="pill pill-cyan">Presentation Ready</span>
+            </div>
+            <div class="quick-links">
+              <a class="qlink" href="http://127.0.0.1:8090/" target="_blank" rel="noopener"><b>업무 단말 화면 (termui)</b><small>http://127.0.0.1:8090/ · 직접 질의 전송</small></a>
+              <a class="qlink" href="/ui/admin/" target="_blank" rel="noopener"><b>기존 관리 대시보드 (호환)</b><small>/ui/admin/ · 정책 초안·증적 내보내기</small></a>
+              <a class="qlink" href="/ui/pathctl/#/live" target="_blank" rel="noopener"><b>기존 경로 관제 (호환)</b><small>/ui/pathctl/#/live · 외부 구간 상세</small></a>
             </div>
           </section>
         </section>

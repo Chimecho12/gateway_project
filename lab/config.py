@@ -95,6 +95,10 @@ TOKEN_FILE = os.environ.get("N2SF_TOKEN_FILE", "")  # {역할: 토큰} JSON 파�
 RUNTIME_DIR = os.environ.get("N2SF_RUNTIME_DIR", "")
 # SDPN 하이브리드 라우팅(등급 + 단말 신뢰도 → 외부·내부·Restrict·격리). 0 이면 예전처럼 요청한 목적지만 쓴다
 SDPN_ENABLED = os.environ.get("N2SF_SDPN", "1") != "0"
+SDPN_FW_DIR = os.environ.get("N2SF_SDPN_FW_DIR", "")  # SDPN 격리 지시(sdpn_override.json) 폴더
+SDPN_FW_STATUS_DIR = os.environ.get("N2SF_SDPN_FW_STATUS_DIR", "")  # terminal_fw 가 기록하는 fw_status.json 폴더(읽기 전용)
+SDPN_FLOW_PORT = int(os.environ.get("N2SF_SDPN_FLOW_PORT", "0"))  # >0 이면 UDP NetFlow 수집기 리스너 기동(compose 는 9996)
+SDPN_DEMO_TOKENS = os.environ.get("N2SF_SDPN_DEMO_TOKENS", "")  # N2SF_LAB_ONLY=1 시연용 OIDC 관리자 토큰 파일(발급자 비밀키 없음)
 
 
 def policy_status_path(fallback_state: Path | None) -> Path | None:
