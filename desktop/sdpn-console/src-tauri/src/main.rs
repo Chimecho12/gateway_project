@@ -530,6 +530,32 @@ fn login_hint(app: AppHandle) -> Option<String> {
     find_repo(&app).map(|r| r.join(r".run\hybrid\state\iam\keycloak.env").display().to_string())
 }
 
+#[tauri::command]
+fn win_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn win_is_maximized(window: tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+fn win_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -539,7 +565,11 @@ fn main() {
             run_task,
             open_dashboard,
             open_terminal_ui,
-            login_hint
+            login_hint,
+            win_minimize,
+            win_toggle_maximize,
+            win_is_maximized,
+            win_close
         ])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못함");

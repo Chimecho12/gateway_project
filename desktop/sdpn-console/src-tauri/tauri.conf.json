@@ -15,7 +15,9 @@
         "width": 1480,
         "height": 940,
         "minWidth": 1024,
-        "minHeight": 700
+        "minHeight": 700,
+        "decorations": false,
+        "shadow": true
       }
     ],
     "security": {
