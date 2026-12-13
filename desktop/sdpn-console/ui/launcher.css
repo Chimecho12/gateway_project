@@ -87,6 +87,15 @@ body.maximized { border: 0; }
 .iframe-pane iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
 
 .split-pane { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 1px; background: var(--line); overflow: hidden; }
+.vm-mode .split-pane { grid-template-columns: clamp(320px, 25vw, 390px) minmax(0, 1fr); }
+#vmSplitPane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#vmPanelSlot { flex: 1; min-height: 0; display: grid; place-items: center; }
+#vmPanelStatus { padding: 18px; line-height: 1.65; font-size: 13px; word-break: keep-all; }
+#vmSplitPane .split-head { font-family: inherit; gap: 4px; }
+#vmSplitPane .left-switch { margin-right: auto; }
+#vmSplitPane .sw-btn { padding: 4px 8px; font-size: 12px; }
+#vmSplitPane #vmReload { font-size: 16px; }
+#vmSplitChecks { flex-shrink: 0; }
 .split-left, .split-right { display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
 .split-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: var(--subtle); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; color: var(--sub); gap: 8px; }
 .split-left iframe, .split-right iframe { flex: 1; width: 100%; border: 0; background: #fff; }
@@ -203,9 +212,8 @@ body.maximized { border: 0; }
 .vm-recs li .vm-row { margin-top: 4px; }
 .vm-recs li.active { border-color: #fca5a5; }
 
-#vmSplitPane { padding: 12px; overflow: auto; }
 #vmSplitChecks { padding: 0; list-style: none; overflow-wrap: anywhere; }
-#vmSplitChecks li { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+#vmSplitChecks li { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 12px; border-bottom: 1px solid var(--line); }
 #vmSplitChecks .detail, #vmSplitChecks .fix { grid-column: 1 / -1; font-size: 11.5px; color: var(--sub); }
 #vmSplitChecks .dot { display: none; }
 #vmSplitChecks .ok .state { color: var(--green, #047857); }

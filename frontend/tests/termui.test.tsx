@@ -1,7 +1,7 @@
 // 업무 단말 화면: 모델 응답을 HTML 로 해석하지 않고, 판정 위치·코드 설명·반입 라벨을 보이며, 토큰이 없거나 만료면 안내하고,
 // 로그인하지 않았으면 로그인 칸을 보이고 보내기를 막고, 예시 버튼은 입력창만 채운다(보내지 않는다). 템플릿은 정해진 칸 값만.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App, LOGIN_MESSAGE, TOKEN_MESSAGE, progressSteps } from "../termui/src/App";
 import type { Answer, TermInfo } from "../termui/src/api";
 import { EXAMPLES } from "../termui/src/examples";
@@ -304,5 +304,64 @@ describe("업무 단말 화면", () => {
       stages: ALL.map((stage) => ({ stage, result: stage === "send" ? "error" : ["import", "deliver"].includes(stage) ? "not_reached" : "pass", codes: [] })),
     });
     expect(sendFail.map((s) => s.result)).toEqual(["pass", "pass", "error", "not_reached", "not_reached"]);
+  });
+});
+
+describe("분할 시연 업무 단말", () => {
+  beforeEach(() => {
+    const url = window.location.href;
+    window.history.replaceState(null, "", "?panel=1");
+    return () => window.history.replaceState(null, "", url);
+  });
+
+  it("예시와 등록 자료를 같은 단말 API로 보내며 한글 조합 중 Enter와 Shift+Enter는 전송하지 않는다", async () => {
+    const posted = mockTerm(INFO, () => ({ body: PASS }));
+    render(<App />);
+    await screen.findByTestId("session");
+    const box = screen.getByLabelText("질문") as HTMLTextAreaElement;
+    fireEvent.click(screen.getByRole("button", { name: "정상 질문(한국어)" }));
+    const text = box.value;
+    expect(text).toBe(EXAMPLES.find((ex) => ex.id === "ko")?.text);
+    fireEvent.change(screen.getByLabelText("등급 선언"), { target: { value: "S" } });
+    fireEvent.change(screen.getByLabelText("목적지"), { target: { value: "int-ai" } });
+    fireEvent.click(screen.getByRole("button", { name: "첨부" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: /D-1001/ }));
+    fireEvent.keyDown(box, { key: "Enter", isComposing: true });
+    fireEvent.keyDown(box, { key: "Enter", keyCode: 229 });
+    fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    fireEvent.keyDown(box, { key: "Enter", repeat: true });
+    expect(posted).toHaveLength(0);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect((await screen.findByTestId("answer")).textContent).toBe(HOSTILE);
+    expect(posted).toHaveLength(1);
+    expect(posted[0]).toEqual({
+      credentials: "same-origin",
+      body: { text, docs: ["D-1001"], declare: "S", model: "int-ai", transport: "ohttp" },
+    });
+    expect(box.value).toBe("");
+    expect(screen.getByRole("region", { name: /지난 질의/ }).textContent).toContain(text);
+  });
+
+  it("로그인 전에는 전송을 막고 로그아웃 후 이전 질의와 입력 초안을 비운다", async () => {
+    const posted = mockTerm({ ...INFO, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({ body: BLOCK }));
+    render(<App />);
+    const form = await screen.findByTestId("login");
+    expect((screen.getByRole("button", { name: "전송" }) as HTMLButtonElement).disabled).toBe(true);
+    const signIn = async (f: HTMLElement) => {
+      fireEvent.change(within(f).getByLabelText("비밀번호"), { target: { value: "synthetic-pw" } });
+      fireEvent.click(within(f).getByRole("button", { name: "로그인" }));
+      await screen.findByTestId("session");
+    };
+    await signIn(form);
+    fireEvent.click(screen.getByRole("button", { name: "C 등급 자료 첨부" }));
+    fireEvent.click(screen.getByRole("button", { name: "전송" }));
+    expect((await screen.findByTestId("result")).getAttribute("data-action")).toBe("BLOCK");
+    expect(posted[0]?.body.docs).toEqual(["D-3001"]);
+    fireEvent.change(screen.getByLabelText("질문"), { target: { value: "전송 전 초안" } });
+    fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
+    await signIn(await screen.findByTestId("login"));
+    expect((screen.getByLabelText("질문") as HTMLTextAreaElement).value).toBe("");
+    expect(screen.queryByRole("region", { name: /지난 질의/ })).toBeNull();
+    expect(screen.queryByTestId("result")).toBeNull();
   });
 });

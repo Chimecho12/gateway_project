@@ -67,3 +67,66 @@
 @media (max-width: 1100px) {
   .tu-grid { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* 분할 시연의 독립 업무 단말 WebView. 로그인과 질의는 전체 화면과 같은 단말 서버로 보낸다. */
+.tu-panel {
+  --c-text: #0f172a;
+  --c-muted: #52647d;
+  --c-border: #d9e2ef;
+  --c-surface-2: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding: 0;
+  font-size: 13px;
+  background: var(--c-surface);
+  overflow-wrap: anywhere;
+  word-break: keep-all;
+}
+.tu-panel :is(.tu-head, .tu-examples, .tu-compose) { flex: none; padding: 8px 10px; }
+.tu-panel :is(.tu-head, .tu-examples) { border-bottom: 1px solid var(--c-border); }
+.tu-panel .tu-head { gap: 4px 8px; margin: 0; }
+.tu-panel .tu-head h1 { font-size: 15px; }
+.tu-panel .tu-session { display: flex; width: 100%; align-items: center; justify-content: space-between; color: var(--c-muted); }
+.tu-panel .mono, .tu-panel .tu-logout { font-size: 12px; }
+.tu-panel .tu-examples { display: flex; flex-wrap: wrap; gap: 5px; }
+.tu-panel .tu-examples .btn { padding: 5px 7px; font-size: 12px; font-weight: 600; background: var(--c-surface-2); }
+.tu-panel .tu-examples .btn:hover, .tu-panel .btn[aria-expanded="true"] { color: var(--c-accent); background: var(--c-accent-bg); }
+.tu-panel .tu-feed { flex: 1; min-height: 0; padding: 10px; overflow-y: auto; }
+.tu-panel .tu-help, .tu-panel .tu-request { margin: 0 0 8px; padding: 10px; border: 1px solid var(--c-border); border-radius: 8px; background: var(--c-surface-2); }
+.tu-panel .tu-request { margin-left: 18px; white-space: pre-wrap; background: #eff6ff; border-color: #bfdbfe; }
+.tu-panel .card { padding: 10px; margin-bottom: 8px; }
+.tu-panel .tu-login { display: grid; grid-template-columns: minmax(0,1fr); gap: 8px; }
+.tu-panel :is(.tu-login h2, .tu-history h2, .tu-answer-wrap h3) { font-size: 14px; margin: 0; }
+.tu-panel .tu-login :is(input, .btn), .tu-panel :is(select, textarea) { min-width: 0; width: 100%; padding: 6px; font-size: 13px; }
+.tu-panel :is(.badge, .banner strong) { white-space: normal; }
+.tu-panel .banner, .tu-panel .tu-result-head { flex-wrap: wrap; gap: 5px; }
+.tu-panel .banner { padding: 8px; margin-bottom: 8px; }
+.tu-panel .muted.small, .tu-panel :is(.tu-meta, .tu-label, .small, .tu-count, .tu-doc, .tu-docs legend, .tu-hist, .tu-step-name, .tu-step-result) { font-size: 12px; }
+.tu-panel :is(.tu-label-line, .tu-answer, .tu-noanswer, .tu-codes li, .tu-notices li, .tu-token, .tu-progress-note) { font-size: 13px; }
+.tu-panel .tu-verdict { padding: 2px 8px; font-size: 13px; }
+.tu-panel .tu-result[data-action="BLOCK"] { border-color: #fecaca; background: #fff7f7; }
+.tu-panel .tu-answer { margin: 4px 0; padding: 8px; max-height: none; }
+.tu-panel summary { cursor: pointer; color: var(--c-accent); margin: 8px 0; }
+.tu-panel .tu-step { min-width: 0; padding: 4px; }
+.tu-panel .tu-hist { gap: 4px; padding: 6px; }
+.tu-panel .tu-hist-q { min-width: 0; flex-basis: 100%; }
+.tu-panel .tu-history { padding: 4px; border: 0; }
+.tu-panel .tu-history h2 { margin-bottom: 6px; }
+
+.tu-panel .tu-compose { border: 0; margin: 0; min-width: 0; border-top: 1px solid var(--c-border); background: var(--c-surface-2); max-height: 65dvh; overflow-y: auto; }
+.tu-panel .tu-target { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,3fr); gap: 8px; }
+.tu-panel label[for="tu-text"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.tu-panel textarea { display: block; margin-top: 8px; min-height: 70px; height: 10dvh; resize: none; font-size: 14px; }
+.tu-panel .tu-count, .tu-panel .tu-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.tu-panel .tu-count { justify-content: space-between; margin: 4px 0; font-size: 11px; }
+.tu-panel .tu-actions .btn { padding: 5px 9px; font-size: 12px; }
+.tu-panel .tu-actions .tu-send { margin-left: auto; font-size: 13px; padding: 5px 14px; }
+.tu-panel .btn-primary { background: var(--c-text); border-color: var(--c-text); font-weight: 600; }
+.tu-panel .btn-primary:hover:not(:disabled) { background: var(--c-focus); }
+.tu-panel .tu-options, .tu-panel .tu-docs { display: grid; gap: 6px; min-width: 0; margin-bottom: 8px; max-height: 24dvh; padding: 8px; overflow-y: auto; background: var(--c-surface); }
+.tu-panel .tu-doc { gap: 5px; }
+.tu-panel .tu-doc input { flex: none; width: 15px; height: 15px; margin: 0; }
+.tu-panel .tu-doc .grade { min-width: 20px; height: 20px; font-size: 12px; }
+.tu-panel .tu-doc .mono { flex: none; }
+.tu-panel .tu-hint { color: var(--c-warn); }

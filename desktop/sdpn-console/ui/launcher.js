@@ -20,6 +20,7 @@
   function activeDashUrl() { return `${activeOrigin()}/sdpn/?embedded=1${S.testMode ? "&testmode=1" : ""}`; }
   function activeTermUrl() { return S.testMode && S.testBase ? `${S.testBase}/termui/` : LIVE_TERM_URL; }
   function isReady() { return S.testMode || Boolean(S.report && S.report.stack_ready); }
+  const vmPanel = window.createVmPanel(invoke, $);
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -55,6 +56,7 @@
     $("viewConsole").classList.toggle("hidden", view !== "console");
     $("viewSplit").classList.toggle("hidden", view !== "split");
     $("viewVm").classList.toggle("hidden", view !== "vm");
+    if (S.vm) vmPanel.setSplit(view === "split");
     if (view === "vm") {
       // 실제 5-VM PC 에서는 로컬 Docker 게이트웨이를 자동으로 켜지 않는다(PC 부하가 gw VM 을 늦춘다: 보고 7-3)
       S.auto = false; clearTimeout(S.countdown); S.countdown = null;
@@ -145,6 +147,7 @@
     }
     if (S.vm) {
       const term = r?.checks.some((c) => c.id === "termui" && c.ok);
+      vmPanel.setOnline(Boolean(ready && term));
       $("vmTerminal").disabled = !term;
       renderList("vmSplitChecks", r?.checks || []);
       $("vmDashboard").disabled = !ready;
@@ -251,7 +254,7 @@
       } else {
         banner(`VirtualBox · 192.168.60.10 · ${guard?.detail || "보고 대기"}${term?.ok ? "" : " · 업무 단말 연결 대기"}`,
           guard?.ok && term?.ok ? "ok" : "warn");
-        if (!S.switched && S.view !== "vm") { S.switched = true; switchView("console", "live"); }
+        if (!S.switched) { S.switched = true; switchView("split"); }
       }
       schedule(7000);
       return;
@@ -451,10 +454,15 @@
     S.auto = false;
     try {
       if (VM.running || VM.active) throw new Error("실행 단계와 녹화를 마친 다음 전환하세요.");
+      if (S.vm) await vmPanel.setSplit(false);
       await invoke("vm_mode", { enabled: !S.vm });
       rememberMode("local");
       location.reload();
-    } catch (e) { banner(String(e), "bad"); }
+    } catch (e) {
+      if (S.vm) vmPanel.setSplit(S.view === "split");
+      banner(String(e), "bad");
+      schedule(5000);
+    }
   });
 
   // 일체형 스위스 라이트 타이틀바 창 제어
@@ -701,6 +709,7 @@
       document.body.classList.add("vm-mode");
       $("switchVm").textContent = "PC 모드로 전환";
       $("vmSplitPane").hidden = false;
+      vmPanel.setSplit(S.view === "split");
       $("tabEnv").textContent = "VM 연결 상태";
       $("vmDashboard").hidden = false;
     }

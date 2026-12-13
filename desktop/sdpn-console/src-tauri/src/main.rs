@@ -563,12 +563,12 @@ fn login_hint(app: AppHandle) -> Option<String> {
 }
 
 #[tauri::command]
-fn win_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+fn win_minimize(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+fn win_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
     if window.is_maximized().unwrap_or(false) {
         window.unmaximize().map_err(|e| e.to_string())?;
         Ok(false)
@@ -579,12 +579,12 @@ fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn win_is_maximized(window: tauri::WebviewWindow) -> bool {
+fn win_is_maximized(window: tauri::Window) -> bool {
     window.is_maximized().unwrap_or(false)
 }
 
 #[tauri::command]
-fn win_close(window: tauri::WebviewWindow) -> Result<(), String> {
+fn win_close(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
@@ -713,11 +713,25 @@ fn rec_reveal(app: AppHandle, name: Option<String>) -> Result<(), String> {
     live_vm::reveal(&app, name)
 }
 
+// 같은 창에 있는 업무 단말을 포함해 실행기 외의 웹뷰는 앱 명령을 쓰지 못한다.
+fn launcher_only(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    move |invoke| {
+        if invoke.message.webview().label() != "main" {
+            invoke.resolver.reject("실행기에서만 사용할 수 있습니다.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 fn main() {
     vm::init();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(launcher_only(tauri::generate_handler![
             vm::vm_mode,
+            vm::vm_terminal_panel,
             check_env,
             set_repo,
             start_docker,
@@ -748,7 +762,7 @@ fn main() {
             rec_load,
             rec_export,
             rec_reveal
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못함");
 }

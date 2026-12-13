@@ -242,20 +242,9 @@ function templateProblem(t: TemplateInfo | undefined, docs: string[]): string | 
 }
 
 export function App() {
+  const panel = new URLSearchParams(window.location.search).get("panel") === "1";
   const [info, setInfo] = useState<TermInfo | null>(null);
   const [infoError, setInfoError] = useState<string | null>(null);
-  const [text, setText] = useState("");
-  const [docs, setDocs] = useState<string[]>([]);
-  const [declare, setDeclare] = useState<Declare>("O");
-  const [model, setModel] = useState("ext-ai");
-  const [transport, setTransport] = useState("ohttp");
-  const [template, setTemplate] = useState(AUTO);
-  const [slots, setSlots] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [history, setHistory] = useState<HistoryItem[]>([]);
-  const [shown, setShown] = useState<number | null>(null);
-  const nextId = useRef(1);
 
   const loadInfo = useCallback((signal?: AbortSignal) => {
     getInfo(signal)
@@ -279,6 +268,34 @@ export function App() {
     };
   }, [loadInfo]);
 
+  // 계정 전환이나 세션 만료 시 패널의 임시 입력과 이전 응답을 함께 비운다.
+  const key = panel ? JSON.stringify([info?.session.state, info?.session.account]) : "full";
+  return <Terminal key={key} panel={panel} info={info} infoError={infoError} loadInfo={loadInfo} />;
+}
+
+interface TerminalProps {
+  panel: boolean;
+  info: TermInfo | null;
+  infoError: string | null;
+  loadInfo: () => void;
+}
+
+function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
+  const [drawer, setDrawer] = useState<"docs" | "options" | null>(null);
+  const feed = useRef<HTMLDivElement>(null);
+  const [text, setText] = useState("");
+  const [docs, setDocs] = useState<string[]>([]);
+  const [declare, setDeclare] = useState<Declare>("O");
+  const [model, setModel] = useState("ext-ai");
+  const [transport, setTransport] = useState("ohttp");
+  const [template, setTemplate] = useState(AUTO);
+  const [slots, setSlots] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [history, setHistory] = useState<HistoryItem[]>([]);
+  const [shown, setShown] = useState<number | null>(null);
+  const nextId = useRef(1);
+
   const limit = info?.limits.text_chars ?? 2000;
   const chars = useMemo(() => [...text].length, [text]);
   const tokenOk = info?.token.state === "ok";
@@ -289,6 +306,10 @@ export function App() {
   const current = history.find((h) => h.id === shown) ?? null;
   const canSend = !busy && sessionOk && text.trim().length > 0 && chars <= limit && tplProblem === null;
 
+  useEffect(() => {
+    if (feed.current) feed.current.scrollTop = 0;
+  }, [shown, busy, sessionOk]);
+
   const pickTemplate = (id: string) => {
     setTemplate(id);
     const t = info?.templates.find((x) => x.id === id);
@@ -296,6 +317,7 @@ export function App() {
   };
 
   const fill = (ex: Example) => {
+    setDrawer(null);
     setText(ex.text);
     setDocs(ex.docs.filter((d) => info?.documents.some((x) => x.doc_id === d) ?? true));
     setDeclare(ex.declare);
@@ -321,10 +343,15 @@ export function App() {
     setBusy(true);
     setError(null);
     setShown(null);
+    setDrawer(null);
     try {
       const a = await ask(q);
       setHistory((h) => [{ id, at: Date.now(), question: text, docs, answer: a, error: null }, ...h].slice(0, 50));
       setShown(id);
+      if (panel) {
+        setText((draft) => draft === text ? "" : draft);
+        setDocs((selected) => selected === docs ? [] : selected);
+      }
     } catch (e) {
       const msg =
         e instanceof TermError ? (e.tokenProblem ? TOKEN_MESSAGE : e.loginProblem ? LOGIN_MESSAGE : `${e.message} (${e.code})`) : "알 수 없는 오류";
@@ -335,6 +362,219 @@ export function App() {
       setBusy(false);
     }
   };
+
+  const auth = (
+    <>
+      {infoError ? <ErrorBanner message={infoError} /> : null}
+      {info && testIssuer && !tokenOk ? (
+        <div className="banner banner-error tu-token" role="alert" data-testid="token-banner">
+          <strong>{TOKEN_MESSAGE}</strong>
+          <span>토큰 파일을 바꿔 넣은 뒤 다시 로그인한다.</span>
+        </div>
+      ) : null}
+      {info && !sessionOk ? <LoginCard info={info} onDone={loadInfo} /> : null}
+    </>
+  );
+  const presets = (
+    <div className="tu-examples" role="group" aria-label="발표용 예시(입력창만 채움)">
+      {EXAMPLES.map((ex) => (
+        <button key={ex.id} type="button" className="btn" onClick={() => fill(ex)} data-example={ex.id}>
+          <span>{ex.label}</span>
+          {!panel && <span className="tu-observed">로컬 확인: {ex.observed}</span>}
+        </button>
+      ))}
+    </div>
+  );
+  const question = (
+    <>
+      <label className="tu-label" htmlFor="tu-text">
+        질문
+      </label>
+      <textarea
+        id="tu-text"
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        maxLength={limit * 2}
+        placeholder={panel ? (sessionOk ? "질문을 입력하세요" : "로그인 후 질문을 입력하세요") : "질문을 입력한다. 예시 버튼은 입력창만 채운다."}
+        onKeyDown={(e) => {
+          if (!panel || e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return;
+          e.preventDefault();
+          if (!e.repeat) void send();
+        }}
+        aria-describedby="tu-count"
+      />
+      <div id="tu-count" className={`tu-count${chars > limit ? " over" : ""}`}>
+        {panel && <span>Enter 전송 · Shift+Enter 줄바꿈</span>}{chars} / {limit}자
+      </div>
+    </>
+  );
+  const attachments = (
+    <fieldset className="tu-docs">
+      <legend>{panel ? "등록 자료 첨부" : "시연용 자료 첨부(표지 등급)"}</legend>
+      {(info?.documents ?? []).map((d) => (
+        <label key={d.doc_id} className="tu-doc">
+          <input
+            type="checkbox"
+            disabled={panel && !docs.includes(d.doc_id) && docs.length >= (info?.limits.docs ?? 3)}
+            checked={docs.includes(d.doc_id)}
+            onChange={() => toggleDoc(d.doc_id)}
+          />
+          <GradeMark grade={d.grade} />
+          <span className="mono">{d.doc_id}</span>
+          <span>{d.title}</span>
+        </label>
+      ))}
+      {info && info.documents.length === 0 ? <p className="muted">단말에 자료가 없다</p> : null}
+    </fieldset>
+  );
+  const templates = (
+    <>
+      <label className="tu-label">
+        템플릿
+        <select value={template} onChange={(e) => pickTemplate(e.target.value)}>
+          <option value={AUTO}>자동(자료가 있으면 자료 근거 질의응답, 없으면 자유 질문)</option>
+          {(info?.templates ?? []).map((t) => (
+            <option key={t.id} value={t.id}>
+              {t.title} ({t.id})
+            </option>
+          ))}
+        </select>
+      </label>
+      {(chosen?.slots ?? []).map((sl) => (
+        <label key={sl.name} className="tu-label">
+          {SLOT_LABEL[sl.name] ?? sl.name}
+          <select value={slots[sl.name] ?? ""} onChange={(e) => setSlots((cur) => ({ ...cur, [sl.name]: e.target.value }))}>
+            {sl.values.map((v) => (
+              <option key={v} value={v}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+      ))}
+    </>
+  );
+  const destination = (
+    <>
+      <label className="tu-label">
+        등급 선언
+        <select value={declare} onChange={(e) => setDeclare(e.target.value as Declare)}>
+          {(info?.declares ?? (["O", "S", "C", "none"] as Declare[])).map((d) => (
+            <option key={d} value={d}>
+              {DECLARE_LABEL[d]}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="tu-label">
+        목적지
+        <select value={model} onChange={(e) => setModel(e.target.value)}>
+          {(info?.destinations ?? [{ model: "ext-ai", label: "외부 AI(ext-ai)" }]).map((d) => (
+            <option key={d.model} value={d.model}>
+              {d.label}
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+  const route = info?.experimenter ? (
+    <label className="tu-label">
+      전송 경로(실험자)
+      <select value={transport} onChange={(e) => setTransport(e.target.value)}>
+        {info.transports.map((t) => (
+          <option key={t.id} value={t.id}>
+            {t.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  ) : null;
+  const sendButton = (
+    <button type="button" className="btn btn-primary tu-send" disabled={!canSend} onClick={() => void send()}>
+      {busy ? "보내는 중…" : panel ? "전송" : "보내기"}
+    </button>
+  );
+  const past = (
+    <section className="card tu-history" aria-label="지난 질의(이 탭에서만)">
+      <h2>{panel ? "지난 질의" : "지난 질의(이 탭에서만, 새로 고치면 사라진다)"}</h2>
+      {history.length === 0 ? <p className="muted">아직 없음</p> : null}
+      <ol>
+        {history.map((h) => (
+          <li key={h.id}>
+            <button type="button" className="tu-hist" aria-pressed={h.id === shown} onClick={() => setShown(h.id)} disabled={!h.answer}>
+              <span className="muted">{new Date(h.at).toLocaleTimeString("ko-KR", { hour12: false })}</span>
+              {h.answer ? (
+                <span className={`badge tone-${toneOfAction(h.answer.action)}`}>{h.answer.action}</span>
+              ) : (
+                <span className="badge tone-idle">오류</span>
+              )}
+              <span className="tu-hist-q">{[...h.question].slice(0, 60).join("")}</span>
+              {h.docs.length ? <span className="muted small">자료 {h.docs.join(", ")}</span> : null}
+              {h.answer ? <span className="muted small">{Math.round(h.answer.elapsed_ms)}ms</span> : null}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </section>
+  );
+
+  if (panel) {
+    return (
+      <div className="tu tu-panel">
+        <header className="tu-head">
+          <h1>업무 단말 입력</h1>
+          <span className="mono">{info?.terminal}</span>
+          {sessionOk && (
+            <div className="tu-session" data-testid="session">
+              <span>{info?.session.account}{info?.session.experimenter && " (실험자)"}</span>
+              <button type="button" className="btn tu-logout" disabled={busy} onClick={() => void signOut()}>로그아웃</button>
+            </div>
+          )}
+        </header>
+        {sessionOk && presets}
+        <div className="tu-feed" ref={feed}>
+          {auth}
+          {error && <ErrorBanner message={error} />}
+          {sessionOk && (
+            <>
+              {!current && !busy && !error && (
+                <p className="tu-help">예시를 선택하거나 직접 질문을 입력하세요. 첨부에서 업무 단말에 등록된 자료를 선택할 수 있습니다.</p>
+              )}
+              {busy && <p role="status">게이트웨이에서 요청을 처리하고 있습니다.</p>}
+              {current?.answer && (
+                <>
+                  <div className="tu-request">
+                    {current.question}
+                    {current.docs.length > 0 && <div className="mono">첨부 · {current.docs.join(", ")}</div>}
+                  </div>
+                  <ResultCard a={current.answer} />
+                  <details><summary>처리 단계</summary><Progress answer={current.answer} busy={false} /></details>
+                </>
+              )}
+              {history.length > 0 && past}
+            </>
+          )}
+        </div>
+        <fieldset className="tu-compose" aria-label="질문 보내기" disabled={!sessionOk}>
+          {drawer === "docs" && attachments}
+          {drawer === "options" && <div className="tu-options">{templates}{route}</div>}
+          {tplProblem && <p className="tu-hint">{tplProblem}</p>}
+          <div className="tu-target">{destination}</div>
+          {question}
+          <div className="tu-actions">
+            <button className="btn" type="button" aria-expanded={drawer === "docs"} onClick={() => setDrawer(drawer === "docs" ? null : "docs")}>
+              첨부{docs.length > 0 && ` · ${docs.length}`}
+            </button>
+            <button className="btn" type="button" aria-expanded={drawer === "options"} onClick={() => setDrawer(drawer === "options" ? null : "options")}>
+              {info?.experimenter ? "템플릿 · 경로" : "템플릿"}{template !== AUTO && " ✓"}
+            </button>
+            {sendButton}
+          </div>
+        </fieldset>
+      </div>
+    );
+  }
 
   return (
     <div className="tu">
@@ -360,115 +600,21 @@ export function App() {
           </span>
         ) : null}
       </header>
-      {infoError ? <ErrorBanner message={infoError} /> : null}
-      {info && testIssuer && !tokenOk ? (
-        <div className="banner banner-error tu-token" role="alert" data-testid="token-banner">
-          <strong>{TOKEN_MESSAGE}</strong>
-          <span>토큰 파일을 바꿔 넣은 뒤 다시 로그인한다.</span>
-        </div>
-      ) : null}
-      {info && !sessionOk ? <LoginCard info={info} onDone={() => loadInfo()} /> : null}
+      {auth}
 
       <div className="tu-grid">
         <section className="card tu-form" aria-label="질문 보내기">
-          <div className="tu-examples" role="group" aria-label="발표용 예시(입력창만 채움)">
-            {EXAMPLES.map((ex) => (
-              <button key={ex.id} type="button" className="btn" onClick={() => fill(ex)} data-example={ex.id}>
-                <span>{ex.label}</span>
-                <span className="tu-observed">로컬 확인: {ex.observed}</span>
-              </button>
-            ))}
-          </div>
-          <label className="tu-label" htmlFor="tu-text">
-            질문
-          </label>
-          <textarea
-            id="tu-text"
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            maxLength={limit * 2}
-            placeholder="질문을 입력한다. 예시 버튼은 입력창만 채운다."
-            aria-describedby="tu-count"
-          />
-          <div id="tu-count" className={`tu-count${chars > limit ? " over" : ""}`}>
-            {chars} / {limit}자
-          </div>
-
-          <fieldset className="tu-docs">
-            <legend>시연용 자료 첨부(표지 등급)</legend>
-            {(info?.documents ?? []).map((d) => (
-              <label key={d.doc_id} className="tu-doc">
-                <input type="checkbox" checked={docs.includes(d.doc_id)} onChange={() => toggleDoc(d.doc_id)} />
-                <GradeMark grade={d.grade} />
-                <span className="mono">{d.doc_id}</span>
-                <span>{d.title}</span>
-              </label>
-            ))}
-            {info && info.documents.length === 0 ? <p className="muted">단말에 자료가 없다</p> : null}
-          </fieldset>
-
+          {presets}
+          {question}
+          {attachments}
           <div className="tu-selects">
-            <label className="tu-label">
-              템플릿
-              <select value={template} onChange={(e) => pickTemplate(e.target.value)}>
-                <option value={AUTO}>자동(자료가 있으면 자료 근거 질의응답, 없으면 자유 질문)</option>
-                {(info?.templates ?? []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.title} ({t.id})
-                  </option>
-                ))}
-              </select>
-            </label>
-            {(chosen?.slots ?? []).map((sl) => (
-              <label key={sl.name} className="tu-label">
-                {SLOT_LABEL[sl.name] ?? sl.name}
-                <select value={slots[sl.name] ?? ""} onChange={(e) => setSlots((cur) => ({ ...cur, [sl.name]: e.target.value }))}>
-                  {sl.values.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-            <label className="tu-label">
-              등급 선언
-              <select value={declare} onChange={(e) => setDeclare(e.target.value as Declare)}>
-                {(info?.declares ?? (["O", "S", "C", "none"] as Declare[])).map((d) => (
-                  <option key={d} value={d}>
-                    {DECLARE_LABEL[d]}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="tu-label">
-              목적지
-              <select value={model} onChange={(e) => setModel(e.target.value)}>
-                {(info?.destinations ?? [{ model: "ext-ai", label: "외부 AI(ext-ai)" }]).map((d) => (
-                  <option key={d.model} value={d.model}>
-                    {d.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {info?.experimenter ? (
-              <label className="tu-label">
-                전송 경로(실험자)
-                <select value={transport} onChange={(e) => setTransport(e.target.value)}>
-                  {info.transports.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ) : null}
+            {templates}
+            {destination}
+            {route}
           </div>
           {tplProblem ? <p className="tu-hint muted small">{tplProblem}</p> : null}
           {info && !sessionOk ? <p className="tu-hint muted small">로그인한 뒤 보낼 수 있다</p> : null}
-          <button type="button" className="btn btn-primary tu-send" disabled={!canSend} onClick={() => void send()}>
-            {busy ? "보내는 중…" : "보내기"}
-          </button>
+          {sendButton}
           {error ? <ErrorBanner message={error} /> : null}
         </section>
 
@@ -477,28 +623,7 @@ export function App() {
           {current?.answer ? <ResultCard a={current.answer} /> : null}
         </div>
       </div>
-
-      <section className="card tu-history" aria-label="지난 질의(이 탭에서만)">
-        <h2>지난 질의(이 탭에서만, 새로 고치면 사라진다)</h2>
-        {history.length === 0 ? <p className="muted">아직 없음</p> : null}
-        <ol>
-          {history.map((h) => (
-            <li key={h.id}>
-              <button type="button" className="tu-hist" aria-pressed={h.id === shown} onClick={() => setShown(h.id)} disabled={!h.answer}>
-                <span className="muted">{new Date(h.at).toLocaleTimeString("ko-KR", { hour12: false })}</span>
-                {h.answer ? (
-                  <span className={`badge tone-${toneOfAction(h.answer.action)}`}>{h.answer.action}</span>
-                ) : (
-                  <span className="badge tone-idle">오류</span>
-                )}
-                <span className="tu-hist-q">{[...h.question].slice(0, 60).join("")}</span>
-                {h.docs.length ? <span className="muted small">자료 {h.docs.join(", ")}</span> : null}
-                {h.answer ? <span className="muted small">{Math.round(h.answer.elapsed_ms)}ms</span> : null}
-              </button>
-            </li>
-          ))}
-        </ol>
-      </section>
+      {past}
     </div>
   );
 }

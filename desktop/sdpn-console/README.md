@@ -1,6 +1,23 @@
 # N2SF Hybrid Console(관제 데스크톱 앱)
 
-실행하면 이 PC 의 환경을 점검하고, 갖춰져 있으면 하이브리드 AI 게이트웨이를 구동한 뒤 관제 대시보드를 앱 창으로 연다.
+## VirtualBox 업무 단말과 관제를 한 창에서 보기
+
+1. [5-VM 시연 가이드](../../docs/hybrid_gateway_vm_test.md)에 따라 관리망과 업무 단말 전달을 준비한다.
+   관리 PC에서 관제 주소 `http://192.168.60.10:8087/sdpn/`과 단말 주소 `http://127.0.0.1:8090/`에 연결할 수 있어야 한다.
+2. `n2sf-hybrid-console.exe --vm`으로 실행하거나 상단 **VirtualBox VM 연결**을 누른다. VM 모드에서는 PC의 Docker를 자동으로 구동하지 않는다.
+3. 연결되면 **분할 시연**이 열린다. 왼쪽 **업무 단말 입력**에서 로그인하고 예시 또는 직접 입력한 질문을 전송한다. Enter는 전송, Shift+Enter는 줄바꿈이다. **첨부**에서는 단말에 등록된 자료를 선택한다.
+4. 왼쪽 결과의 요청 참조값과 오른쪽 관제의 요청 번호를 대조한다. **연결 상태**와 다른 상단 탭으로 이동해도 입력 중인 내용은 유지된다. **별도 창**은 기존 전체 화면을 연다.
+5. 단말이 연결되지 않으면 관리 PC에서 해당 환경의 `n2sf.ps1 ui`를 실행하고 **다시 점검**을 누른다. 단말별 방화벽 보고가 없는 배포는 이를 확인할 수 없다고 표시한다.
+
+앱은 단말의 `/?panel=1`을 독립된 WebView2에 표시한다. 로그인 세션과 자료는 기존 단말 서버에서 처리한다. 단말의 프레임 차단 정책과 쿠키 설정은 유지한다. 단말 웹뷰에는 실행기 명령 권한을 부여하지 않는다.
+
+**기존 VM을 갱신할 때**는 앱과 단말 UI를 모두 갱신한다. 저장소 루트에서 `npm --prefix frontend ci`, `npm --prefix frontend run build` 실행 후 기존 VM 배포 절차에 따라 새 `frontend/dist/termui`와 이에 대응하는 `frontend/dist/assets`가 단말 이미지의 `/ui`에 함께 배포되도록 한다. 이전 이미지에서는 전체 단말 화면이 좁은 폭으로 나온다. 테스트 모드의 PC 파일 첨부와 시나리오 러너는 실제 VM에 연결되지 않는다.
+
+**실환경 추적 · 녹화** 탭에서 쓸 VM 설정은 환경 변수 `N2SF_CONFIG`, 선택한 저장소의 `.run/project.json`, `deploy/virtualbox/n2sf.config.json` 순서로 찾는다. 관제와 같은 VM을 가리키는지 연결 상태에서 확인하고 실행한다. PC 도구는 점검에 사용한 설정으로 실행한다.
+
+## PC 모드
+
+기본 실행에서는 이 PC 의 환경을 점검하고, 갖춰져 있으면 하이브리드 AI 게이트웨이를 구동한 뒤 관제 대시보드를 앱 창으로 연다.
 쓰는 법은 `docs/hybrid_gateway.md` 3절에 있다.
 
 | 점검 | 확인 방법 |
@@ -12,7 +29,7 @@
 | 업무 단말 화면 빌드 | `frontend\dist\termui\index.html` |
 | 구동 상태 | compose 프로젝트 `n2sf-hybrid` 컨테이너 건강, `GET 127.0.0.1:8087/sdpn/api/snapshot`, `127.0.0.1:8090` |
 
-버튼은 모두 `scripts/hybrid_demo.sh <setup|up|scenario|down>` 을 Git Bash 로 돌린다. 관제 대시보드 창(원격 127.0.0.1)에는 앱 명령 권한을 주지 않는다.
+PC 모드의 구동 버튼은 `scripts/hybrid_demo.sh <setup|up|scenario|down>` 을 Git Bash 로 돌린다. 관제 대시보드 창에는 앱 명령 권한을 주지 않는다.
 
 ## 실환경 추적 · 녹화(실제 5-VM)
 
@@ -36,7 +53,7 @@ N2SF_IT_CONTROL=http://127.0.0.1:18187 N2SF_IT_OUT=$TEMP/n2sf-it cargo test -- -
 
 ## 빌드
 
-Rust(stable, MSVC), Node.js 가 필요하다.
+Rust(stable, MSVC), Node.js 가 필요하다. Tauri의 데스크톱 다중 웹뷰 기능은 Cargo의 `unstable` 옵션으로 사용한다. 단말 패널의 탭 전환과 크기 동기화는 이 디렉터리에서 `node --test tests/vm_panel.test.cjs`로 점검한다.
 
 ```bash
 cd desktop/sdpn-console
