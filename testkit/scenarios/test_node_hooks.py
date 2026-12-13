@@ -13,6 +13,7 @@ import pytest
 
 from backend.common.binding import EVIDENCE_FIELD
 from backend.gateway.core.pipeline import SendResult
+from backend.gateway.sdpn import SdpnState
 from backend.node.runtime import MODES, ROGUE_KID, NodeRuntime
 from backend.node.serving.engine import MockEngine
 from testkit.clients.manifest_client import ManifestClient
@@ -55,6 +56,19 @@ def client(world):
     return ManifestClient(world.catalog, world.documents, world.user_keys["user-001"])
 
 
+def test_external_model_cannot_override_an_internal_route(world, client, monkeypatch):
+    # The fixture policy names its internal route int-llm. The VM policy uses int-ai.
+    monkeypatch.setattr("backend.gateway.core.pipeline.INTERNAL_MODEL", "int-llm")
+    world.pipeline.core.sdpn = SdpnState(None)
+    q = (client.request("TPL-SUMMARY-01", "sess-choice-0002", model="ext-gpt2")
+         .slot("length", "3문장").slot("lang", "한국어로").document("D-2001", claimed="S")
+         .free_text("요약해 주세요.").build(claimed_grade="S"))
+    result = world.pipeline.evaluate(q | {"external_model": "gemma-3-270m-it"})
+    assert result.action == "PASS" and "S-INT" in result.codes
+    assert result.destination.dest_id == "int-ai" and result.outbound_body["model"] == "int-llm"
+    assert "external_model" not in result.outbound_body
+
+
 def test_hk00_engine_hash_matches_approved_mock_and_modes_listed(world):
     assert MockEngine(PRIMARY).model_hash == MOCK_MODEL_HASH and MockEngine(SWAP).model_hash != MOCK_MODEL_HASH
     assert {"model_swap", "stale_replay", "foreign_key", "skip_precheck", "tamper_body", "swap_response"} <= set(MODES)
@@ -65,6 +79,34 @@ def test_hk00_engine_hash_matches_approved_mock_and_modes_listed(world):
 def test_hk01_normal_passes(world, client):
     out = send(world, client, RuntimeSender(world), "sess-hk01-0001")
     assert out.action == "PASS" and out.record["evidence_hash"]
+
+
+def test_model_choice_is_per_request_and_bound_to_evidence():
+    choices = ("gemma-3-270m-it", "gpt2")
+    w = build_world(extra_models=tuple((m, MOCK_MODEL_HASH) for m in choices))
+    c = ManifestClient(w.catalog, w.documents, w.user_keys["user-001"])
+    sender = RuntimeSender(w)
+    sender.rt.engines.update({m: MockEngine(PRIMARY, model_id=m) for m in choices})
+    for i, model in enumerate((*choices, None, choices[0])):
+        question = body(c, f"sess-model-{i:04d}")
+        if model:
+            question["external_model"] = model
+        out = asyncio.run(w.pipeline.handle(question, sender, w.pipeline.meta()))
+        assert out.action == "PASS"
+        assert out.audit_material["model_id"] == (model or sender.rt.engine.model_id)
+        assert out.audit_material["outbound_body"].get("external_model") == model
+    # A different approved engine must not satisfy a pinned request.
+    sender.rt.engines[choices[0]] = sender.rt.engines[choices[1]]
+    out = asyncio.run(w.pipeline.handle(body(c, "sess-selected-0001") | {"external_model": choices[0]}, sender, w.pipeline.meta()))
+    assert out.action == "BLOCK" and out.codes == ["D-DRF"]
+
+
+@pytest.mark.parametrize(("model", "code"), [("gpt2", "B-APV"), ("other", "B-SCH"), (None, "B-SCH")])
+def test_model_choice_rejected_before_egress(world, client, model, code):
+    sender = RuntimeSender(world)
+    out = asyncio.run(world.pipeline.handle(body(client, "sess-choice-0001") | {"external_model": model}, sender, world.pipeline.meta()))
+    assert out.action == "BLOCK" and code in out.codes
+    assert sender.rt.last is None
 
 
 def test_hk02_r01_model_swap_is_d_drf(world, client):

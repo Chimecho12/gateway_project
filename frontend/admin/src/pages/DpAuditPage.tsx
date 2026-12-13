@@ -14,10 +14,10 @@ import { useApi } from "../../../shared/useApi";
 
 export const SAMPLE_STATE: Record<string, string> = {
   sampled: "보관(내보내기 대기)",
-  exported: "내보냄(결과 대기)",
-  resulted: "결과 반입",
+  exported: "표본 내보내기 완료 · 감사 결과 대기",
+  resulted: "감사 결과 수신",
   expired: "기한 초과",
-  bind_failed: "결속 실패",
+  bind_failed: "표본과 감사 결과 연결 실패",
   purged: "삭제",
 };
 export const PROPOSAL_LABEL: Record<string, string> = {
@@ -78,7 +78,7 @@ export function DpAuditPage() {
       <div className="card" data-testid="dp-trust">
         <h2>신뢰 수준</h2>
         <p className="small">
-          모든 결과는 신뢰 모드 {TRUST_MODE_TEXT.L} 이다. 아래 운영 전환 조건이 모두 충족되기 전에는 신뢰 모드 O 결과를 만들지 않는다.
+          현재 감사 결과는 {TRUST_MODE_TEXT.L}입니다. 운영 모드로 전환하려면 아래 조건을 모두 충족해야 합니다.
         </p>
         <ul className="small muted">
           {DP_TRANSITION_CONDITIONS.map(([id, text]) => (
@@ -95,7 +95,7 @@ export function DpAuditPage() {
             <>
               {v.settings ? (
                 <p className="small muted" data-testid="dp-settings">
-                  표본 비율 {v.settings.rate} · 하루 상한 {v.settings.daily_cap}건 · 보관 {v.settings.retention_days}일 · 집계 창 {v.settings.window_n}건
+                  표본 비율 {v.settings.rate} · 하루 상한 {v.settings.daily_cap}건 · 보관 {v.settings.retention_days}일 · 최근 {v.settings.window_n}건 기준
                   {v.settings.force ? " · 표본 강제 모드" : ""}
                 </p>
               ) : null}

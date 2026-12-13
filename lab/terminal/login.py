@@ -45,7 +45,7 @@ MAX_ACCOUNT_CHARS = 64
 MAX_PASSWORD_CHARS = 256
 REFRESH_BEFORE = 30  # 액세스 토큰 만료 몇 초 전이면 갱신
 SCRYPT = {"n": 2**14, "r": 8, "p": 1}
-LOGIN_FAILED = "계정 또는 비밀번호가 맞지 않는다"
+LOGIN_FAILED = "계정 또는 비밀번호를 확인하세요."
 
 
 class LoginError(Exception):
@@ -172,14 +172,14 @@ class KeycloakLogin:
             r = safe_http.call("POST", self.token_url, timeout=self.timeout, max_bytes=64 * 1024, data={"client_id": CLIENT_ID, **form})
             data = r.json() if r.status_code == 200 else None
         except (httpx.HTTPError, safe_http.UnsafeResponse, ValueError, OSError) as exc:
-            raise LoginError("idp_unreachable", "로그인 서버(Keycloak)에 닿지 않는다", 502) from exc
+            raise LoginError("idp_unreachable", "로그인 서버에 연결할 수 없습니다.", 502) from exc
         if r.status_code in (400, 401):
             raise LoginError("login_failed", LOGIN_FAILED)
         if r.status_code != 200 or not isinstance(data, dict):
             raise LoginError("idp_error", f"로그인 서버 오류(HTTP {r.status_code})", 502)
         access, refresh = data.get("access_token"), data.get("refresh_token")
         if not isinstance(access, str) or access.count(".") != 2 or jwt_exp(access) is None:
-            raise LoginError("idp_error", "로그인 서버 응답 형식 오류", 502)
+            raise LoginError("idp_error", "로그인 서버의 응답을 읽을 수 없습니다.", 502)
         return Grant(account, access, int(jwt_exp(access) or 0), refresh if isinstance(refresh, str) else None)
 
     def login(self, account: str, password: str) -> Grant:

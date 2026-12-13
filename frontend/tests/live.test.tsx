@@ -138,12 +138,12 @@ describe("실시간 관제", () => {
     expect(screen.getByTestId("live-latest").getAttribute("data-ref")).toBe(REF_A);
   });
 
-  it("메뉴에 '실시간'이 있다", async () => {
+  it("메뉴에 '실시간 관제'이 있다", async () => {
     mockFetch((path) => (path.startsWith("/v1/pathmon/live") ? { body: view({}) } : undefined));
     window.location.hash = "#/live";
     login();
     render(<App />);
-    expect(await screen.findByRole("link", { name: "실시간" })).toBeTruthy();
-    expect(await screen.findByText(/pathmon 이 받은 요청이 아직 없다/)).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "실시간 관제" })).toBeTruthy();
+    expect(await screen.findByText(/수신한 요청이 없습니다/)).toBeTruthy();
   });
 });

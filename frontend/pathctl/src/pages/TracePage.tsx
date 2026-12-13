@@ -38,7 +38,7 @@ export function TraceList() {
               rowKey={(q) => q.request_ref}
               onRowClick={(q) => navigate("trace", q.request_ref)}
               rowLabel={(q) => `요청 ${shortRef(q.request_ref)} 추적`}
-              empty="pathmon 이 받은 요청이 아직 없다"
+              empty="관제 시스템이 아직 요청을 받지 못했습니다."
               columns={[
                 { key: "t", header: "시각", render: (q) => fmtTime(q.ts) },
                 { key: "r", header: "요청 참조값", render: (q) => <span className="mono">{shortRef(q.request_ref)}</span> },
@@ -58,7 +58,7 @@ export function TraceList() {
 }
 
 function StepFacts({ row }: { row: TraceRow }) {
-  if (row.steps.length === 0) return <p className="muted small">도달 안 함</p>;
+  if (row.steps.length === 0) return <p className="muted small">이 단계의 관측 기록이 없습니다.</p>;
   return (
     <>
       {row.steps.map((s, i) => (
@@ -121,7 +121,7 @@ export function TraceDetail({ requestRef }: { requestRef: string }) {
                   {row ? <StepFacts row={row} /> : null}
                   {row && row.codes.length ? (
                     <>
-                      <h3>코드 · 통제 ID</h3>
+                      <h3>판정 코드와 관련 통제 항목</h3>
                       <CodeExplain codes={row.codes} />
                     </>
                   ) : null}
@@ -129,7 +129,7 @@ export function TraceDetail({ requestRef }: { requestRef: string }) {
                 <div className="card">
                   <h2>판정 기록(control)</h2>
                   {!token ? (
-                    <p className="small muted">판정 기록 상세(해시·규칙 ID·버전)는 관리망 control 에서 연 화면에서 관리자 토큰으로 본다.</p>
+                    <p className="small muted">해시와 규칙 ID, 버전을 보려면 관리망의 관리 화면에서 관리자 토큰으로 인증해 주세요.</p>
                   ) : record.error ? (
                     <p className="small muted">{describeError(record.error)}</p>
                   ) : record.data ? (

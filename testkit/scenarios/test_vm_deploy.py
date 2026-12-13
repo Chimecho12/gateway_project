@@ -692,7 +692,9 @@ case "$1" in
   compose)
     shift
     case "$*" in
-      *"config --services"*) printf 'svc-a\nsvc-b\n' ;;
+      *"config --services"*) printf 'svc-a\nsvc-b\n'; [ -z "${FAKE_TERMINAL_UI:-}" ] || echo terminal_ui ;;
+      *"config --quiet"*) [ -z "${FAKE_CONFIG_FAIL:-}" ] || exit 5 ;;
+      *"exec -T terminal_ui"*) [ -z "${FAKE_UI_STALE:-}" ] || exit 1 ;;
       *"ps -q"*) echo cid123 ;;
     esac ;;
 esac
@@ -1032,7 +1034,8 @@ def test_vm_model_switch_only_toggles_the_mock_override_and_restarts_node(fakes)
     assert r.returncode == 0, r.stdout + r.stderr
     assert _compose_file(lab) == before + ":deploy/vm/node/compose.mock.yml"  # 덮어쓰기 묶음·모의 전용 파일은 그대로, 맨 끝에만 붙인다
     calls = log.read_text(encoding="utf-8")
-    assert "docker compose config --quiet" in calls and re.search(r"docker compose up -d --wait .* node$", calls, re.M)
+    assert re.search(r"docker compose --env-file \.env\.models\.\w+ config --quiet", calls)
+    assert re.search(r"docker compose up -d --wait .* node$", calls, re.M)
     assert "모의 모델로 바꿔 둠" in r.stdout
     assert _sh(VMSH, "model", "mock", env=env).returncode == 0 and _compose_file(lab).count("compose.mock.yml") == 1  # 두 번 해도 하나
     r = _sh(VMSH, "model", "gpt2", env=env)
@@ -1055,8 +1058,15 @@ def test_vm_model_switch_only_toggles_the_mock_override_and_restarts_node(fakes)
     assert r.returncode == 0 and _compose_file(lab) == before + ":deploy/vm/node/compose.mock.yml"
     r = _sh(VMSH, "model", "gemma3", env={**env, "N2SF_NODE_MEM_MB": "3072"})
     assert r.returncode == 0 and _compose_file(lab) == before + ":deploy/compose.gemma3.yml"
+    r = _sh(VMSH, "model", "both", "--check", env={**env, "N2SF_NODE_MEM_MB": "1990"})
+    assert r.returncode == 3 and "3072MB" in r.stderr
+    r = _sh(VMSH, "model", "both", env={**env, "N2SF_NODE_MEM_MB": "3072"})
+    assert r.returncode == 0 and _compose_file(lab) == before, r.stdout + r.stderr
+    assert "N2SF_EXTERNAL_MODELS=gpt2,gemma3" in (lab / ".env").read_text(encoding="utf-8")
+    assert "loaded_models" in log.read_text(encoding="utf-8")
     r = _sh(VMSH, "model", "gpt2", env=env)
     assert r.returncode == 0 and _compose_file(lab) == before
+    assert "N2SF_EXTERNAL_MODELS=" not in (lab / ".env").read_text(encoding="utf-8")
     assert _sh(VMSH, "model", "llama", env=env).returncode == 2
     (lab / "lab" / "models" / "hf" / "gpt2" / "model.safetensors").unlink()
     r = _sh(VMSH, "model", "gpt2", env=env)
@@ -1069,14 +1079,43 @@ def test_vm_model_switch_only_toggles_the_mock_override_and_restarts_node(fakes)
     assert _sh(VMSH, "model", "mock", env=env).returncode == 2
 
 
+def test_terminal_model_picker_only_reloads_the_ui_and_preserves_other_settings(fakes):
+    env, log = fakes
+    lab = _deployed(env, "term")
+    dotenv = lab / ".env"
+    existing = "COMPOSE_FILE=docker-compose.yml:deploy/vm/term/compose.ui.yml:local.yml\nN2SF_TRANSFER_WATCH=1"
+    dotenv.write_text(existing, encoding="utf-8", newline="\n")
+    assert _sh(VMSH, "terminal-models", "both", "--check", env=env).returncode == 3
+    env = {**env, "FAKE_TERMINAL_UI": "1"}
+    assert _sh(VMSH, "terminal-models", "both", "--check", env=env).returncode == 0
+    assert _sh(VMSH, "terminal-models", "both", env={**env, "FAKE_CONFIG_FAIL": "1"}).returncode != 0
+    assert dotenv.read_text(encoding="utf-8") == existing
+    assert _sh(VMSH, "terminal-models", "both", env=env).returncode == 0
+    assert dotenv.read_text(encoding="utf-8") == existing + "\nN2SF_EXTERNAL_MODELS=gpt2,gemma3\n"
+    calls = log.read_text(encoding="utf-8")
+    assert re.search(r"compose up -d --no-deps --wait --wait-timeout \d+ terminal_ui", calls)
+    # An unsuccessful restart may leave the file correct and the running UI on the old settings.
+    assert _sh(VMSH, "terminal-models", "single", env={**env, "FAKE_UI_STALE": "1"}).returncode == 1
+    assert _sh(VMSH, "terminal-models", "single", env={**env, "FAKE_UI_STALE": "1"}).returncode == 1
+    assert log.read_text(encoding="utf-8").count("compose up -d --no-deps") == 3
+    assert _sh(VMSH, "terminal-models", "single", env=env).returncode == 0
+    assert log.read_text(encoding="utf-8").count("compose up -d --no-deps") == 3
+    assert dotenv.read_text(encoding="utf-8").rstrip() == existing
+    (lab / ".n2sf-bundle.json").write_text(json.dumps({"role": "term2"}), encoding="utf-8")
+    assert _sh(VMSH, "terminal-models", "both", env=env).returncode == 2
+
+
 def test_pc_model_switch_keeps_both_models_approved_in_between():
     # gpt2·gemma3 로는 정책(두 공개 모델 승인) 먼저 → node → 정책(새 모델만), mock 으로는 node 먼저 → 정책.
     # 바뀌는 동안에도 돌고 있는 모델(gpt2·gemma3·mock 어느 것이든)은 늘 승인돼 있다
     text = PS1.read_text(encoding="utf-8-sig")
     body = text[text.index("function Cmd-Model"):text.index("function Cmd-Clip")]
-    assert '@("status", "test", "gpt2", "gemma3", "mock")' in body
+    assert '@("status", "test", "gpt2", "gemma3", "both", "mock")' in body
     head = body.index('if ($what -ne "mock")')
-    hf = body[head:body.index("} else {", head)]
+    branch = body.index('if ($what -eq "both")', head)
+    assert body.index('model $what"', head) < branch < body.index("Send-Policy @() $what", branch)
+    assert 'Invoke-Vm "term1" "$VmSh terminal-models $choice"' in body
+    hf = body[head:body.index('model mock"', branch)]
     assert hf.index('Send-Policy @() "gpt2,gemma3"') < hf.index('model $what"') < hf.index("Send-Policy @() $what")
     mock = body[body.index("} else {", head):]
     assert mock.index('model mock"') < mock.index('Send-Policy @() "mock"')

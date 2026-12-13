@@ -11,8 +11,8 @@ type Condition = ConditionsView["conditions"][number];
 
 export const CONDITION_STATE: Record<ConditionState, { tone: string; label: string }> = {
   met: { tone: "ok", label: "충족" },
-  enforced: { tone: "ok", label: "강제" },
-  partial: { tone: "warn", label: "부분" },
+  enforced: { tone: "ok", label: "게이트웨이에서 강제 적용" },
+  partial: { tone: "warn", label: "일부 충족" },
   unmet: { tone: "bad", label: "미충족" },
   unknown: { tone: "idle", label: "판단 보류" },
 };
@@ -48,8 +48,8 @@ export function ConditionsPage() {
         {(b) => (
           <div className="card" data-testid="conditions">
             <p className="small">
-              OHTTP 가 기관을 가리는 것은 아래 넷이 함께 맞을 때다. 게이트웨이가 강제하는 것은 C3 이고, C1·C2 는 운영(릴레이·AI 사업자 약정), C4 는 AI-DLP 범위표가 맡는다.
-              운영 중 판 <span className="mono">{b.policy_version}</span> 기준이다.
+              기관을 식별하기 어렵게 하려면 네 가지 조건을 모두 충족해야 합니다. C1·C2는 사업자 약정, C3는 게이트웨이 설정, C4는 AI-DLP 검사 범위표에서 확인합니다.
+              적용 정책 <span className="mono">{b.policy_version}</span>
             </p>
             <DataTable<Condition>
               rows={b.conditions}
@@ -57,7 +57,7 @@ export function ConditionsPage() {
               columns={[
                 { key: "id", header: "조건", render: (c) => <strong>{c.id}</strong> },
                 { key: "t", header: "내용", render: (c) => c.title },
-                { key: "o", header: "맡는 쪽", render: (c) => c.owner },
+                { key: "o", header: "담당 주체", render: (c) => c.owner },
                 {
                   key: "s",
                   header: "상태",

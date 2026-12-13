@@ -278,7 +278,8 @@ def test_standalone_test_mode_attachments_raise_request_grade():
     assert rejected("not a list") == rejected([{"name": "a"}]) == "bad_attachments"
 
     by_name = {s["name"]: s for s in samples}
-    srv, rt = test_mode.create_server("127.0.0.1", 0, seed=True)
+    # 첨부 등급 판정은 PC의 Ollama 설치 여부나 모델 로딩 시간에 영향받지 않게 한다.
+    srv, rt = test_mode.create_server("127.0.0.1", 0, seed=True, model_link=test_mode.ModelLink(mode="mock"))
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:

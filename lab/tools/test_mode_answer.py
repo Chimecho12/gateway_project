@@ -36,6 +36,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from backend.common import http as safe_http
 
 OLLAMA_DEFAULT = "http://127.0.0.1:11434"
+MODEL_TAGS = {"gemma-3-270m-it": "gemma3:270m", "gpt2": "gpt2"}
 EXT_PREFS = ("gemma3:270m", "gpt2", "gemma3:1b", "gemma3")
 INT_PREFS = ("gemma3:1b", "gemma3", "llama3.2", "qwen2.5", "qwen3")
 PREFS = {"ext-ai": EXT_PREFS, "int-ai": INT_PREFS}
@@ -178,9 +179,9 @@ class ModelLink:
         return {"name": name, "backend": "mock", "digest": "sha256:" + sha256_hex("mock|" + name), "family": None, "params": None,
                 "reason": reason}
 
-    def pick(self, route: str) -> dict[str, Any]:
+    def pick(self, route: str, *, tag: str | None = None) -> dict[str, Any]:
         models = self.tags()
-        want = self.want[route]
+        want = tag or self.want[route]
         chosen = None
         if want:
             chosen = next((m for m in models if m["name"] in (want, want + ":latest")), None)
@@ -203,8 +204,8 @@ class ModelLink:
         return {**self.mock_pick(route, reason), "text": mock_answer(route, prompt), "ms": 0.0, "tokens_in": None, "tokens_out": None,
                 "error": None}
 
-    def generate(self, route: str, prompt: str) -> dict[str, Any]:
-        m = self.pick(route)
+    def generate(self, route: str, prompt: str, pick: dict[str, Any] | None = None) -> dict[str, Any]:
+        m = pick or self.pick(route)
         if m["backend"] != "ollama":
             return self.mock_generate(route, prompt, m["reason"])
         t0 = time.perf_counter()

@@ -15,9 +15,10 @@ from jsonschema import Draft202012Validator
 
 from backend.common import schema as schemas
 from backend.common.canonical import hash_obj
+from backend.common.model_choice import EXTERNAL_MODELS
 
 MAX_BODY_BYTES = 256 * 1024
-ALLOWED_TOP_FIELDS = {"model", "messages", "temperature", "max_tokens", "n2sf_manifest"}
+ALLOWED_TOP_FIELDS = {"model", "messages", "temperature", "max_tokens", "n2sf_manifest", "external_model"}
 ALLOWED_ROLES = {"system", "user", "assistant"}
 
 
@@ -92,6 +93,10 @@ def parse_request(body: dict | bytes) -> ParsedRequest:
     messages = _check_messages(obj.get("messages"))
 
     params: dict = {}
+    if "external_model" in obj:
+        if obj["external_model"] not in EXTERNAL_MODELS.values():
+            raise SchemaViolation("지원하지 않는 외부 AI 모델")
+        params["external_model"] = obj["external_model"]
     if "temperature" in obj:
         t = obj["temperature"]
         if not isinstance(t, (int, float)) or isinstance(t, bool) or not 0 <= t <= 2:

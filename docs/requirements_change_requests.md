@@ -333,7 +333,7 @@
 |---|---|---|
 | D1 | 노드 키 교체 | 메모리에만(재시작하면 provision 키). 운영 판 교체 절차는 범위 밖 |
 | D2 | 세션 등급 하한 | 메모리에만. 등급 이력 원장은 증적용이며 재기동 때 되살리지 않음 |
-| D2 | 단말 화면 계정 비밀번호 | 관리 PC `pc-state\login\terminal.env`(0600, VM 으로 보내지 않음). Windows 에서는 0600 이 효과가 없어 폴더 권한을 따로 막는다(검토 A M-3, `deploy/virtualbox/README.md`) |
+| D2 | 단말 화면 계정 비밀번호 | 관리 PC `pc-state\login\terminal.env`(0600, VM 으로 보내지 않음). Windows 에서는 0600 이 효과가 없어 폴더 접근 권한을 별도로 제한한다(검토 A M-3, `deploy/virtualbox/README.md`) |
 | D2 | 단말 화면 로그인 실패 제한 | 화면 서버 전체 10번/60초(한 사람이 쓰는 단말 전제) |
 | D2 | HMAC 키 교체 | 교체 뒤 core 재기동. 교체 주기·보관 기간 미정 |
 | D3 | 승인서 열쇠 위치·유효기간 | control 컨테이너(POL-APPROVE-01), 24시간. 관리자별 열쇠(M-of-N)는 빼 둠 |

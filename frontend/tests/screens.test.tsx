@@ -1,4 +1,4 @@
-// 화면별: 흐름도 명세(NFR-USE-03 첫째 가시화)와 '누가 무엇을 보는가', OHTTP 상태, 승인 버튼(control 승인 API), 정책 승인 목록, 12/7 뒤 메뉴.
+// 화면별: 흐름도 명세(NFR-USE-03 첫째 가시화)와 '구간별 노출 정보', OHTTP 상태, 승인 버튼(control 승인 API), 정책 승인 목록, 준비 중 메뉴.
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
@@ -71,14 +71,14 @@ describe("흐름도", () => {
     expect(within(table).queryByRole("button")).toBeNull();
   });
 
-  it("구간을 고르면 그 구간의 '누가 무엇을 보는가' 표를 연다", async () => {
+  it("구간을 고르면 그 구간의 '구간별 노출 정보' 표를 연다", async () => {
     login();
     mockFetch();
     render(<App />);
     const row = await screen.findByRole("button", { name: "릴레이 → 외부 노드 구간 보기" });
     fireEvent.click(row);
     const sees = await screen.findByTestId("sees-table");
-    expect(within(sees).getByText(/누가 무엇을 보는가: 릴레이 → 외부 노드/)).toBeTruthy();
+    expect(within(sees).getByText(/구간별 노출 정보 · 릴레이 → 외부 노드/)).toBeTruthy();
     expect(within(sees).getByText("node")).toBeTruthy();
   });
 });
@@ -125,7 +125,9 @@ describe("위험·통제", () => {
     const approve = await screen.findByRole("button", { name: "승인" });
     fireEvent.click(approve);
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === "/v1/approvals/99/approve")).toBe(true));
-    expect((await screen.findByRole("alert")).textContent).toContain("GOV-POL-01");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("다른 관리자가 승인해야 합니다.");
+    expect(alert.textContent).not.toContain("GOV-POL-01");
   });
 
   it("PC03 핀 갱신 제안은 관측한 key_id 와 키 설정 해시(공개 값)를 보이고, 구현 표시는 송신 검사와 같다", async () => {
@@ -206,6 +208,28 @@ describe("관리 대시보드", () => {
     expect(within(row).getByText("LAW-RRN")).toBeTruthy();
   });
 
+  it("조회한 판정만 집계하고 요청별 검사 결과와 기존 세부 항목을 확인한다", async () => {
+    login();
+    mockFetch();
+    window.location.hash = "#/verdicts";
+    render(<AdminApp />);
+    const summary = await screen.findByRole("region", { name: "최근 판정 요약" });
+    expect(within(summary).getByText("조회된 요청").nextElementSibling?.textContent).toBe("5건");
+    expect(within(summary).getByText("외부 AI 허용").nextElementSibling?.textContent).toBe("2건");
+    expect(within(summary).getByText("차단").nextElementSibling?.textContent).toBe("3건");
+    const preview = screen.getByRole("complementary", { name: "선택한 요청" });
+    expect(within(preview).getByText("응답 검사").nextElementSibling?.textContent).toBe("차단");
+    const second = screen.getAllByRole("button", { name: /^요청 .* 선택$/ })[1]!;
+    fireEvent.keyDown(second, { key: "Enter" });
+    expect(within(preview).getByText("응답 검사").nextElementSibling?.textContent).toBe("건너뜀");
+    fireEvent.click(screen.getByRole("button", { name: "세부 항목 보기" }));
+    expect(screen.getByRole("columnheader", { name: "검사 범위표 버전" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "요약 보기" }));
+    expect(screen.getAllByRole("button", { name: /^요청 .* 선택$/ })[1]!.getAttribute("aria-selected")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "판정 근거와 처리 단계" }));
+    expect(window.location.hash).toContain(FIXTURES.verdicts.records[1]!.request_ref);
+  });
+
   it("정책 화면은 목적지 상한·승인 노드 키·모델 해시·상태를 읽기로 보인다", async () => {
     login();
     mockFetch();
@@ -228,7 +252,7 @@ describe("관리 대시보드", () => {
     const approval = FIXTURES.policy.approval;
     expect(approval).toBeTruthy();
     expect((await screen.findByTestId("approval-summary")).textContent).toContain(approval?.draft_id ?? "?");
-    expect(screen.getByText("정상 적재(거부 없음)")).toBeTruthy();
+    expect(screen.getByText("최근 정책 적용 거부 기록이 없습니다.")).toBeTruthy();
     // 근거: 기준 판 항목과 승인 초안으로 더한 공개 모델
     expect(screen.getAllByText(/기준 판\(프로비저닝\)/).length).toBeGreaterThan(0);
     expect(screen.getAllByText(new RegExp(`초안 ${approval?.draft_id}`)).length).toBeGreaterThan(0);
@@ -264,7 +288,9 @@ describe("관리 대시보드", () => {
     fireEvent.click(await screen.findByRole("button", { name: `초안 ${id}` }));
     fireEvent.click(await screen.findByRole("button", { name: /승인\(작성자와 다른 관리자\)/ }));
     await waitFor(() => expect(calls.some((c) => c.method === "POST" && c.path === `/admin/policy/drafts/${id}/approve`)).toBe(true));
-    expect((await screen.findByRole("alert")).textContent).toContain("GOV-POL-01");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("다른 관리자가 승인해야 합니다.");
+    expect(alert.textContent).not.toContain("GOV-POL-01");
   });
 
   it("적재 거부(Rejected)면 이전 판을 쓴다고 알린다", async () => {
@@ -276,8 +302,8 @@ describe("관리 대시보드", () => {
     mockFetch((path) => (path === "/admin/policy" ? { body: rejected } : undefined));
     window.location.hash = "#/policy";
     render(<AdminApp />);
-    const alert = await screen.findByText(/정책 묶음 거부\(Rejected/);
-    expect(alert.textContent).toContain(`이전 판(${FIXTURES.policy.policy_version}`);
+    const alert = await screen.findByText(/정책 적용 거부\(/);
+    expect(alert.textContent).toContain(`기존 정책(${FIXTURES.policy.policy_version}`);
   });
 
   it("판정 기록 상세는 고른 단계에 보인 코드를 다른 칸에 되풀이하지 않는다", () => {
@@ -289,12 +315,12 @@ describe("관리 대시보드", () => {
     expect(rest.length + new Set(stage?.codes).size).toBeGreaterThanOrEqual(new Set(r.codes).size);
   });
 
-  it("사용자·역할은 메뉴와 12/7 뒤 안내만 있다", async () => {
+  it("사용자·역할은 메뉴와 준비 중 안내만 있다", async () => {
     login();
     mockFetch();
     window.location.hash = "#/users";
     render(<AdminApp />);
-    expect(screen.getAllByText("12/7 뒤").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText("준비 중").length).toBeGreaterThanOrEqual(2);
     expect(screen.getByRole("heading", { name: "사용자·역할" })).toBeTruthy();
   });
 
@@ -325,7 +351,7 @@ describe("관리 대시보드", () => {
     render(<AdminApp />);
     const isolated = FIXTURES.terminals.terminals[0]!;
     const badge = await screen.findByTestId(`terminal-state-${isolated.terminal_ref.slice(0, 12)}`);
-    expect(badge.textContent).toBe("격리 · 서명 단말 정책으로 격리");
+    expect(badge.textContent).toBe("격리 · 서명된 단말 정책에 따라 격리했습니다.");
     expect(screen.getByTestId("terminal-policy").textContent).toContain("발행 2(T0001) · 격리 1 · 폐기 0");
     const sugg = screen.getByTestId("terminal-suggestions");
     expect(sugg.textContent).toContain("4건(기준 3)");
@@ -407,16 +433,16 @@ describe("증적 내보내기·조작 기록", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked }));
     window.location.hash = "#/export";
     render(<AdminApp />);
-    await screen.findByRole("heading", { name: "증적 내보내기" });
+    await screen.findByRole("heading", { name: "검증 자료 내보내기" });
     expect(calls.some((c) => c.path.startsWith("/v1/evidence"))).toBe(false); // 자동으로 부르지 않는다(조회 기록)
     fireEvent.click(screen.getByRole("button", { name: "미리 보기" }));
     expect((await screen.findByTestId("export-digest")).textContent).toContain("dddd");
-    expect(screen.getByText("원문 확인")).toBeTruthy();
+    expect(screen.getByText("통제 기준 원문 확인 완료")).toBeTruthy();
     expect(screen.getAllByText("부록 1 확인 필요").length).toBeGreaterThan(0);
     expect(screen.getByText(/audit\.jsonl@0/)).toBeTruthy();
     // 첨부 헤더가 없으면 받지 않는다
     fireEvent.click(screen.getByRole("button", { name: "CSV 내려받기" }));
-    expect(await screen.findByText("내려받기 응답 형식이 아니다")).toBeTruthy();
+    expect(await screen.findByText("응답에 내려받을 파일이 없습니다.")).toBeTruthy();
     expect(created).not.toHaveBeenCalled();
   });
 
@@ -434,7 +460,19 @@ describe("증적 내보내기·조작 기록", () => {
     vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: created, revokeObjectURL: revoked }));
     window.location.hash = "#/export";
     render(<AdminApp />);
-    fireEvent.click(await screen.findByRole("button", { name: "CSV 내려받기" }));
+    const downloads: string[] = [];
+    const onDownload = (event: MouseEvent) => {
+      if (!(event.target instanceof HTMLAnchorElement) || !event.target.download) return;
+      event.preventDefault();
+      downloads.push(event.target.download);
+    };
+    document.addEventListener("click", onDownload);
+    try {
+      fireEvent.click(await screen.findByRole("button", { name: "CSV 내려받기" }));
+      await waitFor(() => expect(downloads).toEqual(["n2sf-evidence-20261210T000000Z.csv"]));
+    } finally {
+      document.removeEventListener("click", onDownload);
+    }
     expect((await screen.findByTestId("export-saved")).textContent).toContain("n2sf-evidence-20261210T000000Z.csv");
     expect(created).toHaveBeenCalledTimes(1);
     expect(revoked).toHaveBeenCalledWith("blob:x");
@@ -475,7 +513,7 @@ describe("사후 감사(D7)", () => {
     const mdl = await screen.findAllByText(/A-MDL/);
     expect(mdl.length).toBeGreaterThanOrEqual(1);
     expect(screen.getAllByText(/A-QNT/).length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText(/내보냄\(결과 대기\)/)).toBeTruthy();
+    expect(screen.getByText(/표본 내보내기 완료 · 감사 결과 대기/)).toBeTruthy();
     const agg = await screen.findByTestId("dp-agg-dp-mock-gpt2");
     expect(agg.textContent).toContain("G-OK");
     expect(agg.textContent).toContain("불일치 2/3");

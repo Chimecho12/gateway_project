@@ -40,7 +40,7 @@ export function ActionBadge({ action }: { action: string | null | undefined }) {
 /** 통제 ID 칸. 원문 확인 전 항목은 흐리게 '부록 1 확인 필요'로 둔다(NFR-POL-07). */
 export function ControlId({ id }: { id: string | null | undefined }) {
   if (!id || id === "-") return <span className="muted">-</span>;
-  if (id === CONTROL_TBD) return <span className="muted" title="원문 대조 전(NFR-POL-07)">{CONTROL_TBD}</span>;
+  if (id === CONTROL_TBD) return <span className="muted" title="통제 기준 원문 확인 필요">{CONTROL_TBD}</span>;
   return <strong className="mono">{id}</strong>;
 }
 

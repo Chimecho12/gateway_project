@@ -13,13 +13,13 @@ import { RiskPage } from "./pages/RiskPage";
 import { TraceDetail, TraceList } from "./pages/TracePage";
 
 export const NAV: NavItem[] = [
-  { id: "flow", label: "흐름도" },
-  { id: "live", label: "실시간" },
+  { id: "flow", label: "경로 흐름도" },
+  { id: "live", label: "실시간 관제" },
   { id: "trace", label: "요청 추적" },
   { id: "ohttp", label: "OHTTP 상태" },
-  { id: "risk", label: "위험·통제" },
+  { id: "risk", label: "위험과 대응" },
   { id: "conditions", label: "비식별 조건" },
-  { id: "observe", label: "시험 관측" },
+  { id: "observe", label: "실험 결과" },
 ];
 
 export function App() {

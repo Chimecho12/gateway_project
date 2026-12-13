@@ -1,4 +1,4 @@
-// 흐름도(FR-PTH-02, NFR-USE-03 의 첫째 가시화). 단말 묶음 → core → egress → 주·예비 릴레이(A·B) → 노드.
+// 흐름도(FR-PTH-02, NFR-USE-03 의 첫째 가시화). 업무 단말 그룹 → core → egress → 주·예비 릴레이(A·B) → 노드.
 // 선마다 보호 방식·건수·상태색·최근 판정 코드를 보이고, 선을 고르면 그 구간의 '누가 무엇을 보는가' 표를 연다.
 // 릴레이 A·B(FR-LAB-08·FR-PTH-08): 송신은 서명 정책의 주 릴레이로만 가고, 예비는 점선이다. 주 릴레이가 PC05 이상이면 빨강이고,
 // 예비로 바꾸는 것은 경로 관제 제안 → 초안 → 2인 승인 → 관리 PC 서명으로만 한다(GOV-POL-03, 이 화면에 전환 단추 없음).
@@ -17,10 +17,10 @@ import { useApi } from "../../../shared/useApi";
 
 const HEALTH_LABEL: Record<string, string> = { ok: "정상", warn: "주의", bad: "이상" };
 const SEGMENT_NAME: Record<SegmentId, string> = {
-  "terminal-core": "단말 → core",
-  "core-egress": "core → egress",
-  "core-node_int": "core → 내부 AI",
-  "egress-relay": "egress → 주 릴레이",
+  "terminal-core": "업무 단말 → 게이트웨이",
+  "core-egress": "게이트웨이 → 외부 전송",
+  "core-node_int": "게이트웨이 → 내부 AI",
+  "egress-relay": "외부 전송 → 주 릴레이",
   "relay-node": "릴레이 → 외부 노드",
 };
 /** 흐름도의 예비 릴레이 노드 id(선 id egress-relay-b·relay-b-node 와 맞춘다) */
@@ -70,9 +70,9 @@ export function buildFlow(flow: FlowView, ohttp: OhttpView | null): { nodes: Flo
   const keyLine = ohttp && ohttp.key_id !== null ? `key_id ${ohttp.key_id}` : "key_id -";
   const extStatus = ext?.status === "suspended" ? "정지" : ext?.status === "active" ? "활성" : "상태 미상";
   const nodes: FlowNodeSpec[] = [
-    { id: "terminal", title: "단말 묶음", meta: ["업무망", `${seg.get("terminal-core")?.count ?? 0}건`], x: 0, y: 150, tone: "info" },
-    { id: "core", title: "core", meta: ["경계 VM · 판정", flow.policy_version], x: 300, y: 150, tone: "info" },
-    { id: "egress", title: "egress", meta: ["경계 VM · 송신", `전송 방식 ${flow.transport_mode}`], x: 600, y: 50, tone: "info" },
+    { id: "terminal", title: "업무 단말 그룹", meta: ["업무망", `${seg.get("terminal-core")?.count ?? 0}건`], x: 0, y: 150, tone: "info" },
+    { id: "core", title: "게이트웨이 판정", meta: ["경계 VM · 판정", flow.policy_version], x: 300, y: 150, tone: "info" },
+    { id: "egress", title: "외부 전송", meta: ["경계 VM · 송신", `전송 방식 ${flow.transport_mode}`], x: 600, y: 50, tone: "info" },
     { id: "node_int", title: "내부 AI", meta: [intAi ? `${intAi.dest_id} · ${intAi.count}건` : "int-ai"], x: 600, y: 290, tone: toneOfHealth(intAi?.health) },
     {
       id: "relay",
@@ -132,7 +132,7 @@ export function buildFlow(flow: FlowView, ohttp: OhttpView | null): { nodes: Flo
 function SeesTable({ s }: { s: Segment }) {
   return (
     <div data-testid="sees-table">
-      <h3>누가 무엇을 보는가: {SEGMENT_NAME[s.segment_id] ?? s.segment_id}</h3>
+      <h3>구간별 노출 정보 · {SEGMENT_NAME[s.segment_id] ?? s.segment_id}</h3>
       <div className="table-wrap">
         <table className="data">
           <thead>
@@ -174,10 +174,10 @@ function SeesTable({ s }: { s: Segment }) {
 function RelayNote({ r }: { r: RelayRow | undefined }) {
   return (
     <div data-testid="sees-table">
-      <h3>누가 무엇을 보는가: 예비 릴레이 {r?.relay_id ?? ""}</h3>
+      <h3>구간별 노출 정보 · 예비 릴레이 {r?.relay_id ?? ""}</h3>
       <p className="small">
-        예비 릴레이는 주 릴레이와 운영 주체가 다르고 AI 쪽과도 다른 사업자다(IF-NET-05, 조건 C1). 주 릴레이와 같이 출발 주소·캡슐 크기·시각만 보고 내용은 보지 못한다.
-        egress 는 주 릴레이가 멈춰도 스스로 바꾸지 않는다(T-NET). 경로 관제가 PC05 로 전환을 제안하면 관리자 A 초안 → 관리자 B 승인 → 관리 PC 서명한 판이 실린 뒤에만 이쪽으로 보낸다.
+        예비 릴레이는 주 릴레이 및 AI 서비스와 다른 사업자가 운영해야 합니다. 두 릴레이 모두 출발 주소와 캡슐 크기, 전송 시각만 확인할 수 있습니다.
+        예비 릴레이로 자동 전환되지 않습니다. 전환 제안 후 한 관리자가 초안을 작성하고 다른 관리자가 승인해야 합니다. 관리 PC에서 서명한 정책을 적용하면 전환됩니다.
       </p>
       {r ? (
         <KeyValues
@@ -188,7 +188,7 @@ function RelayNote({ r }: { r: RelayRow | undefined }) {
           ]}
         />
       ) : (
-        <p className="muted">정책에 예비 릴레이가 없다.</p>
+        <p className="muted">등록된 예비 릴레이가 없습니다.</p>
       )}
     </div>
   );
@@ -224,7 +224,7 @@ export function FlowPage() {
   const spec = useMemo(() => (flow.data ? buildFlow(flow.data, ohttp.data) : null), [flow.data, ohttp.data]);
   return (
     <>
-      <PageHead title="흐름도" right={<Refresh onClick={flow.reload} updatedAt={flow.updatedAt} loading={flow.loading} />} />
+      <PageHead title="경로 흐름도" right={<Refresh onClick={flow.reload} updatedAt={flow.updatedAt} loading={flow.loading} />} />
       <Loadable state={flow}>
         {(f) => {
           const seg = f.segments.find((s) => s.segment_id === selected);
@@ -236,7 +236,7 @@ export function FlowPage() {
               </div>
               <div className="grid-2">
                 <div className="card">
-                  {seg ? <SeesTable s={seg} /> : selected?.includes("relay-b") ? <RelayNote r={relayPair(f).backup} /> : <p className="muted">고른 구간이 없다.</p>}
+                  {seg ? <SeesTable s={seg} /> : selected?.includes("relay-b") ? <RelayNote r={relayPair(f).backup} /> : <p className="muted">구간을 선택하세요.</p>}
                 </div>
                 <div className="card">
                   <h3>구간 목록</h3>

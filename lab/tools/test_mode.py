@@ -27,7 +27,7 @@ from backend.gateway.sdpn.flow_collector import FlowCollector
 from backend.gateway.sdpn.fw_bridge import N2sfGuardBridge
 from backend.gateway.sdpn.integrity import integrity_view
 from backend.gateway.sdpn.state import GovError, SdpnState
-from lab.tools.test_mode_answer import MOCK_MODEL, AnalysisStore, ModelLink, NodeKeys, build_analysis, compose_prompt, dp_reg_for
+from lab.tools.test_mode_answer import MOCK_MODEL, MODEL_TAGS, AnalysisStore, ModelLink, NodeKeys, build_analysis, compose_prompt, dp_reg_for
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = ROOT / "lab" / "services" / "sdpn_ui"
@@ -48,17 +48,7 @@ C_TERMS = ("대외비", "기밀", "secret")
 S_TERMS = ("비공개", "내부검토", "내부 검토", "개인정보", "개인에 관한", "주민등록번호", "외부에 공개하지")
 
 
-def _termui_html(tag: str, meta: str, note: str) -> str:
-    """업무 단말 화면에 이 서버의 표지만 채운다."""
-    html = TERMUI_TEMPLATE.read_text(encoding="utf-8")
-    return html.replace("%%ENGINE_TAG%%", tag).replace("%%SYSTEM_META%%", meta).replace("%%SYSTEM_NOTE%%", note)
-
-
-MOCK_TERMUI_HTML = _termui_html(
-    "TEST MODE · PYTHON",
-    "SYSTEM · STANDALONE TEST MODE",
-    "Docker 없이 실제 Python SDPN 엔진(ml-logreg-l2-v1.0)과 루프백 UDP NetFlow 수집기로 즉시 테스트할 수 있습니다.",
-)
+MOCK_TERMUI_HTML = TERMUI_TEMPLATE.read_text(encoding="utf-8").replace("%%ENGINE_TAG%%", "TEST MODE · PYTHON")
 DP_SIM_REGISTRY = ({"dp_reg_id": "dp-gpt2", "model_id": "gpt2", "active": True}, {"dp_reg_id": "dp-gemma3", "model_id": "gemma3", "active": True})
 
 
@@ -256,19 +246,21 @@ class TestModeRuntime:
         *,
         att_texts: list[tuple[str, str]] | None = None,
         call_model: bool = False,
+        external_pick: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """attachments 는 parse_attachments 로 판정한 첨부, att_texts 는 모델 입력에 붙일 (이름, 글)이다.
 
         판정은 잠금 안에서 하고, AI 경로에 닿은 요청만 잠금 밖에서 모델을 부른다(call_model=False 면 모의 응답기).
         그다음 사후 표본 감사(모의)와 응답 무결성 분석을 남긴다. 분석은 GET /test/analysis 로만 읽는다."""
         atts = attachments or []
-        names = ({r: self.models.pick(r)["name"] for r in MOCK_MODEL} if call_model else dict(MOCK_MODEL))
+        picks = {r: (external_pick if r == "ext-ai" and external_pick else self.models.pick(r)) for r in MOCK_MODEL} if call_model else {}
+        names = {r: m["name"] for r, m in picks.items()} if picks else dict(MOCK_MODEL)
         with self._lock:
             res, job = self._decide(terminal, grade, requested, prompt, kind, atts, names)
         model_prompt = compose_prompt(prompt or "", att_texts or [])
         out = None
         if job["reached"]:
-            out = self.models.generate(job["route"], model_prompt) if call_model else self.models.mock_generate(job["route"], model_prompt)
+            out = self.models.generate(job["route"], model_prompt, picks[job["route"]]) if call_model else self.models.mock_generate(job["route"], model_prompt)
         with self._lock:
             now = time.time()
             dp = self._audit_after_response(job, out, now)
@@ -778,6 +770,16 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                 except AttachmentError as e:
                     self._json(400, {"ok": False, "error": {"code": e.code, "message": e.message}})
                     return
+                external_pick = None
+                if "external_model" in body:
+                    selected = body["external_model"]
+                    if body.get("requested", "ext") != "ext" or not isinstance(selected, str) or selected not in MODEL_TAGS:
+                        self._json(400, {"ok": False, "error": {"code": "bad_external_model", "message": "외부 AI 모델을 확인하세요."}})
+                        return
+                    external_pick = rt.models.pick("ext-ai", tag=MODEL_TAGS[selected])
+                    if external_pick["backend"] != "ollama":
+                        self._json(400, {"ok": False, "error": {"code": "model_missing", "message": "선택한 모델을 사용할 수 없습니다. Ollama 설치 상태를 확인하세요."}})
+                        return
                 texts = [(a["name"], str(item.get("text") or "")) for a, item in zip(atts, body.get("attachments") or [])]
                 res = rt.submit(
                     terminal=str(body.get("terminal") or DEFAULT_TERMINAL),
@@ -788,6 +790,7 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                     attachments=atts,
                     att_texts=texts,
                     call_model=True,
+                    external_pick=external_pick,
                 )
                 self._json(200, res)
                 return

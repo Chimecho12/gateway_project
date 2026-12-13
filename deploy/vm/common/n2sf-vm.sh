@@ -16,8 +16,9 @@
 #   fw-wait <base|isolate>                term: 에이전트가 서명 단말 정책을 받아 그 프로필을 걸고 보고할 때까지(최대 90초)
 #   token-put                             term: 표준 입력의 단말 토큰 JSON 을 단말 화면 토큰 파일(0640)로
 #   ui-check                              term: 단말 화면 소켓이 있고 SSH 사용자가 열 수 있는지
-#   model <status|gpt2|gemma3|mock> [--check]   node: 열쇠·이미지는 그대로 두고 모델만 바꿔 node 를 다시 띄움
+#   model <status|gpt2|gemma3|both|mock> [--check]   node: 열쇠·이미지는 그대로 두고 모델만 바꿔 node 를 다시 띄움
 #                                         (.env 맨 끝에 compose.mock.yml 또는 compose.gemma3.yml 붙이기·떼기. gemma3 는 메모리 3072MB 확인)
+#   terminal-models <both|single> [--check]   term1: 업무 단말의 모델 목록을 바꾸고 단말 API로 확인
 #   audit-out                             gw: 봉인 저장소 dp/outbox 의 감사 묶음(age 암호문 + .sha256)을 run/dp-xfer/out 으로(PC 가 가져감)
 #   audit-in                              gw: PC 가 run/dp-xfer/in 에 둔 결과·해시 목록을 확인해 dp/inbox 로(core 가 30초 안에 반입)
 #   audit-status                          gw: outbox 묶음 수, inbox 대기·처리·거부 수
@@ -59,6 +60,28 @@ GEMMA_FILE=deploy/compose.gemma3.yml
 GEMMA_DIR=lab/models/hf/gemma-3-270m-it
 GEMMA_MIN_MB="${N2SF_GEMMA3_MIN_MB:-2800}"  # node VM 3072MB 의 커널 기준 총량(약 2.9GB)보다 조금 낮게
 compose_files() { sed -n 's/^COMPOSE_FILE=//p' .env | tail -1; }
+# 기존 사용자 덮어쓰기와 단일 모델 기본값은 보존한다.
+external_models() { sed -n 's/^N2SF_EXTERNAL_MODELS=//p' .env | tail -1; }
+terminal_models_match() {
+  $DC exec -T terminal_ui python3 -c '
+import httpx, sys
+with httpx.Client(transport=httpx.HTTPTransport(uds="/run/n2sf-ui/termui.sock")) as client:
+    data = client.get("http://127.0.0.1/api/info").raise_for_status().json()
+expected = {"gemma-3-270m-it", "gpt2"} if sys.argv[1] == "both" else set()
+sys.exit("external_models" not in data or set(data["external_models"]) != expected)
+' "$1"
+}
+set_models() {
+  local files="$1" models="$2" tmp
+  tmp=$(mktemp .env.models.XXXXXX) || return 1
+  if ! sed -e "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$files|" -e '/^N2SF_EXTERNAL_MODELS=/d' .env > "$tmp"; then rm -f "$tmp"; return 1; fi
+  if [ -n "$models" ]; then
+    if [ -n "$(tail -c 1 "$tmp")" ]; then printf '\n' >> "$tmp" || { rm -f "$tmp"; return 1; }; fi
+    printf 'N2SF_EXTERNAL_MODELS=%s\n' "$models" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  fi
+  if ! $DC --env-file "$tmp" config --quiet; then rm -f "$tmp"; return 1; fi
+  mv -f "$tmp" .env
+}
 # 이 VM(또는 모의 호스트 컨테이너)이 쓸 수 있는 메모리(MB): /proc/meminfo 와 cgroup 상한 가운데 작은 값.
 # N2SF_NODE_MEM_MB 를 주면 그 값(시험용)
 node_mem_mb() {
@@ -74,8 +97,9 @@ model_line() {
   local id m
   id=$($DC ps -q node 2>/dev/null | head -1)
   [ -n "$id" ] || { echo "  모델: node 컨테이너가 없다(PC 에서 up)"; return 1; }
-  m=$(docker exec "$id" python3 -c "import json,urllib.request as u; d=json.load(u.urlopen('http://127.0.0.1:8083/healthz', timeout=120)); print(d.get('model_id','?'), d.get('model_hash','')[:12])" 2>/dev/null)
+  m=$(docker exec "$id" python3 -c "import json,urllib.request as u; d=json.load(u.urlopen('http://127.0.0.1:8083/healthz', timeout=120)); print(d.get('model_id','?'), d.get('model_hash','')[:12], ','.join(d.get('loaded_models', [])))" 2>/dev/null)
   case "$m" in
+    gpt2*gemma-3-270m-it*) echo "  모델: $m (질문별 선택 · 기본 GPT-2)" ;;
     gpt2*) echo "  모델: $m (GPT-2 124M)" ;;
     gemma-3-270m-it*) echo "  모델: $m (Gemma 3 270M-it)" ;;
     "") echo "  모델: 확인 못 함"; return 1 ;;
@@ -249,6 +273,23 @@ for k, t in d.items():
     print(f"단말 화면 토큰({k}): 만료 {time.strftime('%H:%M', time.localtime(exp))}, 남은 {int((exp - time.time()) // 60)}분")
 PY
     echo "토큰 파일: run/ui/token.json (권한 $(stat -c '%a' run/ui/token.json), 그룹 $(stat -c '%G' run/ui/token.json))" ;;
+  terminal-models)
+    [ "$(role)" = term ] || { echo "업무 단말이 설치된 VM에서만 설정할 수 있습니다." >&2; exit 2; }
+    case "${1:-}" in both) models=gpt2,gemma3 ;; single) models="" ;; *) exit 2 ;; esac
+    services=$($DC config --services) || exit 1
+    if ! grep -qx terminal_ui <<< "$services"; then
+      [ -z "$models" ] && [ -z "$(external_models)" ] && exit 0
+      echo "업무 단말 화면을 먼저 배포하세요." >&2; exit 3
+    fi
+    if [ "${2:-}" = --check ]; then exit 0; fi
+    if [ "$models" != "$(external_models)" ]; then
+      set_models "$(compose_files)" "$models" || exit 1
+    elif terminal_models_match "$1" 2>/dev/null; then
+      exit 0
+    fi
+    $DC up -d --no-deps --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" terminal_ui || exit 1
+    terminal_models_match "$1" || { echo "업무 단말의 모델 목록이 설정과 다릅니다. 단말 배포 버전을 확인하세요." >&2; exit 1; }
+    ;;
   model)
     # 열쇠·이미지·가중치는 그대로 두고 .env 의 COMPOSE_FILE 맨 끝 덮어쓰기(compose.mock.yml 또는 compose.gemma3.yml)만 바꿔
     # node 만 다시 띄운다. 정책(승인 모델)은 PC 가 서명해 gw 에 넣는다(n2sf.ps1 model). 이 VM 에서는 정책을 바꾸지 않는다
@@ -256,8 +297,8 @@ PY
     want="${1:-status}"
     case "$want" in
       status) model_line; exit $? ;;
-      gpt2|gemma3|mock) ;;
-      *) echo "사용: model <status|gpt2|gemma3|mock> [--check]" >&2; exit 2 ;;
+      gpt2|gemma3|both|mock) ;;
+      *) echo "사용: model <status|gpt2|gemma3|both|mock> [--check]" >&2; exit 2 ;;
     esac
     cur=$(compose_files)
     case ":$cur:" in
@@ -265,10 +306,10 @@ PY
       *) echo "이 node 는 GPT-2·Gemma 3 묶음이 아니다(설정 model 을 gpt2 또는 gemma3 로 둔 build 의 묶음에서만 바꾼다)" >&2; exit 3 ;;
     esac
     [ -f "$MOCK_FILE" ] || { echo "$MOCK_FILE 이 없다(이 판의 묶음으로 push 를 다시 한다)" >&2; exit 3; }
-    if [ "$want" = gpt2 ] && [ ! -f lab/models/hf/gpt2/model.safetensors ]; then
+    if { [ "$want" = gpt2 ] || [ "$want" = both ]; } && [ ! -f lab/models/hf/gpt2/model.safetensors ]; then
       echo "GPT-2 가중치가 없다(lab/models/hf/gpt2). build 가 가중치를 받지 못한 묶음이다" >&2; exit 3
     fi
-    if [ "$want" = gemma3 ]; then
+    if [ "$want" = gemma3 ] || [ "$want" = both ]; then
       [ -f "$GEMMA_FILE" ] || { echo "$GEMMA_FILE 이 없다(이 판의 묶음으로 push 를 다시 한다)" >&2; exit 3; }
       if [ ! -f "$GEMMA_DIR/model.safetensors" ]; then
         echo "Gemma 3 가중치가 없다($GEMMA_DIR). Hugging Face 토큰이 있는 PC 에서 build 를 해야 node 묶음에 들어간다(deploy/README.md 'GPT-2 → Gemma 3 전환')" >&2; exit 3
@@ -282,17 +323,20 @@ PY
     new=$(printf '%s\n' "$cur" | tr ':' '\n' | grep -vxF -e "$MOCK_FILE" -e "$GEMMA_FILE" | paste -sd: -)
     [ "$want" = mock ] && new="$new:$MOCK_FILE"
     [ "$want" = gemma3 ] && new="$new:$GEMMA_FILE"
-    if [ "$new" != "$cur" ]; then
-      cp -p .env .env.before-model
-      sed "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$new|" .env.before-model > .env.tmp && mv -f .env.tmp .env
-      if ! $DC config --quiet; then mv -f .env.before-model .env; echo "compose 문법 오류. .env 를 되돌렸다" >&2; exit 1; fi
-      rm -f .env.before-model
+    models=""
+    [ "$want" = both ] && models=gpt2,gemma3
+    if [ "$new" != "$cur" ] || [ "$models" != "$(external_models)" ]; then
+      set_models "$new" "$models" || { echo "모델 설정을 바꾸지 못했습니다." >&2; exit 1; }
       echo "  COMPOSE_FILE=$new"
     fi
     echo "  node 를 다시 띄운다(모델 $want, 열쇠·이미지는 그대로)"
     $DC up -d --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" node 2>&1 | grep -vE '^\s*$' | sed 's/^/  /'
     rc=${PIPESTATUS[0]}
     model_line || rc=1
+    if [ "$want" = both ] && [ "$rc" = 0 ]; then
+      $DC exec -T node python3 -c "import json,urllib.request as u; d=json.load(u.urlopen('http://127.0.0.1:8083/healthz',timeout=30)); raise SystemExit(d.get('model_id') != 'gpt2' or set(d.get('loaded_models', [])) != {'gpt2','gemma-3-270m-it'})" \
+        || { echo "두 모델이 모두 준비되지 않았습니다. node 로그를 확인하세요." >&2; exit 1; }
+    fi
     exit "$rc" ;;
   audit-out)
     [ "$(role)" = gw ] || { echo "gw VM 에서만 쓴다" >&2; exit 2; }

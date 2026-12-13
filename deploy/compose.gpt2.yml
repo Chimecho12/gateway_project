@@ -6,6 +6,10 @@ services:
     image: n2sf-node:local
     environment:
       N2SF_MODEL_BACKEND: gpt2
+      N2SF_EXTERNAL_MODELS: "${N2SF_EXTERNAL_MODELS:-}"
+      # 1 vCPU 시연 VM에서 두 모델을 오갈 때 추론용 메모리가 누적되지 않도록 한다.
+      MALLOC_ARENA_MAX: "2"
+      MALLOC_TRIM_THRESHOLD_: "131072"
       N2SF_MODEL_DIR: /models/gpt2
       N2SF_MODEL_SWAP_DIR: /models/distilgpt2
       HF_HUB_OFFLINE: "1"

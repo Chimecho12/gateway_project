@@ -1,5 +1,5 @@
-// 관리 대시보드(IF-UI-02, FR-OPS-01). 관리망 전용. 판정 기록, 정책(승인 목록 읽기), 증적 내보내기(FR-LOG-07),
-// 조작 기록(FR-LOG-08), 단말 상태 목록(FR-ICN-01·02, D4), 사후 감사(DeepProve, 감사자 역할, D7)가 동작하고,
+// 관리 대시보드(IF-UI-02, FR-OPS-01). 관리망 전용. 판정 기록, 정책(승인 목록 읽기), 검증 자료 내보내기(FR-LOG-07),
+// 관리자 작업 기록(FR-LOG-08), 단말 상태 목록(FR-ICN-01·02, D4), 사후 감사(DeepProve, 감사자 역할, D7)가 동작하고,
 // 사용자·역할은 메뉴와 '12/7 뒤' 안내만 둔다.
 import { Shell, type NavItem } from "../../shared/components/Shell";
 import { TokenGate } from "../../shared/components/TokenGate";
@@ -16,9 +16,9 @@ import { VerdictsPage } from "./pages/VerdictsPage";
 export const NAV: NavItem[] = [
   { id: "verdicts", label: "판정 기록" },
   { id: "policy", label: "정책" },
-  { id: "export", label: "증적 내보내기" },
-  { id: "audit", label: "조작 기록" },
-  { id: "terminals", label: "단말" },
+  { id: "export", label: "검증 자료 내보내기" },
+  { id: "audit", label: "관리자 작업 기록" },
+  { id: "terminals", label: "단말 관리" },
   { id: "dp-audit", label: "사후 감사" },
   { id: "users", label: "사용자·역할", later: true },
 ];

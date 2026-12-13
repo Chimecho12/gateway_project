@@ -95,11 +95,14 @@ class NodeRuntime:
         accept_uncertified: bool = False,
         clock: Callable[[], float] = time.time,
         gen_meta: bool = False,
+        extra_engines: tuple[Engine, ...] = (),
     ) -> None:
         self.key = key
         self.rogue_key = SigningKey.generate(ROGUE_KID)
         self.precheck = precheck
         self.engine = engine
+        # 기본 엔진과 각 요청의 엔진을 분리한다. 요청이 노드 전체의 모델을 바꾸지 않는다.
+        self.engines = {item.model_id: item for item in (engine, *extra_engines)}
         self._swap_engine = swap_engine
         self.accept_uncertified = accept_uncertified
         self.clock = clock
@@ -114,11 +117,16 @@ class NodeRuntime:
         if not self.gen_meta or not hasattr(self.engine, "generate_meta"):
             self.determinism = {"checked": False}
             return self.determinism
-        outs = set()
-        for _ in range(max(2, runs)):
-            text, meta = self.engine.generate_meta([dict(m) for m in DETERMINISM_PROBE], None)
-            outs.add((text, tuple(meta.output_token_ids) if meta is not None else None))
-        ok = len(outs) == 1
+        ok = True
+        for engine in self.engines.values():
+            if not hasattr(engine, "generate_meta"):
+                ok = False
+                break
+            outs = set()
+            for _ in range(max(2, runs)):
+                text, meta = engine.generate_meta([dict(m) for m in DETERMINISM_PROBE], None)
+                outs.add((text, tuple(meta.output_token_ids) if meta is not None else None))
+            ok = ok and len(outs) == 1
         if not ok:
             self.gen_meta = False
         self.determinism = {"checked": True, "runs": max(2, runs), "ok": ok}
@@ -135,16 +143,16 @@ class NodeRuntime:
         return {"mode": self.mode, "modes": MODES, "accept_uncertified": self.accept_uncertified, "has_last_exchange": self.last is not None,
                 "gen_meta": self.gen_meta, "determinism": self.determinism}
 
-    def _infer(self, body: dict) -> tuple[str, str, dict | None]:
+    def _infer(self, body: dict, selected: Engine) -> tuple[str, str, dict | None]:
         """(응답 글, model_hash, n2sf_gen 또는 None). 모델 바꿔치기면 다른 가중치로 처리한다: model_swap 은 그 해시를 내고,
         model_swap_signed(은밀)는 승인된 엔진의 해시를 낸다. 본문이 출력 상한(max_tokens, 게이트웨이가 범위를 본 값)을 주면
         그 안에서 쓴다. 없으면 모델마다 기본(GPT-2 48, Gemma 3 64)."""
-        engine = self._swap_engine() if self.mode in SWAP_MODES else self.engine
+        engine = self._swap_engine() if self.mode in SWAP_MODES else selected
         if hasattr(engine, "generate_meta"):
             text, meta = engine.generate_meta(body["messages"], requested_tokens(body))
         else:  # 메타데이터를 모르는 엔진(시험 대역)
             text, meta = engine.generate(body["messages"], requested_tokens(body)), None
-        model_hash = self.engine.model_hash if self.mode == "model_swap_signed" else engine.model_hash
+        model_hash = selected.model_hash if self.mode == "model_swap_signed" else engine.model_hash
         return text, model_hash, (meta.to_dict() if (self.gen_meta and meta is not None) else None)
 
     def handle(self, cert: object, salt: object, body: object) -> tuple[int, dict]:
@@ -153,6 +161,8 @@ class NodeRuntime:
         if mode == "tamper_body" and isinstance(body, dict):
             body = tamper(body)
         if cert is None and self.accept_uncertified and isinstance(body, dict):
+            if "external_model" in body:
+                return 403, {"error": {"code": "N-DST"}}
             return 200, self._uncertified(body)
 
         if mode == "skip_precheck" and isinstance(body, dict):
@@ -167,25 +177,32 @@ class NodeRuntime:
         if not (isinstance(cert, dict) and isinstance(body, dict) and isinstance(salt, str)):
             return 403, {"error": {"code": "N-SIG"}}
 
+        selected = self.engine
+        if "external_model" in body:
+            model_id = body["external_model"]
+            if not isinstance(model_id, str) or model_id not in self.engines:
+                return 403, {"error": {"code": "N-DST"}}
+            selected = self.engines[model_id]
+
         if mode == "replay_verbatim" and self.last is not None and self.last.nonce:
             return 200, copy.deepcopy(self.last.payload)
         stale = self.last if (mode == "stale_replay" and self.last is not None and self.last.nonce) else None
         observed_cert = None
         if stale is not None:
-            response, model_hash = copy.deepcopy(stale.response), self.engine.model_hash
+            response, model_hash = copy.deepcopy(stale.response), selected.model_hash
         else:
             if mode == "normal":
                 observed_cert = transfer_probe.received(cert, body)
-            text, model_hash, gen = self._infer(body)
+            text, model_hash, gen = self._infer(body, selected)
             if mode == "poison_response":
                 text += POISON_SUFFIX
-            response = chat_response(text, self.engine.model_id)
+            response = chat_response(text, selected.model_id)
             if gen is not None:
                 response["n2sf_gen"] = gen  # 서명 전에 넣는다(response_digest 가 덮는다)
         key = self.rogue_key if mode == "foreign_key" else self.key
         processed_at = stale.processed_at if stale else int(self.clock())
         evidence = build_evidence(
-            key, cert=cert, salt_hex=salt, body=body, response=response, model_id=self.engine.model_id, model_hash=model_hash,
+            key, cert=cert, salt_hex=salt, body=body, response=response, model_id=selected.model_id, model_hash=model_hash,
             clock=self.clock, nonce=stale.nonce if stale else None, processed_at=processed_at,
         )
         payload = attach(response, evidence)
@@ -202,7 +219,7 @@ class NodeRuntime:
         """경로 ②: 확인서·증거가 없으므로 어떤 훅도 게이트웨이가 알아챌 수 없다."""
         if self.mode in ("stale_replay", "replay_verbatim") and self.last is not None:
             return copy.deepcopy(self.last.response)
-        text, _, _ = self._infer(body)
+        text, _, _ = self._infer(body, self.engine)
         response = chat_response(text, self.engine.model_id)
         if self.mode == "swap_response":
             response["choices"][0]["message"]["content"] += " (노드가 바꾼 내용)"

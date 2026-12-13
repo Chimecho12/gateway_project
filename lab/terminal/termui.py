@@ -55,6 +55,7 @@ from backend.common import http as safe_http
 from backend.common import transfer_probe
 from backend.common.attachments import MAX_REGISTERED_DOCS as MAX_DOCS
 from backend.common.codes import explain
+from backend.common.model_choice import configured_models
 from backend.common.service import make_app
 from backend.common.webui import StaticUI, default_root
 from lab import config
@@ -76,8 +77,8 @@ DECLARES = {"O": "O", "S": "S", "C": "C", "none": None}
 TRANSPORTS = ("ohttp", "ohttp-only", "plain")
 OHTTP = ("ohttp", "ohttp-only")
 STOP_RESULTS = ("block", "hold", "error")
-TOKEN_MESSAGE = "토큰 없음·만료, PC 에서 다시 넣으세요"
-LOGIN_MESSAGE = "로그인하지 않았거나 로그인이 만료됐다. 계정으로 다시 로그인한다"
+TOKEN_MESSAGE = "인증 정보가 없거나 만료되었습니다. 관리 PC에서 갱신하세요."
+LOGIN_MESSAGE = "계속하려면 다시 로그인하세요."
 
 # 시연용 자료의 표시 제목과 표지 등급(lab/datasets/registry_source.json 과 같은 값). 자료에 붙은 표지를 보이고 그대로 신고할 뿐이며,
 # 등급 판정은 게이트웨이(등록부)와 dlp-svc 가 한다. 표에 없는 자료는 제목 없이 ID 와 '표지 없음'으로 보인다.
@@ -220,6 +221,7 @@ class Question:
     transport: str
     template: str | None = None
     slots: tuple[tuple[str, str], ...] = ()
+    external_model: str | None = None
 
 
 def parse_question(raw: bytes, known_docs: set[str]) -> Question:
@@ -227,51 +229,54 @@ def parse_question(raw: bytes, known_docs: set[str]) -> Question:
     try:
         data = json.loads(raw)
     except (ValueError, UnicodeDecodeError) as exc:
-        raise BadInput("bad_json", "JSON 본문이 아니다") from exc
+        raise BadInput("bad_json", "요청 내용을 읽을 수 없습니다.") from exc
     if not isinstance(data, dict):
-        raise BadInput("bad_json", "JSON 객체가 아니다")
+        raise BadInput("bad_json", "요청 형식을 확인하세요.")
     text = data.get("text")
     if not isinstance(text, str) or not text.strip():
-        raise BadInput("empty_text", "질문을 입력한다")
+        raise BadInput("empty_text", "질문을 입력하세요.")
     if len(text) > MAX_TEXT:
-        raise BadInput("too_long", f"질문은 {MAX_TEXT}자까지다")
+        raise BadInput("too_long", f"질문은 {MAX_TEXT}자까지 입력할 수 있습니다.")
     if "\x00" in text:
-        raise BadInput("bad_text", "질문에 쓸 수 없는 문자가 있다")
+        raise BadInput("bad_text", "질문에 사용할 수 없는 문자가 포함되어 있습니다.")
     docs = data.get("docs", [])
     if not isinstance(docs, list) or not all(isinstance(d, str) for d in docs):
-        raise BadInput("bad_docs", "자료 목록 형식이 아니다")
+        raise BadInput("bad_docs", "첨부 목록을 확인하세요.")
     if len(docs) > MAX_DOCS or len(set(docs)) != len(docs):
-        raise BadInput("bad_docs", f"자료는 서로 다른 것으로 {MAX_DOCS}개까지다")
+        raise BadInput("bad_docs", f"같은 자료를 중복해서 첨부할 수 없습니다. 최대 {MAX_DOCS}개까지 선택하세요.")
     if any(d not in known_docs for d in docs):
-        raise BadInput("unknown_doc", "업무 단말에 없는 자료다")
+        raise BadInput("unknown_doc", "선택한 자료를 찾을 수 없습니다. 등록 목록을 다시 확인하세요.")
     declare = data.get("declare", "O")
     if declare not in DECLARES:
-        raise BadInput("bad_declare", "등급 선언은 O, S, C, none 중 하나다")
+        raise BadInput("bad_declare", "신고 등급은 O, S, C 또는 미지정 중에서 선택하세요.")
     model = data.get("model", config.EXT_MODEL)
     if model not in (d["model"] for d in DESTINATIONS):
-        raise BadInput("bad_model", "모르는 목적지다")
+        raise BadInput("bad_model", "목적지를 다시 선택하세요.")
     transport = data.get("transport", "ohttp")
     if transport not in TRANSPORTS:
-        raise BadInput("bad_transport", "모르는 전송 경로다")
+        raise BadInput("bad_transport", "전송 경로를 다시 선택하세요.")
+    selected = data.get("external_model")
+    if "external_model" in data and (model != config.EXT_MODEL or transport != "ohttp" or selected not in configured_models()):
+        raise BadInput("bad_external_model", "이 경로에서 선택할 수 없는 모델입니다.")
     template = data.get("template")
     if template in (None, "auto"):
         template = None
     elif template not in TEMPLATES:
-        raise BadInput("bad_template", "모르는 템플릿이다")
+        raise BadInput("bad_template", "템플릿을 다시 선택하세요.")
     slots: dict = data.get("slots") or {}
     if not isinstance(slots, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in slots.items()):
-        raise BadInput("bad_slots", "칸 값 형식이 아니다")
+        raise BadInput("bad_slots", "템플릿 항목을 확인하세요.")
     if template is not None:
         spec = TEMPLATES[template]
         if spec["docs"] == "none" and docs:
-            raise BadInput("template_docs", "이 템플릿은 자료를 붙이지 않는다")
+            raise BadInput("template_docs", "첨부를 해제하거나 다른 템플릿을 선택하세요.")
         if spec["docs"] == "required" and not docs:
-            raise BadInput("template_docs", "이 템플릿은 자료를 하나 이상 고른다")
+            raise BadInput("template_docs", "이 템플릿에는 자료가 한 개 이상 필요합니다.")
         if set(slots) != set(spec["slots"]) or any(slots[k] not in spec["slots"][k] for k in slots):
-            raise BadInput("bad_slots", "템플릿 칸 값은 정해진 것 중에서 고른다")
+            raise BadInput("bad_slots", "각 항목의 목록에서 값을 선택하세요.")
     elif slots:
-        raise BadInput("bad_slots", "칸 값은 템플릿을 고를 때만 쓴다")
-    return Question(text, tuple(docs), DECLARES[declare], model, transport, template, tuple(sorted(slots.items())))
+        raise BadInput("bad_slots", "세부 항목을 지정하려면 먼저 템플릿을 선택하세요.")
+    return Question(text, tuple(docs), DECLARES[declare], model, transport, template, tuple(sorted(slots.items())), selected)
 
 
 def mask(value: str | None, head: int = 4) -> str | None:
@@ -287,13 +292,22 @@ def short_ref(ref: str | None) -> str | None:
     return f"{ref[:12]}…" if isinstance(ref, str) and len(ref) > 12 else ref
 
 
-def terminal_documents() -> list[str]:
-    """단말 상태 폴더의 자료 ID 목록만 본다(본문은 질문을 만들 때 Terminal 이 읽는다)."""
+def document_paths() -> dict[str, Path]:
+    """단말에 배포된 일반 파일만 사용한다. 사용자 입력으로 경로를 만들지 않는다."""
     folder = config.STATE_DIR / "documents"
     try:
-        return [p.stem for p in sorted(folder.glob("*.txt"))]
+        return {p.stem: p for p in sorted(folder.glob("*.txt")) if not p.is_symlink() and p.is_file()}
     except OSError:
-        return []
+        return {}
+
+
+def terminal_documents() -> list[str]:
+    return list(document_paths())
+
+
+def document_info(doc_id: str) -> dict:
+    title, grade = DOC_LABELS.get(doc_id, (doc_id, None))
+    return {"doc_id": doc_id, "title": title, "grade": grade}
 
 
 def answer_view(reply, elapsed_ms: float) -> dict:
@@ -356,6 +370,8 @@ def send_question(q: Question, token: str, experimenter: bool) -> dict:
         t = Terminal(experimenter=experimenter, token=token)
         body = t.question(q.text, q.docs, q.declare, q.model, doc_grades={d: g for d, (_, g) in DOC_LABELS.items()},
                           template=q.template, slots=dict(q.slots))
+        if q.external_model:
+            body["external_model"] = q.external_model
         tx = transfer_probe.sent(t, q, body)
         reply = t.send(body, transport=q.transport)
         transfer_probe.returned(tx, reply)
@@ -386,7 +402,7 @@ limiter = login.LoginLimiter()
 def _json_only(request: Request) -> JSONResponse | None:
     types = request.headers.getlist("content-type")
     if len(types) != 1 or types[0].split(";", 1)[0].strip().lower() != "application/json":
-        return _err(415, "unsupported_media_type", "Content-Type은 application/json이어야 한다")
+        return _err(415, "unsupported_media_type", "요청 형식을 확인하세요. JSON만 지원합니다.")
     return None
 
 
@@ -406,13 +422,13 @@ def parse_login(raw: bytes) -> tuple[str, str]:
     try:
         data = json.loads(raw)
     except (ValueError, UnicodeDecodeError) as exc:
-        raise BadInput("bad_json", "JSON 본문이 아니다") from exc
+        raise BadInput("bad_json", "요청 내용을 읽을 수 없습니다.") from exc
     account = data.get("account") if isinstance(data, dict) else None
     password = data.get("password") if isinstance(data, dict) else None
     if not isinstance(account, str) or not account or len(account) > login.MAX_ACCOUNT_CHARS:
-        raise BadInput("bad_account", "계정을 입력한다")
+        raise BadInput("bad_account", "계정을 입력하세요.")
     if not isinstance(password, str) or not password or len(password) > login.MAX_PASSWORD_CHARS:
-        raise BadInput("bad_password", "비밀번호를 입력한다")
+        raise BadInput("bad_password", "비밀번호를 입력하세요.")
     return account, password
 
 
@@ -434,13 +450,35 @@ async def info(request: Request):
         "templates": [{"id": tid, "title": t["title"], "docs": t["docs"], "slots": [{"name": k, "values": list(v)} for k, v in t["slots"].items()]}
                       for tid, t in TEMPLATES.items()],
         "destinations": list(DESTINATIONS),
-        "documents": [{"doc_id": d, "title": DOC_LABELS.get(d, (d, ""))[0], "grade": DOC_LABELS[d][1] if d in DOC_LABELS else None}
-                      for d in terminal_documents()],
+        "external_models": configured_models(),
+        "documents": [document_info(d) for d in terminal_documents()],
         "declares": list(DECLARES),
         "transports": list(TRANSPORT_LABELS),
         "model_display": True,  # 게이트웨이가 반입 검증을 통과한 응답의 모델 ID 를 돌려준다(core 의 n2sf.model_id)
         "limits": {"text_chars": MAX_TEXT, "docs": MAX_DOCS},
     }
+
+
+@app.post("/api/document")
+async def preview_document(request: Request):
+    """로그인한 단말에서만 등록 자료를 읽는다. URL, 캐시, 관제 이벤트에 본문을 남기지 않는다."""
+    if (bad := _json_only(request)) is not None:
+        return bad
+    if await run_in_threadpool(_session, request) is None:
+        return _err(401, "login_required", LOGIN_MESSAGE)
+    try:
+        data = await request.json()
+    except (ValueError, UnicodeError):
+        return _err(400, "bad_json", "자료 번호를 확인하세요.")
+    doc_id = data.get("doc_id") if isinstance(data, dict) else None
+    ref = document_paths().get(doc_id) if isinstance(doc_id, str) else None
+    if ref is None:
+        return _err(404, "unknown_doc", "등록된 자료가 없습니다.")
+    try:
+        text = await run_in_threadpool(ref.read_text, encoding="utf-8")
+    except (OSError, UnicodeError):
+        return _err(404, "unavailable", "자료를 읽을 수 없습니다.")
+    return JSONResponse({**document_info(doc_id), "text": text}, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/login")
@@ -453,7 +491,7 @@ async def do_login(request: Request):
     except BadInput as exc:
         return _err(400, exc.code, exc.message)
     if limiter.blocked():
-        return _err(429, "login_locked", "로그인 실패가 많아 1분 동안 로그인을 받지 않는다. 1분 뒤 다시 한다")
+        return _err(429, "login_locked", "로그인 시도 횟수를 초과했습니다. 1분 후 다시 시도하세요.")
     try:
         grant = await run_in_threadpool(sessions.provider.login, account, password)
     except login.LoginError as exc:
@@ -493,12 +531,12 @@ async def ask(request: Request):
     if session is None:
         return _err(401, "login_required", LOGIN_MESSAGE)
     if _slots.locked():
-        return _err(429, "busy", "앞 질문을 처리하는 중이다. 잠시 뒤 다시 보낸다")
+        return _err(429, "busy", "처리 중인 요청이 많습니다. 잠시 후 다시 시도하세요.")
     async with _slots:
         try:
             return await run_in_threadpool(send_question, q, session.grant.access, session.view()["experimenter"])
         except GatewayError as exc:
-            return _err(502, str(exc), "게이트웨이에 닿지 않거나 응답을 읽지 못했다. 질문은 어디에도 보내지 않았다")
+            return _err(502, str(exc), "게이트웨이 응답을 확인할 수 없습니다. 다시 보내기 전에 관제 기록을 확인하세요.")
 
 
 @app.get("/")

@@ -16,8 +16,8 @@ import { useApi } from "../../../shared/useApi";
 
 const RULE_STATE: Record<string, { tone: string; label: string }> = {
   idle: { tone: "ok", label: "대기" },
-  triggered: { tone: "bad", label: "발화" },
-  not_implemented: { tone: "idle", label: "미구현" },
+  triggered: { tone: "bad", label: "규칙 작동" },
+  not_implemented: { tone: "idle", label: "현재 지원하지 않음" },
 };
 const KIND: Record<string, string> = {
   block: "차단",
@@ -47,7 +47,7 @@ const HISTORY_KIND: Record<string, string> = {
   suspend: "정지(수동)",
   request_resume: "재개 요청",
   approve: "승인",
-  approve_rejected: "승인 거부(GOV-POL-01)",
+  approve_rejected: "승인 거부",
   reject: "거절",
 };
 
@@ -86,7 +86,7 @@ export function RiskPage() {
   const approvals = useApi<ApprovalsView>(token ? "/v1/approvals" : null, 3000);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const [reason, setReason] = useState("노드 정상화 확인");
+  const [reason, setReason] = useState("");
   const [draftReason, setDraftReason] = useState("경로 관제 제안 검토");
 
   const act = async (label: string, path: string, body?: unknown) => {
@@ -110,7 +110,7 @@ export function RiskPage() {
 
   return (
     <>
-      <PageHead title="위험·통제" right={<Refresh onClick={rules.reload} updatedAt={rules.updatedAt} loading={rules.loading} />} />
+      <PageHead title="위험과 대응" right={<Refresh onClick={rules.reload} updatedAt={rules.updatedAt} loading={rules.loading} />} />
       {message ? (
         message.ok ? (
           <div className="banner banner-later" role="status">
@@ -128,16 +128,16 @@ export function RiskPage() {
         ) : (
           <>
             <p className="small">
-              정지는 자동(닫는 방향)이고 재개는 사람이 한다. 재개 요청을 쓴 계정과 다른 관리자가 승인해야 하며, 승인하면 control 이 정책 서명 키로 상태를 서명해 기록한다(GOV-POL-01·03).
+              자동 정지된 목적지를 재개하려면 요청자와 다른 관리자가 승인해야 합니다. 승인 후 관리 서비스가 정책 서명 키로 상태를 서명해 기록합니다.
             </p>
             {suspended.length ? (
               <div className="row">
                 <label className="field">
                   재개 사유
-                  <input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={120} />
+                  <input placeholder="재개 사유를 입력하세요" value={reason} onChange={(e) => setReason(e.target.value)} maxLength={120} />
                 </label>
                 {suspended.map(([dest]) => (
-                  <button key={dest} type="button" className="btn" disabled={busy} onClick={() => void act(`${dest} 재개 요청`, `/v1/destinations/${encodeURIComponent(dest)}/resume`, { reason })}>
+                  <button key={dest} type="button" className="btn" disabled={busy || !reason.trim()} onClick={() => void act(`${dest} 재개 요청`, `/v1/destinations/${encodeURIComponent(dest)}/resume`, { reason })}>
                     {dest} 재개 요청 작성
                   </button>
                 ))}
@@ -192,7 +192,7 @@ export function RiskPage() {
                 { key: "t", header: "조건", render: (x) => <span className="small">{x.trigger}</span> },
                 { key: "a", header: "동작", render: (x) => <span className="small">{x.action}</span> },
                 { key: "s", header: "상태", render: (x) => <span className={`badge tone-${RULE_STATE[x.state]?.tone ?? "idle"}`}>{RULE_STATE[x.state]?.label ?? x.state}</span> },
-                { key: "h", header: "발화", render: (x) => x.hits },
+                { key: "h", header: "규칙 작동", render: (x) => x.hits },
                 { key: "c", header: "마지막 코드", render: (x) => (x.last_code ? <CodeBadge code={x.last_code} /> : "-") },
                 { key: "d", header: "목적지", render: (x) => x.last_dest_id ?? "-" },
                 { key: "pv", header: "정책 판", render: (x) => <span className="small mono">{x.last_policy_version ?? "-"}</span> },
@@ -203,10 +203,9 @@ export function RiskPage() {
       </div>
       <div className="grid-2">
         <div className="card">
-          <h2>제안 통제(여는 방향·정책 변경, 자동 적용 없음)</h2>
+          <h2>정책 변경 제안</h2>
           <p className="small">
-            제안은 적용되지 않는다. 정책 묶음을 바꾸는 제안(핀 갱신·릴레이 전환·목적지 보류)은 &lsquo;초안으로 불러오기&rsquo; 로 control 정책 초안만 만들고, 다른 관리자가
-            관리 대시보드에서 승인한 뒤 관리 PC 가 서명해야 운영 중 판이 된다(GOV-POL-03).
+            핀 갱신, 릴레이 전환, 목적지 보류는 초안에 반영할 수 있습니다. 다른 관리자가 승인한 뒤 관리 PC에서 서명해야 적용됩니다.
           </p>
           {token ? (
             <label className="field">

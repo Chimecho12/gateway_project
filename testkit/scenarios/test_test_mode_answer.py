@@ -205,6 +205,35 @@ def test_unreachable_ollama_falls_back_to_the_mock_answerer_over_http():
         rt.close()
 
 
+def test_external_model_choice_over_http_is_per_request_and_preserves_internal_routing(ollama):
+    ollama.tags = [*TAGS, {"name": "gpt2:latest", "digest": "c" * 64}]
+    link = ModelLink(url=ollama.url, ext_model="gemma3:270m", int_model="gemma3:1b", mode="auto")
+    srv, rt = tm.create_server(port=0, seed=False, model_link=link)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+
+    def submit(**fields):
+        body = json.dumps({"grade": "O", "requested": "ext", "prompt": "공개 안내문 요약", **fields}).encode()
+        request = urllib.request.Request(base + "/test/submit", data=body, headers={"Content-Type": "application/json"})
+        return json.loads(urllib.request.urlopen(request, timeout=10).read())
+
+    try:
+        assert submit(external_model="gpt2")["model_answer"]["model"] == "gpt2:latest"
+        assert submit(external_model="gemma-3-270m-it")["model_answer"]["model"] == "gemma3:270m"
+        assert submit(grade="S", external_model="gpt2")["model_answer"]["model"] == "gemma3:1b"
+        assert submit()["model_answer"]["model"] == "gemma3:270m"
+        assert [c["model"] for c in ollama.chats] == ["gpt2:latest", "gemma3:270m", "gemma3:1b", "gemma3:270m"]
+        for invalid in ({"requested": "int", "external_model": "gpt2"}, {"external_model": "other"}):
+            with pytest.raises(urllib.error.HTTPError) as exc:
+                submit(**invalid)
+            assert exc.value.code == 400
+        assert len(ollama.chats) == 4
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        rt.close()
+
+
 def test_configured_model_name_wins_and_missing_one_falls_back(ollama):
     link = ModelLink(url=ollama.url, ext_model="gemma3:1b", int_model="llama9", mode="auto")
     assert link.pick("ext-ai")["name"] == "gemma3:1b"

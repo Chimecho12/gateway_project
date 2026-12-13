@@ -13,7 +13,7 @@ export function TokenGate({ app, allowAnonymous = false, children }: { app: stri
     e.preventDefault();
     const t = draft.trim().replace(/^Bearer\s+/i, "");
     if (!looksLikeJwt(t)) {
-      setError("토큰 형식(JWT 세 부분)이 아니다.");
+      setError("토큰 형식을 확인해 주세요. JWT는 마침표로 구분된 세 부분으로 구성됩니다.");
       return;
     }
     setToken(t);
@@ -21,10 +21,10 @@ export function TokenGate({ app, allowAnonymous = false, children }: { app: stri
   return (
     <main className="login">
       <div className="card">
-        <h2>{app}: 관리자 토큰</h2>
+        <h2>{app} 로그인</h2>
         <form onSubmit={submit}>
           <label className="field" htmlFor="token">
-            액세스 토큰(Bearer)
+            관리자 액세스 토큰
           </label>
           <textarea id="token" value={draft} onChange={(e) => setDraft(e.target.value)} autoComplete="off" spellCheck={false} />
           {error ? <p role="alert" className="small" style={{ color: "var(--c-bad)" }}>{error}</p> : null}
@@ -39,15 +39,15 @@ export function TokenGate({ app, allowAnonymous = false, children }: { app: stri
             ) : null}
           </div>
         </form>
-        <h3>토큰 받기</h3>
+        <details><summary>관리자 토큰 발급 방법</summary>
         <ul className="small">
           <li>
             로컬 시험 발급자: <code>python -m lab.tools.issuer token --sub admin-001 --role n2sf-admin --ttl 3600</code>
           </li>
           <li>
-            Keycloak(--profile iam): realm n2sf 의 관리자 계정(lab-admin)으로 받은 액세스 토큰. 승인은 재개 요청 작성자와 다른 관리자 토큰으로 한다(GOV-POL-01).
+            Keycloak에서는 n2sf 영역의 관리자 계정으로 토큰을 발급받으세요. 재개 요청은 다른 관리자가 승인해야 합니다.
           </li>
-        </ul>
+        </ul></details>
       </div>
     </main>
   );

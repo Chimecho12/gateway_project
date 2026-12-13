@@ -3,14 +3,14 @@
 // 분할 시연 좌측의 업무 단말(테스트 모드 /termui/)이 질의를 마치면 요청 ID 만 알린다.
 //   단말 → 앱  {type:"n2sf-termui:analysis", req}   (앱이 hello 에 features:["analysis"] 를 주었을 때만, doc_viewer.js 가 답한다)
 // 앱은 그 단말 출처(테스트 모드 서버)의 GET /test/analysis?req= 를 읽어 그린다:
-//   오간 경로(바이트·시간) · 질의와 모델 응답 · 실시간 검증식(SHA-256 · Ed25519 · AES-128-GCM) · 변조 위치(diff) · DeepProve 대조(모의).
+//   오간 경로(바이트·시간) · 질의와 모델 응답 · 요청별 검증식(SHA-256 · Ed25519 · AES-128-GCM) · 응답 내용의 차이(diff) · DeepProve 대조(모의).
 // VM 모드는 vm_analysis.js가 같은 요청의 단말 표시값과 실제 관제 판정을 결합한다.
 // 분석 데이터는 신뢰하지 않는다: 모든 글은 textContent 로만 넣고 길이를 자른다.
 (() => {
   "use strict";
   const FRAME_ORIGIN = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
   const LIM = 20000;
-  const STEP_KO = { present: "증거 존재·형식", key: "승인 키 서명", model: "승인 모델", binding: "확인서·본문 결속", fresh: "nonce·만료", hash: "응답 해시" };
+  const STEP_KO = { present: "증거 존재·형식", key: "승인 키 서명", model: "승인 모델", binding: "확인서와 본문 일치", fresh: "중복·만료 확인", hash: "응답 해시" };
   const OUTCOME_KO = { sampled: "표본 선정", forced: "표본 강제(시연)", excluded: "대상 아님", capped: "일 상한", none: "대상 아님" };
   const REASON_KO = { not_registered: "미등록 모델", no_response: "받은 응답 없음", no_gen_meta: "생성 메타데이터 없음" };
   const BACKEND_KO = { ollama: "Ollama", mock: "모의 응답" };
@@ -149,9 +149,9 @@
     if (d.vm && d.received == null) {
       a.append(el("div", "ia-empty", d.stopped_at ? "응답 전달 중단 · " + str(d.stopped_at, 60) : "단말에 전달된 응답 없음"));
     } else if (!m && !d.vm) {
-      a.append(el("div", "ia-empty", "AI 경로에 닿지 않음 · " + str(d.stopped_at || "-", 20) + " 단계 차단"));
+      a.append(el("div", "ia-empty", "AI 전송 전 차단 · " + str(d.stopped_at || "-", 20) + " 단계 차단"));
     } else if (d.received == null) {
-      a.append(el("div", "ia-empty bad", "캡슐을 열지 못함 · 전달 안 됨"));
+      a.append(el("div", "ia-empty bad", "응답을 복호화하지 못해 전달하지 않았습니다."));
     } else {
       const pre = el("pre", "ia-text" + (d.delivered ? "" : " cut"));
       const t = str(d.received, 8000);
@@ -173,19 +173,19 @@
     if (d.vm) return renderVmVerify(d);
     const ev = d.evidence;
     if (!ev) return null;
-    const s = section("실시간 검증", d.route === "ext-ai" ? "OHTTP · 처리 증거" : "내부 mTLS · 처리 증거");
+    const s = section("요청별 검증", d.route === "ext-ai" ? "OHTTP · 처리 증거" : "내부 mTLS · 처리 증거");
     const tbl = el("table", "ia-eq");
-    eqRow(tbl, "h_req", "SHA-256(모델 입력)", hx(ev.h_req), ev.message && ev.message.req_sha256 === ev.h_req);
+    eqRow(tbl, "h_req", "모델 입력과 서명된 입력 해시 대조", hx(ev.h_req), ev.message && ev.message.req_sha256 === ev.h_req);
     const cap = d.capsule;
     if (cap) {
-      eqRow(tbl, "c", "AES-128-GCM.Seal(k, n, y)", num(cap.len) + " B · tag " + hx(cap.tag, 12, 4), true);
-      eqRow(tbl, "Open", "AES-128-GCM.Open(k, n, c′)", cap.open_recv ? "y" : "⊥ 태그 검증 실패", cap.open_recv);
+      eqRow(tbl, "c", "응답 암호화 (AES-128-GCM)", num(cap.len) + " B · tag " + hx(cap.tag, 12, 4), true);
+      eqRow(tbl, "Open", "응답 복호화", cap.open_recv ? "통과" : "태그 검증 실패", cap.open_recv);
     }
-    eqRow(tbl, "h_node", "SHA-256(노드 출력) = m.res_sha256", hx(ev.h_signed), true);
-    eqRow(tbl, "σ", "Ed25519.Sign(sk_" + str(ev.node_kid, 30) + ", m)", hx(ev.sig, 16, 8), true);
-    eqRow(tbl, "Verify", "Ed25519.Verify(pk, m, σ)", ev.sig_ok == null ? "-" : ev.sig_ok ? "1" : "0", ev.sig_ok);
-    eqRow(tbl, "h_recv", "SHA-256(받은 응답)", ev.h_received ? hx(ev.h_received) : "-", ev.h_received ? true : null);
-    eqRow(tbl, "6단계", "h_recv ≟ m.res_sha256", ev.hash_match == null ? "-" : ev.hash_match ? "일치" : "불일치", ev.hash_match);
+    eqRow(tbl, "h_node", "서명된 출력의 해시", hx(ev.h_signed), true);
+    eqRow(tbl, "σ", "노드 서명 · " + str(ev.node_kid, 30), hx(ev.sig, 16, 8), true);
+    eqRow(tbl, "Verify", "처리 노드 서명 검증 (Ed25519)", ev.sig_ok == null ? "확인 안 함" : ev.sig_ok ? "통과" : "실패", ev.sig_ok);
+    eqRow(tbl, "h_recv", "수신한 응답의 해시", ev.h_received ? hx(ev.h_received) : "-", ev.h_received ? true : null);
+    eqRow(tbl, "6단계", "서명된 출력과 받은 응답의 해시 대조", ev.hash_match == null ? "-" : ev.hash_match ? "일치" : "불일치", ev.hash_match);
     s.append(tbl);
     const steps = el("div", "ia-steps");
     (Array.isArray(ev.steps) ? ev.steps : []).slice(0, 6).forEach((st, i) => {
@@ -218,7 +218,7 @@
   // The VM exposes verification outcomes, not signing material or per-request audit proofs.
   function renderVmVerify(d) {
     const v = d.integrity;
-    const s = section("실시간 검증", v ? (v.channel === "ohttp" ? "OHTTP" : "내부 mTLS") + " · VM 실측" : "VM 판정");
+    const s = section("요청별 검증", v ? (v.channel === "ohttp" ? "OHTTP" : "내부 mTLS") + " · VM 실측" : "VM 판정");
     if (!v) {
       s.append(el("div", "ia-empty", d.stopped_at ? "검증 전 중단 · " + str(d.stopped_at, 60) : "처리 증거 관측 없음"));
       return s;
@@ -251,7 +251,7 @@
 
   function renderVmAudit(d) {
     const dp = d.audit || {};
-    const s = section("DeepProve 사후 감사", "VM 전체 집계");
+    const s = section("사후 표본 감사 · DeepProve", "VM 전체 집계");
     const tbl = el("table", "ia-eq");
     const count = n => Number.isInteger(n) ? num(n) + "건" : "미관측";
     eqRow(tbl, "감사", "실행 설정", dp.available !== true ? "정보 없음" : dp.enabled ? "활성" : "비활성", null);
@@ -269,7 +269,7 @@
     const ins = ops.filter((o) => o[0] === "ins").length;
     const del = ops.filter((o) => o[0] === "del").length;
     const k = d.deepprove && d.deepprove.compare ? d.deepprove.compare.first_mismatch : null;
-    const s = section("변조 위치", "삽입 " + ins + " · 삭제 " + del + (k != null ? " · 첫 불일치 " + num(k) + "자" : ""));
+    const s = section("응답 내용의 차이", "삽입 " + ins + " · 삭제 " + del + (k != null ? " · 첫 불일치 " + num(k) + "자" : ""));
     s.classList.add("ia-full");
     const legend = el("div", "ia-legend");
     legend.append(el("span", "ia-l del", "노드 출력(서명됨)에만 있음"), el("span", "ia-l ins", "받은 응답에만 있음"));
@@ -283,23 +283,23 @@
     if (d.vm) return renderVmAudit(d);
     const dp = d.deepprove;
     if (!dp) return null;
-    const s = section("DeepProve 사후 감사", "모의 · 신뢰 모드 " + str(dp.trust_mode || "L", 2));
+    const s = section("사후 표본 감사 · DeepProve", "모의 · 신뢰 모드 " + str(dp.trust_mode || "L", 2));
     const tbl = el("table", "ia-eq");
     const sampled = dp.outcome === "sampled" || dp.outcome === "forced";
     eqRow(tbl, "표본", str(dp.dp_reg_id || "-", 40), (OUTCOME_KO[dp.outcome] || str(dp.outcome, 20)) + (dp.reason ? " · " + (REASON_KO[dp.reason] || str(dp.reason, 30)) : ""), sampled ? true : null);
-    eqRow(tbl, "C_M", "모델 다짐값", hx(dp.c_model), sampled ? true : null);
+    eqRow(tbl, "C_M", "모델 커밋먼트", hx(dp.c_model), sampled ? true : null);
     eqRow(tbl, "C_x", "SHA-256(입력 x)", hx(dp.c_in), sampled ? true : null);
     eqRow(tbl, "C_y", "SHA-256(증명 출력 y)", hx(dp.c_out), sampled ? true : null);
     if (sampled) {
       const pending = dp.verify === "pending";
-      eqRow(tbl, "π", "Verify(vk, C_M, C_x, C_y, π)", pending ? "증명 중" : "1", pending ? null : true);
+      eqRow(tbl, "π", "모의 증명", pending ? "결과 대기" : "완료", pending ? null : true);
     }
     const c = dp.compare;
     if (c) {
       eqRow(tbl, "대조", "y ≟ ŷ (받은 응답)", c.equal ? "일치 · " + num(c.proven_chars) + "자" : "첫 불일치 " + num(c.first_mismatch) + "자 · SHA-256(ŷ) " + hx(dp.c_recv, 10, 4), c.equal);
     }
     eqRow(tbl, "결과", "코드", sampled ? (dp.code ? str(dp.code, 10) + (c && !c.equal ? " · 받은 응답 불일치" : "") : "대기") : "-", sampled ? (dp.code ? (c ? c.equal : true) : null) : null);
-    eqRow(tbl, "학습", "학습 사용 여부", "범위 밖", null);
+    eqRow(tbl, "학습", "학습 사용 여부", "이 검사로는 확인할 수 없습니다.", null);
     s.append(tbl);
     return s;
   }

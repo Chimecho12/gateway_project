@@ -27,5 +27,5 @@ export function approvedModelsOf(policyVersion: string | null | undefined): stri
   const names: string[] = [];
   if (parts.includes("gpt2")) names.push(modelLabel("gpt2"));
   if (parts.includes("gemma3")) names.push(modelLabel("gemma-3-270m-it"));
-  return names.length > 1 ? `${names.join("·")}(바꾸는 중)` : names[0] ?? "모의 모델";
+  return names.length > 1 ? names.join(" · ") : names[0] ?? "모의 모델";
 }

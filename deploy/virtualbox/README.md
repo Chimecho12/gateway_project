@@ -92,7 +92,7 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 | `wait <suspended\|active> [목적지]` | control 에서 목적지 상태가 바뀔 때까지 최대 60초 | 종료 1 |
 | `resume [목적지]` | 관리자 A(작성자) 재개 요청 → 관리자 B(다른 계정) 승인(control API, 토큰은 메모리에만). 화면이 기본이고 이것은 예비 | |
 | `reset` | 공격 끄기, 경로 ② 끄기, 정지 상태면 안내(정지 해제는 두 관리자 절차로만) | |
-| `model status\|test\|gpt2\|gemma3\|mock` | `status` 는 node 모델과 gw 승인 모델을 본다. `test` 는 문서 없는 짧은 질문과 문서 첨부 요청을 각각 세 번 잰다. 기준은 모의 모델 10초 미만, GPT-2 15초 미만, Gemma 3 18초 미만이다. 모델 변경은 열쇠·이미지를 유지하며 정책과 node 모델을 바꾼다 | `test` 는 기준 이상이거나 PASS 가 아닌 건이 있으면 종료 1. 모델을 바꿀 선행 조건이 안 맞으면 종료 3 |
+| `model status\|test\|gpt2\|gemma3\|both\|mock` | `status` 는 node 모델과 gw 승인 모델을 본다. `test` 는 문서 없는 짧은 질문과 문서 첨부 요청을 각각 세 번 잰다. 기준은 모의 모델 10초 미만, GPT-2 15초 미만, Gemma 3 18초 미만이다. 모델 변경은 열쇠·이미지를 유지하며 정책과 node 모델을 바꾼다 | `test` 는 기준 이상이거나 PASS 가 아닌 건이 있으면 종료 1. 모델을 바꿀 선행 조건이 안 맞으면 종료 3 |
 | `clip A\|B\|user\|experimenter\|clear` | `token` 이 쓴 관리자 A·B 토큰 파일, 또는 업무 단말 화면 계정(lab-user·lab-experimenter, `build` 가 `pc-state\login\terminal.env` 에 둔다) 비밀번호를 클립보드에 하나 넣는다(값은 찍지 않음). 관제 화면 토큰 칸·단말 화면 로그인 칸에 Ctrl+V 한 뒤 `clip clear` | 파일이 없으면 `token`·`build` 안내 |
 | `open term\|live\|flow\|risk\|conditions\|admin\|policy\|terminals\|dp-audit [-NoBrowser]` | 설정의 `ui_port`·`control_url` 로 단말 화면, 관제 실시간, 관제 위험·통제, 관리 대시보드(판정 기록·정책·단말·사후 감사)를 기본 브라우저 새 탭으로 연다(관리자 B 용 탭 등). `-NoBrowser` 는 주소만 출력 | 모르는 이름은 종료 2 |
 | `audit kit\|ring\|register\|pull\|push\|status\|force on\|off [-Force]` | 사후 표본 감사(DeepProve) 전달. `kit` 팀 PC 꾸러미를 `%USERPROFILE%\dp-xfer\to-teampc\kit` 에(SHA256SUMS, DeepProve·열쇠 없음). `ring` 관리 PC 의 묶음 서명 공개키를 to-teampc 에. `register` from-teampc 의 공개 자료(결과 서명 공개키·전달 공개키·등록부 항목)를 공개 자료만인지 확인해 gw core 상태에 넣고 core 재기동. build 가 받은 모델 토크나이저(등록부 고정 해시가 같은 것만)도 함께 넣는다(잘린 긴 입력의 표본 선정). `pull` gw 봉인 저장소 outbox 의 암호문 묶음을 core 안 `lab.tools.dp_xfer` 로 꺼내 해시 확인 뒤 to-teampc 에(이미 받은 표본은 `pulled.txt` 로 건너뜀, `-Force` 면 다시). `push` from-teampc 의 결과·해시 목록을 확인해 gw inbox 로(보낸 파일은 `from-teampc\sent\<시각>`). `status` gw 묶음·결과 건수, 강제 모드, core 가 다시 뜬 뒤의 표본 선정 셈(본 것·고른 것·보관·제외·상한·내보냄)과 사유 코드(원문 없음). `force on\|off` 표본 강제 모드(기준선 수집 때만, 하루 상한은 그대로) | 해시·이름이 맞지 않거나 비밀 열쇠 꼴 파일이 있으면 종료 3. 설정 `dp_xfer` 로 전달 폴더를 바꾼다 |
@@ -103,6 +103,23 @@ PowerShell 은 ssh·scp·docker 를 부르는 얇은 층이다. 논리는 시험
 설정 파일은 `-Config` → 환경 변수 `N2SF_CONFIG` → 기본 `n2sf.config.json` 순서로 고른다(환경 변수를 쓰면 첫 줄에 출처를 찍는다). 같은 PowerShell 창에서 `$env:N2SF_CONFIG` 를 리허설 모의 설정으로 두면 실제 VM 과 같은 명령이 모의를 향한다. `N2SF_NO_BROWSER=1` 이면 `ui`·`open` 이 브라우저를 띄우지 않는다(자동 점검용).
 
 배경지식 없이 처음부터 따라 하는 단계별 안내와 붙여 넣을 명령은 `docs/live_demo/GUIDE.md` 와 `docs/live_demo/COMMANDS.txt` 에 있다.
+
+### 업무 단말에서 질문마다 모델 고르기
+
+1. 같은 버전의 단말 화면, 게이트웨이, 노드를 배포합니다. 노드 VM에는 메모리 3,072MB 이상과 GPT-2 124M, Gemma 3 270M-it 가중치가 모두 필요합니다. 가중치가 빠진 경우 먼저 [배포 안내](../README.md)의 모델 준비 절차를 따릅니다.
+2. 실습용 자동 승인이 허용된 PC에서만 `N2SF_LAB_ONLY=1`을 설정하고 아래 명령을 실행합니다. 두 모델의 해시를 승인한 정책을 서명해 적용하고 노드와 단말 화면을 갱신합니다. 단말 화면을 다시 시작하면 기존 로그인 세션이 종료됩니다. 운영 환경에서는 실습용 자동 승인을 사용하지 마세요.
+3. 단말에 계정과 비밀번호로 로그인합니다. **등록 자료 보기**나 **첨부**에서 문서를 열고 필요한 자료를 선택합니다. 미리 보기만으로는 질문이 전송되지 않습니다.
+4. 외부 AI와 기본 OHTTP 경로를 선택하고 모델을 고릅니다. 자동 선택 시 기본값은 GPT-2입니다. 응답에 표시되는 모델은 게이트웨이가 검증한 모델입니다. 정책에 따라 내부 AI로 전환된 경우에는 외부 모델 지정이 해제됩니다.
+
+```powershell
+.\deploy\virtualbox\n2sf.ps1 model both
+.\deploy\virtualbox\n2sf.ps1 model status
+```
+
+- `model status`로 노드에 두 모델이 올라왔는지와 게이트웨이 승인 목록을 확인합니다. 외부 AI에 같은 공개 자료를 첨부해 두 모델로 한 번씩 질문하고 모델명과 처리 증거가 일치하는지 확인합니다. `model test`는 기본 모델의 속도만 확인합니다.
+- 단일 모델로 돌아갈 때는 `model gpt2` 또는 `model gemma3`을 실행합니다. 전환 오류가 나면 `model status`로 승인 목록과 노드 상태를 먼저 확인합니다. 요청에서 직접 지정한 모델이 준비되지 않았거나 서명된 모델과 다르면 해당 응답을 사용자에게 전달하지 않습니다.
+- 가중치와 승인 정책이 이미 준비된 별도 배포에서는 노드와 단말 화면 양쪽에 `N2SF_EXTERNAL_MODELS=gpt2,gemma3`을 지정합니다. 이 설정만으로 게이트웨이의 승인 목록은 바뀌지 않습니다. 기본값은 기존 단일 모델 동작입니다.
+- PC 테스트 모드는 별도 환경입니다. 로컬 Ollama가 제공하는 모델만 직접 선택할 수 있습니다. 테스트 결과의 모의 응답과 실제 VM의 서명 검증 결과를 구분하세요.
 
 ### 처음 한 번(실제 VM)
 
@@ -121,6 +138,6 @@ term 의 `terminal_ui` 는 `deploy/vm/term/compose.ui.yml` 로 단말 컨테이�
 
 ### 묶음과 열쇠
 
-`build` 는 `dist\vm-bundles\<gw|term|relay|node>\` 에 `code.tar.gz`(저장소 코드, 화면 자산은 gw 만), `images.tar.gz`(그 VM 이미지만), `state.tar.gz`(그 VM 상태: 비밀 0700/0600, `state/` 0711, 운영 중 정책 0755/0644), `models.tar`(node 만, GPT-2·distilgpt2), `install-bundle.sh`, `manifest.json`, `SHA256SUMS` 를 만든다. 정책 묶음 서명 열쇠(`admin/`)와 시험 발급자 열쇠(`issuer/`)는 어느 묶음에도 넣지 않고 `dist\pc-state\` 에만 둔다. `build` 끝의 검사가 역할마다 `자기 열쇠 N개, 다른 VM 열쇠 0건, 관리 PC 전용 0건` 을 확인한다. 관리 PC 가 Windows 이면 도구의 0600(`os.chmod`)은 NTFS 권한을 바꾸지 못한다. `dist\pc-state\`(서명 열쇠·시험 발급자 열쇠·토큰·`login\terminal.env` 의 시험 계정 비밀번호)는 다른 사용자가 없는 계정의 폴더에 두거나 `icacls` 로 현재 사용자만 읽게 따로 막는다(검토 A M-3). gw 묶음의 운영 중 정책은 처음부터 GPT-2 를 승인한 판이다(가중치가 없어 모의 모델로 물러나도 모의 모델은 원래 승인돼 있다).
+`build` 는 `dist\vm-bundles\<gw|term|relay|node>\` 에 `code.tar.gz`(저장소 코드, 화면 자산은 gw 만), `images.tar.gz`(그 VM 이미지만), `state.tar.gz`(그 VM 상태: 비밀 0700/0600, `state/` 0711, 운영 중 정책 0755/0644), `models.tar`(node 만, GPT-2·distilgpt2), `install-bundle.sh`, `manifest.json`, `SHA256SUMS` 를 만든다. 정책 묶음 서명 열쇠(`admin/`)와 시험 발급자 열쇠(`issuer/`)는 어느 묶음에도 넣지 않고 `dist\pc-state\` 에만 둔다. `build` 끝의 검사가 역할마다 `자기 열쇠 N개, 다른 VM 열쇠 0건, 관리 PC 전용 0건` 을 확인한다. 관리 PC 가 Windows 이면 도구의 0600(`os.chmod`)은 NTFS 권한을 바꾸지 못한다. `dist\pc-state\`(서명 열쇠·시험 발급자 열쇠·토큰·`login\terminal.env` 의 시험 계정 비밀번호)는 다른 사용자가 없는 계정의 폴더에 두거나 `icacls` 로 현재 사용자만 읽을 수 있도록 권한을 설정한다(검토 A M-3). gw 묶음의 운영 중 정책은 처음부터 GPT-2 를 승인한 판이다(가중치가 없어 모의 모델로 물러나도 모의 모델은 원래 승인돼 있다).
 
 VM 안 `install-bundle.sh` 순서: sha256 → manifest 역할 → docker·compose·디스크 → sudo 이유 → 옛 서비스 내리기(옛 compose, 남은 n2sf-lab 컨테이너·망, gw 는 서비스 뒤 옛 저장소 닫기) → 옛 폴더를 `~/n2sf-lab.old-<날짜>` 로 보관(지우지 않음) → 코드 → `docker load` → 가중치 → 상태(소유자 10001, 운영 중 정책은 SSH 사용자 소유) → `.env`(COMPOSE_FILE) → `docker compose config` → 알림(sshd 소켓 전달, n2sf_guard, gw ip_forward) → 묶음 파일 정리 → 성공 표식(`.n2sf-installed`). 표식 있는 배포를 다시 `push` 하면 이전 배포를 `~/n2sf-lab.previous` 한 세대로 둔다. 두 번째 교체부터 그 전 배포 폴더는 이름과 크기를 출력한 뒤 지우고, gw 는 지우기 전에 `secure/sealed_audit`(봉인 판정 기록)만 `~/n2sf-audit-archive/<시각>-<구분값>/` 으로 옮겨 경로를 출력한다(열쇠·토큰은 옮기지 않는다). 교체되는 배포에 성공 표식이 없고 `.previous` 에 있으면 마지막 정상 배포 `.previous` 를 남긴다. 표식 없는 옛 실습(`.old-<날짜>`)은 회전하지 않는다.

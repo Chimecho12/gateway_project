@@ -40,6 +40,7 @@ export interface TermInfo {
   declares: Declare[];
   transports: { id: string; label: string }[];
   model_display: boolean;
+  external_models?: string[];
   limits: { text_chars: number; docs: number };
 }
 
@@ -89,6 +90,7 @@ export interface Question {
   declare: Declare;
   model: string;
   transport: string;
+  external_model?: string;
   template?: string;
   slots?: Record<string, string>;
 }
@@ -112,7 +114,7 @@ export class TermError extends Error {
   }
 }
 
-type ApiPath = "/api/info" | "/api/ask" | "/api/login" | "/api/logout";
+type ApiPath = "/api/info" | "/api/ask" | "/api/login" | "/api/logout" | "/api/document";
 
 async function call<T>(path: ApiPath, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -120,7 +122,7 @@ async function call<T>(path: ApiPath, init?: RequestInit): Promise<T> {
     res = await fetch(path, { ...init, credentials: "same-origin", cache: "no-store", redirect: "error" });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new TermError(0, "network", "업무 단말 화면 서버에 닿지 않는다");
+    throw new TermError(0, "network", "업무 단말에 연결할 수 없습니다.");
   }
   const type = res.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) {
@@ -130,7 +132,7 @@ async function call<T>(path: ApiPath, init?: RequestInit): Promise<T> {
   try {
     data = JSON.parse(await res.text());
   } catch {
-    throw new TermError(res.status, "not_json", "JSON 으로 읽을 수 없는 응답");
+    throw new TermError(res.status, "not_json", "업무 단말에서 받은 응답을 읽을 수 없습니다.");
   }
   if (!res.ok) {
     const err = (data as { error?: { code?: unknown; message?: unknown } } | null)?.error;
@@ -150,6 +152,17 @@ function post<T>(path: ApiPath, body: unknown): Promise<T> {
     method: "POST",
     headers: { accept: "application/json", "content-type": "application/json" },
     body: JSON.stringify(body),
+  });
+}
+
+export type RegisteredDocument = TermInfo["documents"][number];
+
+export function previewDocument(docId: string, signal: AbortSignal) {
+  return call<RegisteredDocument & { text: string }>("/api/document", {
+    method: "POST",
+    headers: { accept: "application/json", "content-type": "application/json" },
+    body: JSON.stringify({ doc_id: docId }),
+    signal,
   });
 }
 

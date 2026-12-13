@@ -146,7 +146,7 @@
         if (S.audit.length > 40) S.audit.shift();
         const sim = e.simulated ? " · 모의" : "";
         if (e.type === "audit.sample") addLog(S, r, `사후 표본 · ${DP_OUTCOME_KO[e.outcome] || e.outcome}${e.reason ? ` · ${DP_REASON_KO[e.reason] || e.reason}` : ""}${e.dp_reg_id ? ` · ${e.dp_reg_id}` : ""}${sim}`, e.outcome === "sampled" ? "blue" : e.outcome === "excluded" || e.outcome === "error" ? "amber" : "", { seq: e.seq });
-        else if (e.type === "audit.exported") addLog(S, r, `표본 묶음 내보냄 · ${e.dp_reg_id || "-"}${sim}`, "", { seq: e.seq });
+        else if (e.type === "audit.exported") addLog(S, r, `표본 내보내기 · ${e.dp_reg_id || "-"}${sim}`, "", { seq: e.seq });
         else if (e.type === "audit.result") addLog(S, r, `사후 증명 결과 · ${e.code} · ${e.dp_reg_id || "-"} · 신뢰 모드 ${e.trust_mode || "L"}${sim}`, e.code === "A-OK" ? "green" : "red", { seq: e.seq });
         else addLog(S, r, `증명 결과 거부 · ${e.reason || "-"}${sim}`, "red", { seq: e.seq });
         break;
@@ -177,11 +177,11 @@
     switch (r.kind) {
       case "session.start":
         S.session = Object.assign({ t: r.t, wall0: r.wall - r.t }, d);
-        addLog(S, r, `녹화 시작 · ${d.label || ""} · ${(d.env && d.env.control_url) || ""}${d.git_head ? ` · 코드 ${d.git_head}` : ""}`, "");
+        addLog(S, r, `기록 시작 · ${d.label || ""} · ${(d.env && d.env.control_url) || ""}${d.git_head ? ` · 코드 ${d.git_head}` : ""}`, "");
         break;
       case "session.end":
         S.ended = Object.assign({ t: r.t }, d);
-        addLog(S, r, `녹화 끝 · 기록 ${d.records || "-"}줄 · ${fmtT(d.duration_ms)}`, "");
+        addLog(S, r, `기록 종료 · ${d.records || "-"}줄 · ${fmtT(d.duration_ms)}`, "");
         break;
       case "link":
         S.link = Object.assign({ t: r.t }, d);
@@ -340,7 +340,7 @@
       ${box("int", 290, 194, 100, 56, "int-ai", "node_int :8084", "inner")}
       ${box("blk", 400, 194, 100, 56, "차단", "전달하지 않음", "inner")}
       ${box("relay", 610, 70, 190, 62, "relay", "OHTTP 중계 · 10.20.1.20:8082")}
-      ${box("node", 610, 190, 190, 62, "node · ext-ai", "외부 AI GPT-2 · 10.30.1.30:8083")}
+      ${box("node", 610, 190, 190, 62, "외부 AI · ext-ai", "node · 10.30.1.30:8083")}
     </svg>`;
   }
 
@@ -352,7 +352,7 @@
       <span class="trk-link" data-r="link"></span>
       <span class="trk-vms" data-r="vms"></span>
       <span class="trk-grow"></span>
-      ${opts.standalone ? "" : '<button type="button" class="trk-btn" data-a="live" hidden>실시간 화면으로</button>'}
+      ${opts.standalone ? "" : '<button type="button" class="trk-btn" data-a="live" hidden>실시간 추적으로 돌아가기</button>'}
     </div>
     <div class="trk-body">
       <section class="trk-topo">
@@ -368,7 +368,7 @@
       </aside>
     </div>
     <div class="trk-lower">
-      <section class="trk-pane"><div class="trk-sec-h"><b>요청 · gw 실측 단계 시간</b></div><div data-r="wf" class="trk-wf"></div></section>
+      <section class="trk-pane"><div class="trk-sec-h"><b>요청별 게이트웨이 처리 시간</b></div><div data-r="wf" class="trk-wf"></div></section>
       <section class="trk-pane"><div class="trk-sec-h"><b>관측 기록</b></div><div data-r="log" class="trk-log"></div></section>
       <section class="trk-pane"><div class="trk-sec-h"><b>PC 도구 출력</b></div><pre data-r="tool" class="trk-tool"></pre></section>
     </div>
@@ -377,7 +377,7 @@
         <button type="button" class="trk-btn" data-a="home" title="처음으로">⏮</button>
         <button type="button" class="trk-btn trk-play" data-a="play" title="재생/멈춤">▶</button>
         <select data-a="speed" title="재생 속도"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
-        <label class="trk-chk" title="3초 넘게 관측이 없는 구간은 건너뛴다(시각 표시는 실제 그대로)"><input type="checkbox" data-a="gaps" checked> 빈 구간 건너뛰기</label>
+        <label class="trk-chk" title="3초 이상 기록이 없는 구간을 건너뜁니다. 표시 시각은 유지됩니다."><input type="checkbox" data-a="gaps" checked> 빈 구간 건너뛰기</label>
         <span class="trk-clock" data-r="clock">00:00.0 / 00:00.0</span>
         <span class="trk-wall" data-r="wall"></span>
         <button type="button" class="trk-btn" data-a="follow" hidden>● 실시간 따라가기</button>
@@ -564,7 +564,7 @@
         return `<div class="trk-term"><span class="trk-term-n">${esc(vm || "단말")}<small>${esc(short(x.terminal, 8))}</small></span>
           <span class="trk-bar"><i class="${tone}" style="width:${Math.round(v * 100)}%"></i><em style="left:70%"></em><em style="left:40%"></em></span>
           <span class="trk-term-v ${tone}">${n2(x.trust)}</span>${quarantined.has(x.terminal) ? '<span class="trk-tag red">격리</span>' : ""}</div>`;
-      }).join("") : '<div class="trk-mute">관측된 단말 없음(요청이 오면 나타난다)</div>';
+      }).join("") : '<div class="trk-mute">요청이 들어오면 단말이 표시됩니다.</div>';
       R.trust.innerHTML = trustChart(S, t);
       const k = sdpn.kpis;
       R.kpis.innerHTML = k ? [["요청", k.total], ["외부", k.ext], ["내부", k.int], ["Restrict", k.restrict], ["차단", k.block], ["격리", k.quarantine], ["위협", k.threat]].map(([a, b]) => `<span><small>${a}</small><b>${b ?? "-"}</b></span>`).join("") : '<div class="trk-mute">관측 전</div>';
@@ -573,7 +573,7 @@
       R.gov.innerHTML = sdpn.kpis ? `
         <div>SDPN ${sdpn.enabled === false ? '<b class="red">꺼짐</b>' : "켜짐"} · 외부 목적지 ${esc((sdpn.ext && sdpn.ext.policy_status) || "-")}${sdpn.ext_hold ? ' · <b class="red">SDPN 외부 보류</b>' : ""}${sdpn.ext_resume_request ? " · 재개 요청 있음" : ""}</div>
         <div>격리 ${qs.length ? qs.map((x) => `<b class="red">${esc(vmOfTerm(S, x.terminal) || short(x.terminal, 8))}</b>${x.resume_requested ? "(해제 요청됨)" : ""}`).join(", ") : "없음"}</div>
-        <div>n2sf_guard ${esc(g.enforcer || "-")} · 적용 ${esc(g.applied_profile || "-")} / 원함 ${esc(g.wanted_profile || "-")} ${g.synced ? "· 일치" : g.synced === false ? '· <b class="amber">불일치</b>' : ""}</div>
+        <div>n2sf_guard ${esc(g.enforcer || "-")} · 적용된 정책 ${esc(g.applied_profile || "-")} / 요청한 정책 ${esc(g.wanted_profile || "-")} ${g.synced ? "· 일치" : g.synced === false ? '· <b class="amber">불일치</b>' : ""}</div>
         ${S.attack ? `<div>공격 훅 <b class="red">${esc(S.attack)}</b> 켜짐</div>` : ""}` : "";
       paintIntegrity(S);
       const lastState = S.log.slice().reverse().find((x) => x.src === "gw-core");
@@ -583,7 +583,7 @@
         const res = S.lastSend && S.lastSend.step === st.id && S.lastSend.result ? S.lastSend.result : null;
         R.step.innerHTML = `<div class="trk-step-h"><b>${esc(st.id)}</b> ${esc(st.title || "")} <span class="trk-tag ${st.state === "ok" ? "green" : st.state === "run" ? "blue" : "red"}">${st.state === "run" ? `진행 ${fmtMs(t - st.t0)}` : st.state === "ok" ? "정상" : st.state === "cancel" ? "취소" : "실패"}</span></div>
           <div class="trk-step-e">기대: ${esc(st.expect || "-")}</div>
-          ${res ? `<div class="trk-step-r">단말 출력: ${esc(res.action || "?")} ${esc((res.codes || []).join(","))} · ${esc(res.decision || "-")} · ${esc(res.dest || "목적지 없음")} · TS ${esc(res.trust ?? "-")}</div>` : ""}`;
+          ${res ? `<div class="trk-step-r">실제 단말 결과: ${esc(res.action || "?")} ${esc((res.codes || []).join(","))} · ${esc(res.decision || "-")} · ${esc(res.dest || "목적지 없음")} · TS ${esc(res.trust ?? "-")}</div>` : ""}`;
         R.stepAge.textContent = st.t1 != null ? `${fmtT(st.t0)}–${fmtT(st.t1)}` : `${fmtT(st.t0)} 시작`;
       } else { R.step.innerHTML = '<div class="trk-mute">실행한 단계 없음</div>'; R.stepAge.textContent = ""; }
     }
@@ -608,7 +608,7 @@
         parts.push(`처리 증거 ${ev.steps_passed ?? 0}/${ev.steps_total || 6}${ev.code ? ` ${ev.code}` : ""}`);
         return `<div>마지막 요청 · ${esc(parts.join(" · "))}${L.simulated ? " · 모의" : ""}</div>`;
       })() : "";
-      const state = sum.available === false ? "감사 열쇠 없음" : sum.available ? (!sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : `비율 ${n2((sum.rate || 0) * 100, 1)}%`) : "-";
+      const state = sum.available === false ? "감사 키 없음" : sum.available ? (!sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : `비율 ${n2((sum.rate || 0) * 100, 1)}%`) : "-";
       const reg = sum.registry || [];
       const ex = Object.entries(dp.excluded_by || {}).map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ");
       const res = Object.entries(dp.results || {});
@@ -618,7 +618,7 @@
         ${lastLine}
         <div>DeepProve 사후 표본 · ${esc(state)}${sum.simulated ? " · 모의" : ""} · 신뢰 모드 L</div>
         <div>등록 모델 ${sum.available ? `${sum.registry_active ?? 0}/${reg.length}${reg.length ? ` (${esc(reg.map((x) => x.dp_reg_id + (x.active ? "" : " 대기")).join(", "))})` : ""}` : "-"}${sum.available && !sum.registry_active ? ' · <b class="amber">표본 대상 모델 없음</b>' : ""}</div>
-        <div>표본 ${dp.sampled || 0} · 내보냄 ${dp.exported || 0} · 대상 아님 ${dp.excluded || 0}${ex ? ` (${esc(ex)})` : ""}</div>
+        <div>표본 ${dp.sampled || 0}건 · 내보낸 표본 ${dp.exported || 0}건 · 제외 ${dp.excluded || 0}건${ex ? ` (${esc(ex)})` : ""}</div>
         <div>증명 결과 ${resHtml}${dp.rejected ? ` · <b class="red">거부 ${dp.rejected}</b>` : ""}</div>
         <div>학습 사용 여부 · 범위 밖</div>`;
       const lastA = S.audit[S.audit.length - 1];
@@ -726,7 +726,7 @@
       const live = P.mode === "live";
       const ses = S.session || (P.recs[0] && P.recs[0].kind === "session.start" ? Object.assign({}, P.recs[0].data) : null);
       R.mode.className = `trk-mode ${live ? (P.ended ? "ended" : "live") : P.mode === "replay" ? "replay" : ""}`;
-      R.mode.textContent = live ? (P.ended ? "■ 녹화 끝" : "● 실시간 추적·녹화") : P.mode === "replay" ? "▶ 녹화 재생" : "대기";
+      R.mode.textContent = live ? (P.ended ? "기록 종료" : "실시간 기록 중") : P.mode === "replay" ? "기록 재생 중" : "대기";
       R.file.textContent = ses ? `${ses.label || ""} · ${ses.file || P.name || ""}` : P.name || "";
       R.link.innerHTML = S.link ? `<i class="${S.link.up ? "green" : "red"}"></i>control ${esc((S.session && S.session.env && S.session.env.control_url) || S.link.url || "")} ${S.link.up ? "" : `· ${esc(S.link.detail || "")}`}` : "";
       R.vms.innerHTML = Object.keys(S.vms).length ? VMS.map((v) => { const x = S.vms[v]; const c = !x ? "" : x.running === true ? "green" : x.running === false ? "red" : ""; return `<span class="trk-vm ${c}" title="VirtualBox ${esc(x && x.vbox)} 관측 ${x ? fmtT(x.t) : "-"}">${v}</span>`; }).join("") : (S.vboxError ? `<span class="trk-vm">VirtualBox ${esc(S.vboxError)}</span>` : "");

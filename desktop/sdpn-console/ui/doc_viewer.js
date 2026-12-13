@@ -75,7 +75,7 @@
       } else if (b.t === "pre") root.append(el("pre", "dv-pre", str(b.text)));
       else if (b.t === "hr") root.append(el("hr", "dv-hr"));
     }
-    if (!root.childNodes.length) root.append(el("p", "dv-p", "(본문 없음)"));
+    if (!root.childNodes.length) root.append(el("p", "dv-p", "표시할 본문이 없습니다."));
     return root;
   }
 
@@ -145,7 +145,7 @@
     const titles = el("div", "dv-titles");
     const title = el("h2", "dv-title", str(doc.title, 300) || str(doc.name, 200));
     title.id = "dvTitle";
-    titles.append(title, el("span", "dv-file", str(doc.name, 200) + " · " + fmt(doc.chars) + (doc.truncated === true ? " (앞부분만 첨부)" : "") + " · 업무 단말 첨부"));
+    titles.append(title, el("span", "dv-file", str(doc.name, 200) + " · " + fmt(doc.chars) + (doc.truncated === true ? " 문서 앞부분만 첨부됩니다." : "") + " · 업무 단말 첨부"));
     const x = el("button", "dv-x", "×");
     x.type = "button";
     x.setAttribute("aria-label", "열람 창 닫기");
@@ -160,8 +160,8 @@
     };
     const verdict = el("div", "dv-verdict dv-verdict-" + (grade || "U"));
     if (grade) verdict.append(el("b", "", grade + " 등급 · " + GRADE_NAME[grade]), str(doc.basis, 500));
-    else verdict.append(el("b", "", "판정 전"), "전송하면 게이트웨이가 문서 표지와 내용으로 판정합니다.");
-    aside.append(sec("게이트웨이 첨부 등급 판정", verdict));
+    else verdict.append(el("b", "", "판정 전"), "전송하면 게이트웨이가 문서 표지와 내용을 확인해 등급을 정합니다.");
+    aside.append(sec("첨부 문서 보안 등급", verdict));
     const cover = arr(doc.cover, LIM.cover).filter((c) => Array.isArray(c));
     if (cover.length) {
       const dl = el("dl", "dv-dl");
@@ -182,7 +182,7 @@
     body.tabIndex = 0;
     body.setAttribute("role", "tabpanel");
     const raw = str(doc.raw, LIM.raw);
-    const views = [["문서", () => renderBlocks(doc.blocks)], ["원문", () => el("pre", "dv-raw", raw)]];
+    const views = [["문서 보기", () => renderBlocks(doc.blocks)], ["텍스트 보기", () => el("pre", "dv-raw", raw)]];
     const tabBtns = views.map(([name, make], i) => {
       const t = el("button", "dv-tab", name);
       t.type = "button";
@@ -202,7 +202,7 @@
     wrap.append(aside, main);
 
     const foot = el("footer", "dv-foot");
-    foot.append(el("span", "dv-hint", "Esc 닫기 · 읽기 전용 열람 · 문서 내용은 업무 단말이 보낸 첨부 그대로입니다"));
+    foot.append(el("span", "dv-hint", "읽기 전용입니다. Esc 키를 누르면 닫힙니다."));
     for (const a of arr(doc.actions, LIM.actions)) {
       if (!a || (a.id !== "attach" && a.id !== "remove")) continue;
       const b = el("button", "dv-btn" + (a.primary === true ? " primary" : ""), str(a.label, 40));
