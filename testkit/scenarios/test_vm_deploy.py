@@ -193,14 +193,14 @@ def test_pc_tool_open_builds_screen_addresses_from_the_config_without_a_browser_
               "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts",
               "flow": "http://127.0.0.1:18087/ui/pathctl/#/flow", "conditions": "http://127.0.0.1:18087/ui/pathctl/#/conditions",
               "policy": "http://127.0.0.1:18087/ui/admin/#/policy", "terminals": "http://127.0.0.1:18087/ui/admin/#/terminals",
-              "dp-audit": "http://127.0.0.1:18087/ui/admin/#/dp-audit"}
+              "dp-audit": "http://127.0.0.1:18087/ui/admin/#/dp-audit", "sdpn": "http://127.0.0.1:18087/sdpn/"}
     for page, url in expect.items():
         r = _ps_env("open", page, env=sim)
         assert r.returncode == 0 and f"주소: {url}" in r.stdout, (page, r.stdout + r.stderr)
     r = _ps_env("open", "risk", "-NoBrowser", env={**os.environ, "N2SF_CONFIG": str(ROOT / "deploy" / "virtualbox" / "n2sf.config.json")})
     assert r.returncode == 0 and "주소: http://192.168.60.10:8087/ui/pathctl/#/risk" in r.stdout
     r = _ps_env("open", "nothing", env=sim)
-    assert r.returncode == 2 and "사용: open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit>" in r.stdout
+    assert r.returncode == 2 and "사용: open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit|sdpn>" in r.stdout
     text = PS1.read_text(encoding="utf-8-sig")
     assert 'if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }' in text
     ui = text[text.index("function Cmd-Ui"):text.index("function Cmd-Attack")]

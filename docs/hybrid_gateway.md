@@ -26,6 +26,9 @@ N2SF 등급과 단말 신뢰도를 함께 보고 LLM 질의를 **외부 AI → �
 `lab/services/sdpn_ui/`(관제 화면), `lab/services/control_app.py`(관제 화면 제공과 core 위임 호출),
 `desktop/sdpn-console/`(관제 데스크톱 앱).
 
+실제 5-VM(VirtualBox) 환경에서 실험하는 절차는 [hybrid_gateway_vm_test.md](hybrid_gateway_vm_test.md)와
+[명령어 모음](hybrid_gateway_vm_test_commands.txt)에 있다.
+
 ## 2. 준비물(한 번만)
 
 | 프로그램 | 받는 곳 | 비고 |

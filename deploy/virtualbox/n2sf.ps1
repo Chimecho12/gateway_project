@@ -45,8 +45,10 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
-                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안, 사후 감사)
+  open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit|sdpn> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
+                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안, 사후 감사, SDPN 하이브리드 관제)
+  sdpn <on|off|state|status|reset|ask <O|S|INJ|INJ2|Q> [term1|term2]>   SDPN 하이브리드 배정: gw core 에서 켜기·끄기(regress·send 는 off 기준),
+                    관제 요약, 시연 초기화, 단말 VM 에서 정해 둔 질문 한 건(O 일반, S 민감 자료, INJ·INJ2 지시 주입, Q 짧은 질문). attack R05 는 응답 위협
   audit <kit|ring|register|pull|push|status|force on|off> [-Force]   사후 표본 감사 묶음·결과 옮기기(팀 PC 는 매체로 오간다):
                     kit 팀 PC 꾸러미를 dp-xfer\to-teampc\kit 에, ring 묶음 서명 공개키를 dp-xfer\to-teampc 에, register 팀 PC 공개 자료를 gw 에, pull gw outbox → dp-xfer\to-teampc,
                     push dp-xfer\from-teampc → gw inbox, status 건수, force 표본 강제 모드(기준선 수집 때만)
@@ -110,6 +112,7 @@ $Attacks = [ordered]@{
   "R02" = @("node", "stale_replay", "앞선 교환의 응답·nonce 재사용", "두 번째 요청부터 BLOCK(D-RPL)")
   "R03" = @("node", "foreign_key", "미승인 노드 키로 증거 서명", "BLOCK(D-FNO), 목적지 자동 정지. 다시 쓰려면 resume")
   "R04" = @("node", "skip_precheck", "사전 확인을 건너뛰고 바뀐 요청 처리", "BLOCK(D-SWP)")
+  "R05" = @("node", "poison_response", "응답 끝에 위협 문구(지시 무시·원격 스크립트·비밀번호 요구)를 덧붙임. 증거 서명은 정상", "BLOCK(R-THR), 같은 단말 신뢰도 하락(SDPN 켬일 때)")
   "C03" = @("relay", "tamper_request", "중계자가 요청 캡슐을 바꿈", "BLOCK(B-TRN, T-REQ)")
   "C04" = @("relay", "tamper_response", "중계자가 응답 캡슐을 바꿈", "BLOCK(B-TRN, T-RES)")
   "C05" = @("relay", "replay", "중계자가 같은 요청을 다시 보냄", "BLOCK(B-TRN, N-RPL)")
@@ -1150,6 +1153,54 @@ function Cmd-Attack {
   return 0
 }
 
+function Show-Sdpn {
+  # 관리망 control 의 SDPN 관제 요약(값은 영문·숫자만 찍는다)
+  $r = Invoke-Api "GET" "/sdpn/api/snapshot?since=999999999"
+  if ($r.status -ne 200 -or $null -eq $r.data) { Bad "SDPN 관제 API 에 닿지 않는다: $ControlUrl/sdpn/api/snapshot ($($r.status) $($r.text))"; return 1 }
+  $d = $r.data
+  if (-not $d.enabled) { Warn "SDPN: 꺼짐(gw core). 켜기: sdpn on"; return 0 }
+  $k = $d.kpis
+  Say "  SDPN 요약: 요청 $($k.total) · 외부 $($k.ext) · 내부 $($k.int) · Restrict $($k.restrict) · 차단 $($k.block) · 격리 $($k.quarantine) · 응답 위협 $($k.threat)"
+  foreach ($t in @($d.terminals)) {
+    if ($null -eq $t) { continue }
+    $q = ""; if ($t.quarantined) { $q = " · 격리 중" }
+    Say ("  단말 {0}: 신뢰도 {1:N2}{2}" -f $t.terminal, [double]$t.trust, $q)
+  }
+  $last = @($d.decisions) | Where-Object { $null -ne $_ } | Select-Object -Last 1
+  if ($null -ne $last) { Say "  마지막 결정: $($last.action) · $(@($last.codes) -join ' ') · 목적지 $($last.route)" }
+  return 0
+}
+
+function Cmd-Sdpn {
+  # SDPN 하이브리드 배정(N2SF 등급 + 단말 신뢰도 → 외부·내부·Restrict·격리) 시연·확인. 화면: open sdpn
+  $sub = ""; if ($Rest.Count -ge 1) { $sub = $Rest[0].ToLower() }
+  switch ($sub) {
+    { @("on", "off", "state") -contains $_ } { return (Invoke-Vm "gw" "$VmSh sdpn $sub") }
+    "status" { return (Show-Sdpn) }
+    "reset" {
+      $r = Invoke-Api "POST" "/sdpn/api/gov" "" @{ action = "reset"; admin = "admin-a" }
+      if ($r.status -ne 200) { Bad "SDPN 초기화 실패($($r.status) $($r.text))"; return 1 }
+      Ok "SDPN 시연 상태를 초기화했다(단말 신뢰도·격리·SDPN 외부 보류. 경로 감시의 자동 정지는 재개 화면으로)"
+      return 0
+    }
+    "ask" {
+      $ids = @("O", "S", "INJ", "INJ2", "Q")
+      if ($Rest.Count -lt 2 -or $ids -notcontains $Rest[1].ToUpper()) { Die "사용: sdpn ask <$($ids -join '|')> [term1|term2]" 2 }
+      $vm = "term1"; if ($Rest.Count -ge 3) { $vm = $Rest[2].ToLower() }
+      if (@("term1", "term2") -notcontains $vm) { Die "단말 VM 은 term1 또는 term2" 2 }
+      Need-Docker; Need-PcState
+      $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "600"))
+      if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
+      Say "$vm 에서 질문 $($Rest[1].ToUpper())"
+      $rc = Invoke-Vm $vm "$VmSh sdpn-ask $($Rest[1].ToUpper())" $tok
+      $tok = $null
+      Show-Sdpn | Out-Null
+      return $rc
+    }
+    default { Die "사용: sdpn <on|off|state|status|reset|ask <O|S|INJ|INJ2|Q> [term1|term2]>" 2 }
+  }
+}
+
 function Cmd-Send {
   # 화면 없이 term1 의 단말 컨테이너에서 시험 요청 한 건(lab.terminal.attack send). 기대 판정과 같으면 종료 코드 0
   $ids = @("R01", "R02", "R03", "R04", "C06", "C07", "APV", "OK", "NET")
@@ -1496,7 +1547,7 @@ function Cmd-Open {
   $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "flow" = "$ControlUrl/ui/pathctl/#/flow";
                        "risk" = "$ControlUrl/ui/pathctl/#/risk"; "conditions" = "$ControlUrl/ui/pathctl/#/conditions";
                        "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy";
-                       "terminals" = "$ControlUrl/ui/admin/#/terminals"; "dp-audit" = "$ControlUrl/ui/admin/#/dp-audit" }
+                       "terminals" = "$ControlUrl/ui/admin/#/terminals"; "dp-audit" = "$ControlUrl/ui/admin/#/dp-audit"; "sdpn" = "$ControlUrl/sdpn/" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
   $u = $pages[$Rest[0].ToLower()]
   if ($NoBrowser) { Say "주소: $u"; return 0 }
@@ -1797,6 +1848,7 @@ try {
     "ui" { $code = Cmd-Ui }
     "attack" { $code = Cmd-Attack }
     "send" { $code = Cmd-Send }
+    "sdpn" { $code = Cmd-Sdpn }
     "observe" { $code = Cmd-Observe }
     "path2" { $code = Cmd-Path2 }
     "relay" { $code = Cmd-Relay }
