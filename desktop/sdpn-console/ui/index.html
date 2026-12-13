@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>CUSTODY N2SF · 하이브리드 AI 게이트웨이 통합 관제</title>
   <link rel="stylesheet" href="launcher.css" />
+  <link rel="stylesheet" href="tracker.css" />
 </head>
 <body>
   <!-- 시안 B 일체형 스위스 라이트 커스텀 타이틀바 (이중 상단바 완전 제거) -->
@@ -23,6 +24,7 @@
       <button class="mtab" data-view="console" data-subtab="eval" id="tabEval" type="button" disabled>정량 평가</button>
       <button class="mtab active" data-view="env" id="tabEnv" type="button">환경 · 구동</button>
       <button class="mtab" data-view="split" id="tabSplit" type="button" disabled>분할 시연</button>
+      <button class="mtab" data-view="vm" id="tabVm" type="button" title="실제 5-VM(VirtualBox) 환경에서 시나리오를 실행하고 관측을 실시간 추적·녹화">실환경 추적 · 녹화</button>
     </nav>
 
     <div class="drag-spacer" data-tauri-drag-region></div>
@@ -141,6 +143,43 @@
     </div>
   </div>
 
+  <!-- VIEW 4: 실제 5-VM 환경 실시간 추적 · 녹화 · 재생 (관측 기반만, 연출 애니메이션 없음) -->
+  <div id="viewVm" class="view-pane vm-pane hidden">
+    <aside class="vm-left">
+      <section class="vm-sec">
+        <div class="vm-sec-h"><b>실제 5-VM 환경 점검</b><span id="vmReady" class="status-tag">점검 전</span></div>
+        <ul id="vmChecks" class="vm-checks"><li class="vm-mute">‘환경 점검’ 을 누르세요(SSH·관리망·VirtualBox·토큰 도구).</li></ul>
+        <div class="vm-row">
+          <button id="vmProbe" class="btn small" type="button">환경 점검</button>
+          <button id="vmOpenDash" class="btn small" type="button" title="관리망 control 의 SDPN 관제 화면(04 카드: 2인 해제)">VM 관제 화면</button>
+        </div>
+      </section>
+      <section class="vm-sec">
+        <div class="vm-sec-h"><b>추적 · 녹화</b><span id="vmRecBadge" class="status-tag">꺼짐</span></div>
+        <div class="vm-row">
+          <input id="vmLabel" type="text" value="E1-E10" spellcheck="false" maxlength="40" title="녹화 이름(파일 이름에는 영문·숫자·- 만 남는다)" />
+          <button id="vmRecToggle" class="btn primary small" type="button">추적·녹화 시작</button>
+        </div>
+        <p id="vmRecInfo" class="hint">시작하면 control 관측을 따라가며 모든 관측을 녹화합니다. 단계를 실행하면 자동으로 시작합니다.</p>
+        <div class="vm-row">
+          <input id="vmNote" type="text" placeholder="운영자 메모(녹화에 시각과 함께 남김)" maxlength="300" />
+          <button id="vmNoteBtn" class="btn small" type="button">남기기</button>
+        </div>
+      </section>
+      <section class="vm-sec vm-sec-grow">
+        <div class="vm-sec-h"><b>실험 큐시트 · 실제 실행</b><button id="vmCancel" class="btn danger xs" type="button" hidden>실행 취소</button></div>
+        <div id="vmSteps" class="vm-steps"></div>
+        <p class="hint">명령은 PC 도구(deploy\virtualbox\n2sf.ps1)로 실제 VM 에서 실행됩니다. E-8 전에는 보조 U-TOKEN → U-CLIP-A 로 관제 04 카드 ‘해제 요청’ → U-CLIP-B 로 ‘승인’ → U-CLIP-CLEAR. 해제가 관측돼야 E-8 이 열립니다.</p>
+      </section>
+      <section class="vm-sec">
+        <div class="vm-sec-h"><b>녹화 목록</b><span><button id="vmRecRefresh" class="btn ghost xs" type="button">새로고침</button><button id="vmRecDir" class="btn ghost xs" type="button">폴더 열기</button></span></div>
+        <ul id="vmRecs" class="vm-recs"></ul>
+      </section>
+    </aside>
+    <div id="trackerRoot" class="vm-main"></div>
+  </div>
+
+  <script src="tracker.js"></script>
   <script src="launcher.js"></script>
 </body>
 </html>

@@ -1178,7 +1178,11 @@ function Cmd-Sdpn {
     { @("on", "off", "state") -contains $_ } { return (Invoke-Vm "gw" "$VmSh sdpn $sub") }
     "status" { return (Show-Sdpn) }
     "reset" {
-      $r = Invoke-Api "POST" "/sdpn/api/gov" "" @{ action = "reset"; admin = "admin-a" }
+      # control 의 /sdpn/api/gov 는 OIDC 관리자 JWT(n2sf-admin)를 검증한다(토큰 없이 보내면 401). 초기화는 한 관리자 조치라 관리자 B 토큰 하나로 한다
+      Need-Docker; Need-PcState
+      $t = Get-Tokens "admin" 300
+      $r = Invoke-Api "POST" "/sdpn/api/gov" $t.admin @{ action = "reset" }
+      $t = $null
       if ($r.status -ne 200) { Bad "SDPN 초기화 실패($($r.status) $($r.text))"; return 1 }
       Ok "SDPN 시연 상태를 초기화했다(단말 신뢰도·격리·SDPN 외부 보류. 경로 감시의 자동 정지는 재개 화면으로)"
       return 0
@@ -1189,7 +1193,8 @@ function Cmd-Sdpn {
       $vm = "term1"; if ($Rest.Count -ge 3) { $vm = $Rest[2].ToLower() }
       if (@("term1", "term2") -notcontains $vm) { Die "단말 VM 은 term1 또는 term2" 2 }
       Need-Docker; Need-PcState
-      $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "600"))
+      # 사용자 토큰의 단말 결속(n2sf_tid)은 그 단말 인증서 신원과 같아야 한다(term2 = TERM-LAB-002. 다르면 core 가 B-AUT)
+      $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "600", "--terminal-id", $TermIds[$vm]))
       if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
       Say "$vm 에서 질문 $($Rest[1].ToUpper())"
       $rc = Invoke-Vm $vm "$VmSh sdpn-ask $($Rest[1].ToUpper())" $tok

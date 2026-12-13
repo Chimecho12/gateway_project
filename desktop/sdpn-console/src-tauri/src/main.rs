@@ -2,8 +2,11 @@
 // 실행하면 이 PC 의 환경(Docker, Git Bash, Python, 게이트웨이 코드 폴더)을 점검하고, 갖춰져 있으면 게이트웨이를
 // 구동(scripts/hybrid_demo.sh up)한 뒤 관제 대시보드(http://127.0.0.1:8087/sdpn/)를 앱 창으로 연다.
 // 앱은 게이트웨이 판정에 관여하지 않는다(점검·구동·창 열기만). 토큰·비밀번호 값은 읽거나 출력하지 않는다.
+// '실환경 추적 · 녹화' 탭(live_vm)은 실제 5-VM(VirtualBox) 환경에서 큐시트 단계를 PC 도구(n2sf.ps1)로 실행하고,
+// 관리망 control 의 gw core SDPN 관측을 실시간으로 따라가며 모든 관측을 JSONL 로 녹화한다(재생·HTML 내보내기).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod live_vm;
 mod test_mode;
 
 use serde::{Deserialize, Serialize};
@@ -179,6 +182,8 @@ fn find_repo(app: &AppHandle) -> Option<PathBuf> {
     if let Ok(exe) = std::env::current_exe() {
         c.extend(exe.ancestors().skip(1).take(6).map(Path::to_path_buf));
     }
+    // 트랙 B(실제 5-VM) 가이드의 코드 폴더(docs/hybrid_gateway_vm_test_commands.txt 의 $REPO)
+    c.push(PathBuf::from(r"C:\n2sf\gateway-hybrid"));
     c.push(PathBuf::from(r"C:\n2sf\gateway_project"));
     if let Some(home) = env_dir("USERPROFILE") {
         for rel in [r"gateway_project", r"Desktop\gateway_project", r"Documents\gateway_project"] {
@@ -449,13 +454,7 @@ fn run_task(app: AppHandle, task: String) -> Result<(), String> {
     if BUSY.swap(true, Ordering::SeqCst) {
         return Err("다른 작업이 진행 중입니다".into());
     }
-    // Docker 를 PATH 에 늦게 설치했어도 찾도록 docker 폴더를 앞에 붙인다
-    let mut path = std::env::var_os("PATH").unwrap_or_default();
-    if let Some(dir) = find_docker().and_then(|d| d.parent().map(Path::to_path_buf)) {
-        let mut parts = vec![dir];
-        parts.extend(std::env::split_paths(&path));
-        path = std::env::join_paths(parts).unwrap_or(path);
-    }
+    let path = path_with_docker();
     std::thread::spawn(move || {
         let _ = app.emit("task-log", format!("$ bash scripts/hybrid_demo.sh {task}"));
         let mut cmd = quiet(&bash);
@@ -499,6 +498,19 @@ fn run_task(app: AppHandle, task: String) -> Result<(), String> {
         let _ = app.emit("task-done", serde_json::json!({ "task": task, "code": code }));
     });
     Ok(())
+}
+
+/// Docker 를 PATH 에 늦게 설치했어도 찾도록 docker 폴더를 앞에 붙인 PATH
+fn path_with_docker() -> std::ffi::OsString {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    match find_docker().and_then(|d| d.parent().map(Path::to_path_buf)) {
+        Some(dir) => {
+            let mut parts = vec![dir];
+            parts.extend(std::env::split_paths(&path));
+            std::env::join_paths(parts).unwrap_or(path)
+        }
+        None => path,
+    }
 }
 
 fn open_window(app: &AppHandle, label: &str, url: &str, title: &str) -> Result<(), String> {
@@ -583,6 +595,91 @@ fn run_test_step(step: String) -> Result<serde_json::Value, String> {
     test_mode::run_step(&step)
 }
 
+// ---------------------------------------------------------------- 실환경(5-VM) 추적·녹화
+
+fn need_repo(app: &AppHandle) -> Result<PathBuf, String> {
+    find_repo(app).ok_or_else(|| "게이트웨이 코드 폴더를 먼저 지정하세요('환경 · 구동' 탭)".to_string())
+}
+
+#[tauri::command]
+async fn live_probe(app: AppHandle) -> serde_json::Value {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::probe(find_repo(&a), find_docker()))
+        .await
+        .unwrap_or_else(|_| serde_json::json!({"ready": false, "checks": []}))
+}
+
+#[tauri::command]
+fn live_steps() -> serde_json::Value {
+    live_vm::steps_json()
+}
+
+#[tauri::command]
+async fn live_start(app: AppHandle, label: String, probe: Option<serde_json::Value>) -> Result<serde_json::Value, String> {
+    let repo = need_repo(&app)?;
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::start(&a, repo, &label, probe)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn live_stop(app: AppHandle) -> Result<serde_json::Value, String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::stop(&a, "사용자가 녹화를 마침")).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn live_status() -> serde_json::Value {
+    live_vm::status()
+}
+
+#[tauri::command]
+async fn live_run_step(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    let repo = need_repo(&app)?;
+    let path = path_with_docker();
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::run_step(&a, repo, &id, path)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn live_cancel_step() -> Result<(), String> {
+    live_vm::cancel_step()
+}
+
+#[tauri::command]
+fn live_note(text: String) -> Result<(), String> {
+    live_vm::note(&text)
+}
+
+#[tauri::command]
+async fn live_open_dashboard(app: AppHandle) -> Result<(), String> {
+    let repo = need_repo(&app)?;
+    let cfg = live_vm::load_config(&repo)?;
+    open_window(&app, "vmdashboard", &format!("{}/sdpn/", cfg.control_url), "SDPN 관제(실제 5-VM · 관리망 control)")
+}
+
+#[tauri::command]
+async fn rec_list(app: AppHandle) -> Result<serde_json::Value, String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::list(&a)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn rec_load(app: AppHandle, name: String) -> Result<serde_json::Value, String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::load(&a, &name)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn rec_export(app: AppHandle, name: String) -> Result<String, String> {
+    let a = app.clone();
+    tauri::async_runtime::spawn_blocking(move || live_vm::export_html(&a, &name)).await.map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn rec_reveal(app: AppHandle, name: Option<String>) -> Result<(), String> {
+    live_vm::reveal(&app, name)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -601,7 +698,20 @@ fn main() {
             stop_test_mode,
             get_test_mode,
             run_test_scenario,
-            run_test_step
+            run_test_step,
+            live_probe,
+            live_steps,
+            live_start,
+            live_stop,
+            live_status,
+            live_run_step,
+            live_cancel_step,
+            live_note,
+            live_open_dashboard,
+            rec_list,
+            rec_load,
+            rec_export,
+            rec_reveal
         ])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못함");

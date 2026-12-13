@@ -54,6 +54,13 @@
     $("viewEnv").classList.toggle("hidden", view !== "env");
     $("viewConsole").classList.toggle("hidden", view !== "console");
     $("viewSplit").classList.toggle("hidden", view !== "split");
+    $("viewVm").classList.toggle("hidden", view !== "vm");
+    if (view === "vm") {
+      // 실제 5-VM PC 에서는 로컬 Docker 게이트웨이를 자동으로 켜지 않는다(PC 부하가 gw VM 을 늦춘다: 보고 7-3)
+      S.auto = false; clearTimeout(S.countdown); S.countdown = null;
+      rememberMode("vm");
+      vmInit();
+    } else if (view === "console" || view === "split") rememberMode("local");
     if (view === "console") {
       const frame = $("consoleFrame");
       if (!S.consoleLoaded) {
@@ -140,6 +147,7 @@
   }
 
   async function enterTestMode(targetView = "console", targetSubtab = "live") {
+    rememberMode("local");
     try {
       S.auto = false;
       clearTimeout(S.countdown); S.countdown = null;
@@ -205,8 +213,11 @@
     tick();
   }
 
+  function rememberMode(m) { try { localStorage.setItem("n2sf.mode", m); } catch (_) {} }
+
   function autoFlow() {
     if (S.testMode) return;
+    if (S.view === "vm") return;
     const r = S.report;
     if (!r || S.running || r.busy) return;
     if (r.stack_ready) {
@@ -244,6 +255,7 @@
 
   async function runTask(task, source = "버튼") {
     if (S.running) return;
+    if (source !== "자동") rememberMode("local");
     if (S.testMode && task === "scenario") {
       try {
         log(`[테스트 모드 · ${source}] 7단계 시연 시나리오 시작`);
@@ -417,5 +429,225 @@
   window.addEventListener("resize", () => syncMaximized());
   syncMaximized();
 
+  // ---- 실환경(5-VM) 추적 · 녹화 · 재생 ---------------------------------------------------------
+  // 단계 실행·관측·녹화는 Rust(live_vm)가 한다. 이 화면은 기록(live-rec)을 받아 tracker.js 로 그리기만 한다.
+  const VM = { inited: false, steps: [], probe: null, active: false, file: "", running: null, stepState: {}, tracker: null, tick: null };
+
+  function vmMsg(text, tone = "info") { banner(text, tone); log(`[실환경] ${text}`); }
+
+  function vmInit() {
+    if (VM.inited) return;
+    VM.inited = true;
+    VM.tracker = window.N2SFTracker.create($("trackerRoot"), {});
+    invoke("live_steps").then((steps) => { VM.steps = steps || []; vmRenderSteps(); }).catch(() => {});
+    invoke("live_status").then(async (st) => {
+      if (st && st.active) {
+        // 화면을 다시 연 경우: 진행 중인 녹화 파일을 읽어 실시간 버퍼를 채운다
+        VM.tracker.beginLive();
+        try {
+          const rec = await invoke("rec_load", { name: st.file });
+          for (const r of rec.records || []) { VM.tracker.pushLive(r); vmTrackStep(r); }
+        } catch (_) {}
+        VM.active = true; VM.file = st.file; VM.running = st.step || null;
+      }
+      vmRenderRec();
+      vmRenderSteps();
+    }).catch(() => {});
+    vmLoadRecs();
+    vmProbe();
+  }
+
+  async function vmProbe() {
+    $("vmProbe").disabled = true;
+    $("vmReady").className = "status-tag warn";
+    $("vmReady").textContent = "점검 중";
+    try {
+      VM.probe = await invoke("live_probe");
+    } catch (e) {
+      VM.probe = { ready: false, checks: [{ ok: false, label: "점검 실패", detail: String(e), fix: "" }] };
+    }
+    $("vmProbe").disabled = false;
+    const p = VM.probe;
+    const ul = $("vmChecks");
+    ul.replaceChildren();
+    for (const c of p.checks || []) {
+      const li = el("li", c.ok ? "ok" : "bad");
+      const body = el("div");
+      body.append(el("b", "", c.label), el("small", "", c.detail || ""));
+      if (!c.ok && c.fix) body.append(el("div", "fix", c.fix));
+      li.append(el("span", "dot"), body);
+      ul.append(li);
+    }
+    for (const r of p.ssh || []) {
+      if (r.ok) continue;
+      const li = el("li", "bad");
+      const body = el("div");
+      body.append(el("b", "", `SSH ${r.vm}`), el("small", "", r.detail || ""));
+      li.append(el("span", "dot"), body);
+      ul.append(li);
+    }
+    $("vmReady").className = `status-tag ${p.ready ? "ok" : "bad"}`;
+    $("vmReady").textContent = p.ready ? "실행 가능" : "준비 안 됨";
+    log(`[실환경] 환경 점검: ${p.ready ? "실행 가능" : "준비 안 됨"} ${(p.checks || []).filter((c) => !c.ok).map((c) => c.label).join(", ")}`);
+  }
+
+  function vmTrackStep(r) {
+    const d = r.data || {};
+    if (r.kind === "session.start") { VM.stepState = {}; }
+    else if (r.kind === "step.start") { VM.stepState[d.step] = "run"; VM.running = d.step; }
+    else if (r.kind === "step.end") { VM.stepState[d.step] = d.cancelled ? "cancel" : d.ok ? "ok" : "fail"; VM.running = null; }
+    else if (r.kind === "step.refused") VM.stepState[d.step] = "refused";
+    else return false;
+    return true;
+  }
+
+  function vmRenderSteps() {
+    const box = $("vmSteps");
+    box.replaceChildren();
+    let group = "";
+    for (const st of VM.steps) {
+      if (st.group !== group) { group = st.group; box.append(el("div", "vm-group", group)); }
+      const row = el("div", `vm-step ${VM.stepState[st.id] || ""}`);
+      const info = el("div");
+      const head = el("div");
+      head.append(el("b", "", st.id), el("span", "", st.title));
+      info.append(head, el("small", "", `기대: ${st.expect}`), el("code", "", st.cmds.map((c) => `n2sf ${c}`).join(" → ")));
+      const b = el("button", "btn small", VM.running === st.id ? "실행 중" : "실행");
+      b.type = "button";
+      b.disabled = !!VM.running;
+      b.addEventListener("click", () => vmRun(st));
+      row.append(info, b);
+      box.append(row);
+    }
+    $("vmCancel").hidden = !VM.running;
+  }
+
+  async function vmRun(st) {
+    if (VM.running) return;
+    if (st.confirm && !window.confirm(st.confirm)) return;
+    if (VM.probe && !VM.probe.ready && !window.confirm("환경 점검에 ‘준비 안 됨’ 항목이 있습니다. 그래도 실행할까요? (실패도 그대로 녹화됩니다)")) return;
+    try {
+      if (!VM.active) VM.tracker.beginLive();
+      await invoke("live_run_step", { id: st.id });
+      VM.running = st.id;
+      VM.stepState[st.id] = "run";
+      vmRenderSteps();
+      if (VM.tracker.mode() !== "live") VM.tracker.backToLive();
+    } catch (e) {
+      vmMsg(`${st.id} 실행 못 함: ${e}`, "bad");
+      VM.stepState[st.id] = "refused";
+      vmRenderSteps();
+    }
+  }
+
+  function vmRenderRec() {
+    $("vmRecBadge").className = `status-tag ${VM.active ? "bad" : ""}`;
+    $("vmRecBadge").textContent = VM.active ? "● 녹화 중" : "꺼짐";
+    $("vmRecToggle").textContent = VM.active ? "녹화 마치기" : "추적·녹화 시작";
+    $("vmRecToggle").className = `btn small ${VM.active ? "danger" : "primary"}`;
+    const t = VM.tick;
+    $("vmRecInfo").textContent = VM.active
+      ? `${VM.file} · control 관측 ${t ? `${t.polls}회 · 마지막 ${t.rtt_ms} ms · 이벤트 번호 ${t.last_seq} · ${t.link_up ? "연결됨" : "연결 안 됨"}${t.hot ? " · 빠른 관측" : ""}` : "시작 중"}`
+      : "시작하면 control 관측을 따라가며 모든 관측을 녹화합니다. 단계를 실행하면 자동으로 시작합니다.";
+  }
+
+  async function vmRecToggle() {
+    $("vmRecToggle").disabled = true;
+    try {
+      if (VM.active) {
+        const r = await invoke("live_stop");
+        vmMsg(`녹화를 마쳤습니다: ${r.file} (${r.records}줄)`, "ok");
+      } else {
+        VM.tracker.beginLive();
+        await invoke("live_start", { label: $("vmLabel").value || "vm", probe: VM.probe });
+        if (VM.tracker.mode() !== "live") VM.tracker.backToLive();
+      }
+    } catch (e) {
+      vmMsg(`녹화 ${VM.active ? "마치기" : "시작"} 실패: ${e}`, "bad");
+    }
+    $("vmRecToggle").disabled = false;
+    vmLoadRecs();
+  }
+
+  async function vmLoadRecs() {
+    let res;
+    try { res = await invoke("rec_list"); } catch (e) { return; }
+    const ul = $("vmRecs");
+    ul.replaceChildren();
+    if (!res.items.length) { ul.append(el("li", "vm-mute", "녹화 없음")); return; }
+    for (const it of res.items) {
+      const li = el("li", it.active ? "active" : "");
+      const dur = `${Math.floor(it.duration_ms / 60000)}분 ${Math.round((it.duration_ms % 60000) / 1000)}초`;
+      li.append(el("b", "", `${it.label || "(이름 없음)"}${it.active ? " · 녹화 중" : it.complete ? "" : " · 끝 표시 없음"}`), el("small", "", `${it.name} · ${dur} · 요청 ${it.requests} · 기록 ${it.records}줄`));
+      const row = el("div", "vm-row");
+      const play = el("button", "btn xs", "재생");
+      play.type = "button";
+      play.addEventListener("click", async () => {
+        try {
+          const rec = await invoke("rec_load", { name: it.name });
+          VM.tracker.loadRecording(rec.records || [], it.name);
+          vmMsg(`녹화 재생: ${it.name} (▶ 를 누르면 기록된 시각 그대로 재생)`, "info");
+        } catch (e) { vmMsg(`녹화를 열지 못함: ${e}`, "bad"); }
+      });
+      const exp = el("button", "btn xs", "HTML 내보내기");
+      exp.type = "button";
+      exp.addEventListener("click", async () => {
+        try {
+          const path = await invoke("rec_export", { name: it.name });
+          vmMsg(`혼자 열리는 재생 파일을 만들었습니다: ${path}`, "ok");
+          invoke("rec_reveal", { name: path.split(/[\\/]/).pop() }).catch(() => {});
+        } catch (e) { vmMsg(`내보내기 실패: ${e}`, "bad"); }
+      });
+      const rev = el("button", "btn ghost xs", "파일 위치");
+      rev.type = "button";
+      rev.addEventListener("click", () => invoke("rec_reveal", { name: it.name }).catch((e) => vmMsg(`${e}`, "bad")));
+      row.append(play, exp, rev);
+      li.append(row);
+      ul.append(li);
+    }
+  }
+
+  listen("live-rec", (e) => {
+    const r = e.payload;
+    if (VM.tracker) VM.tracker.pushLive(r);
+    if (vmTrackStep(r)) vmRenderSteps();
+    if (r.kind === "session.start") { VM.active = true; VM.file = (r.data || {}).file || ""; vmRenderRec(); }
+    if (r.kind === "session.end") { VM.active = false; vmRenderRec(); vmLoadRecs(); }
+  });
+  listen("live-tick", (e) => { VM.tick = e.payload; if (VM.active) vmRenderRec(); });
+  listen("live-step-done", (e) => {
+    const { step, ok, cancelled } = e.payload;
+    VM.running = null;
+    vmRenderSteps();
+    vmMsg(`${step} ${cancelled ? "취소됨" : ok ? "끝(종료 코드 모두 0)" : "끝(실패 있음 · 녹화와 PC 도구 출력을 확인)"}`, ok ? "ok" : "warn");
+    vmLoadRecs();
+  });
+  listen("live-session", (e) => { VM.active = !!e.payload.active; VM.file = e.payload.file || VM.file; vmRenderRec(); });
+
+  $("vmProbe").addEventListener("click", vmProbe);
+  $("vmRecToggle").addEventListener("click", vmRecToggle);
+  $("vmRecRefresh").addEventListener("click", vmLoadRecs);
+  $("vmRecDir").addEventListener("click", () => invoke("rec_reveal", { name: null }).catch((e) => vmMsg(`${e}`, "bad")));
+  $("vmOpenDash").addEventListener("click", () => invoke("live_open_dashboard").catch((e) => vmMsg(`관제 화면을 열지 못함: ${e}`, "bad")));
+  $("vmCancel").addEventListener("click", () => {
+    if (!window.confirm("실행 중인 명령을 끝낼까요? (정리 명령 attack off 는 그대로 돕니다)")) return;
+    invoke("live_cancel_step").catch((e) => vmMsg(`취소 실패: ${e}`, "bad"));
+  });
+  const sendNote = () => {
+    const v = $("vmNote").value.trim();
+    if (!v) return;
+    invoke("live_note", { text: v }).then(() => { $("vmNote").value = ""; }).catch((e) => vmMsg(`메모를 남기지 못함: ${e}`, "bad"));
+  };
+  $("vmNoteBtn").addEventListener("click", sendNote);
+  $("vmNote").addEventListener("keydown", (ev) => { if (ev.key === "Enter") sendNote(); });
+
+  // 마지막으로 실환경(5-VM) 탭을 쓴 PC 는 그 탭으로 바로 연다(로컬 게이트웨이 자동 구동 없이)
+  let lastMode = "";
+  try { lastMode = localStorage.getItem("n2sf.mode") || ""; } catch (_) {}
+  if (lastMode === "vm") {
+    S.auto = false;
+    switchView("vm");
+    banner("실환경(5-VM) 모드로 열었습니다. 로컬 Docker 게이트웨이는 자동으로 켜지 않습니다.", "info");
+  }
   refresh();
 })();
