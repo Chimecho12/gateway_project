@@ -15,6 +15,7 @@ import struct
 import sys
 import time
 
+from .attachments import MAX_REGISTERED_DOCS
 from .binding import certificate_hash
 from .canonical import hash_obj, sha256_hex
 from .text import normalize_content
@@ -42,7 +43,7 @@ def _received_docs(messages: list[dict]) -> list[dict]:
         raise ValueError
     if "[입력]" in prefix or "[/입력]" in prefix:
         raise ValueError
-    if prefix.count("[자료") > 3:
+    if prefix.count("[자료") > MAX_REGISTERED_DOCS:
         raise ValueError
     docs = []
     end = 0
@@ -88,7 +89,7 @@ def _valid(event: dict) -> bool:
         return False
     if "docs" in event:
         docs = event["docs"]
-        if not isinstance(docs, list) or len(docs) > 3 or len({d["id"] for d in docs}) != len(docs):
+        if not isinstance(docs, list) or len(docs) > MAX_REGISTERED_DOCS or len({d["id"] for d in docs}) != len(docs):
             return False
         for d in docs:
             if not (set(d) == {"id", "bytes", "sha"} and _DOC_ID.fullmatch(d["id"]) and _DIGEST.fullmatch(d["sha"])

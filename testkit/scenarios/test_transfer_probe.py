@@ -42,12 +42,15 @@ def events(wire):
     return [json.loads(c.args[0]) for c in wire.send.call_args_list]
 
 
-def test_registered_docs_round_trip_metadata(wire):
+@pytest.mark.parametrize("count", [2, 4, 10])
+def test_registered_docs_round_trip_metadata(wire, count):
     folder = ROOT / "lab" / "datasets"
     registry = json.loads((folder / "registry_source.json").read_text("utf-8"))
+    registered = ("D-1001", "D-1002", "D-2001", "D-2002")[:count]
     docs = {d["doc_id"]: (folder / "documents" / d["file"]).read_text("utf-8")
-            for d in registry["documents"] if d["doc_id"] in ("D-1001", "D-1002")}
-    assert len(docs) == 2
+            for d in registry["documents"] if d["doc_id"] in registered}
+    docs.update({f"D-{4000 + i}": f"추가 합성 자료 {i}" for i in range(count - len(registered))})
+    assert len(docs) == count
     # 서로 다른 줄바꿈, 한글 분해형, 본문 마지막의 공백과 빈 줄도 대조한다.
     docs["D-1001"] = unicodedata.normalize("NFD", docs["D-1001"].replace("\n", "\r\n") + "문서표지  \r\n\r\n")
     template = build_world().catalog.template("TPL-QA-DOC-01", 1)
@@ -73,6 +76,16 @@ def test_registered_docs_round_trip_metadata(wire):
     assert processed["answer"] == returned["answer"] == hashlib.sha256(text.encode()).hexdigest()
     assert returned["bytes"] == len(text.encode())
     assert "표지" not in json.dumps(events(wire), ensure_ascii=False)
+
+
+def test_eleven_distinct_docs_do_not_emit_partial_observations(wire):
+    docs = {f"D-{4000 + i}": f"합성 자료 {i}" for i in range(11)}
+    parts = [RenderPart(d, "document", text, label=d) for d, text in docs.items()]
+    template = build_world().catalog.template("TPL-QA-DOC-01", 1)
+    body = {"messages": render_messages(template, parts)}
+    assert probe.sent(SimpleNamespace(documents=docs), SimpleNamespace(docs=list(docs), model="ext-ai"), body) is None
+    assert probe.received({}, body) is None
+    wire.send.assert_not_called()
 
 
 def test_free_text_cannot_create_attachments(wire):

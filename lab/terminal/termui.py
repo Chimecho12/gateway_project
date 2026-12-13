@@ -53,6 +53,7 @@ from starlette.concurrency import run_in_threadpool
 
 from backend.common import http as safe_http
 from backend.common import transfer_probe
+from backend.common.attachments import MAX_REGISTERED_DOCS as MAX_DOCS
 from backend.common.codes import explain
 from backend.common.service import make_app
 from backend.common.webui import StaticUI, default_root
@@ -67,7 +68,6 @@ APP = "termui"
 DEFAULT_TOKEN_FILE = "/run/n2sf-ui/token.json"
 DEFAULT_PORT = 8090
 MAX_TEXT = 2000  # 질문 글자 수 상한(코드 포인트)
-MAX_DOCS = 3
 MAX_BODY = 16 * 1024  # 요청 본문 상한(공용 BodyLimit 으로 읽기 전에 끊는다)
 MAX_TOKEN_FILE = 64 * 1024
 MAX_INFLIGHT = 4  # 동시에 게이트웨이로 보내는 질문 수

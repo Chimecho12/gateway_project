@@ -297,14 +297,17 @@ function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
   const nextId = useRef(1);
 
   const limit = info?.limits.text_chars ?? 2000;
+  const maxDocs = info?.limits.docs ?? 0;
   const chars = useMemo(() => [...text].length, [text]);
   const tokenOk = info?.token.state === "ok";
   const testIssuer = info?.login.mode !== "keycloak";
   const sessionOk = info?.session.state === "ok";
   const chosen = info?.templates.find((t) => t.id === template);
-  const tplProblem = templateProblem(chosen, docs);
+  const formProblem = info && docs.length > maxDocs
+    ? `첨부는 최대 ${maxDocs}건입니다. 선택한 자료를 줄여 주세요.`
+    : templateProblem(chosen, docs);
   const current = history.find((h) => h.id === shown) ?? null;
-  const canSend = !busy && sessionOk && text.trim().length > 0 && chars <= limit && tplProblem === null;
+  const canSend = !busy && sessionOk && text.trim().length > 0 && chars <= limit && formProblem === null;
 
   useEffect(() => {
     if (feed.current) feed.current.scrollTop = 0;
@@ -334,7 +337,10 @@ function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
     loadInfo();
   };
 
-  const toggleDoc = (id: string) => setDocs((d) => (d.includes(id) ? d.filter((x) => x !== id) : [...d, id].slice(0, info?.limits.docs ?? 3)));
+  const toggleDoc = (id: string) => setDocs((selected) => {
+    if (selected.includes(id)) return selected.filter((x) => x !== id);
+    return selected.length < maxDocs ? [...selected, id] : selected;
+  });
 
   const send = async () => {
     if (!canSend) return;
@@ -411,11 +417,12 @@ function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
   const attachments = (
     <fieldset className="tu-docs">
       <legend>{panel ? "등록 자료 첨부" : "시연용 자료 첨부(표지 등급)"}</legend>
+      {info && <span className="muted small" aria-live="polite">선택 {docs.length}건 · 최대 {maxDocs}건 · 등록 {info.documents.length}건</span>}
       {(info?.documents ?? []).map((d) => (
         <label key={d.doc_id} className="tu-doc">
           <input
             type="checkbox"
-            disabled={panel && !docs.includes(d.doc_id) && docs.length >= (info?.limits.docs ?? 3)}
+            disabled={!docs.includes(d.doc_id) && docs.length >= maxDocs}
             checked={docs.includes(d.doc_id)}
             onChange={() => toggleDoc(d.doc_id)}
           />
@@ -559,7 +566,7 @@ function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
         <fieldset className="tu-compose" aria-label="질문 보내기" disabled={!sessionOk}>
           {drawer === "docs" && attachments}
           {drawer === "options" && <div className="tu-options">{templates}{route}</div>}
-          {tplProblem && <p className="tu-hint">{tplProblem}</p>}
+          {formProblem && <p className="tu-hint">{formProblem}</p>}
           <div className="tu-target">{destination}</div>
           {question}
           <div className="tu-actions">
@@ -612,7 +619,7 @@ function Terminal({ panel, info, infoError, loadInfo }: TerminalProps) {
             {destination}
             {route}
           </div>
-          {tplProblem ? <p className="tu-hint muted small">{tplProblem}</p> : null}
+          {formProblem ? <p className="tu-hint muted small">{formProblem}</p> : null}
           {info && !sessionOk ? <p className="tu-hint muted small">로그인한 뒤 보낼 수 있다</p> : null}
           {sendButton}
           {error ? <ErrorBanner message={error} /> : null}

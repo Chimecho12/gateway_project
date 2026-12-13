@@ -342,6 +342,32 @@ describe("분할 시연 업무 단말", () => {
     expect(screen.getByRole("region", { name: /지난 질의/ }).textContent).toContain(text);
   });
 
+  it("서버 상한인 4건을 고른 뒤 하나를 교체하면 최종 선택한 4건만 전송한다", async () => {
+    const documents = Array.from({ length: 5 }, (_, i) => ({
+      doc_id: `D-${1001 + i}`, title: `공개 자료 ${i + 1}`, grade: "O" as const,
+    }));
+    const posted = mockTerm({ ...INFO, documents, limits: { ...INFO.limits, docs: 4 } }, () => ({ body: PASS }));
+    render(<App />);
+    await screen.findByTestId("session");
+    fireEvent.click(screen.getByRole("button", { name: "첨부" }));
+    const boxes = screen.getAllByRole("checkbox") as HTMLInputElement[];
+    expect(boxes).toHaveLength(5);
+    for (const box of boxes.slice(0, 4)) fireEvent.click(box);
+    expect(screen.getByText("선택 4건 · 최대 4건 · 등록 5건")).toBeTruthy();
+    expect(boxes.map((box) => box.disabled)).toEqual([false, false, false, false, true]);
+    const removed = screen.getByRole("checkbox", { name: /D-1002/ }) as HTMLInputElement;
+    const added = screen.getByRole("checkbox", { name: /D-1005/ }) as HTMLInputElement;
+    fireEvent.click(removed);
+    expect(added.disabled).toBe(false);
+    fireEvent.click(added);
+    expect(removed.disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("질문"), { target: { value: "선택한 문서를 요약해 주세요." } });
+    fireEvent.click(screen.getByRole("button", { name: "전송" }));
+    await screen.findByTestId("answer");
+    expect(posted).toHaveLength(1);
+    expect(posted[0]?.body.docs).toEqual(["D-1001", "D-1003", "D-1004", "D-1005"]);
+  });
+
   it("로그인 전에는 전송을 막고 로그아웃 후 이전 질의와 입력 초안을 비운다", async () => {
     const posted = mockTerm({ ...INFO, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({ body: BLOCK }));
     render(<App />);
