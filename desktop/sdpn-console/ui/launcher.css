@@ -15,26 +15,57 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: var(--ink); font-family: "Pretendard", "Segoe UI", "Malgun Gothic", sans-serif; font-size: 13px; }
-body { display: flex; flex-direction: column; overflow: hidden; }
+body { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #22344d; }
+body.maximized { border: 0; }
 .hidden { display: none !important; }
 
+/* Docker Desktop 스타일 일체형 커스텀 타이틀바 */
 .unified-bar {
-  display: flex; align-items: center; justify-content: space-between; gap: 14px;
-  padding: 10px 18px; background: #080e18; border-bottom: 1px solid var(--line);
-  flex-shrink: 0; flex-wrap: wrap;
+  display: flex; align-items: center; gap: 12px;
+  height: 46px;
+  padding: 0 0 0 14px;
+  background: linear-gradient(90deg, #07121f 0%, #091728 52%, #07111e 100%);
+  border-bottom: 1px solid #1c2e47;
+  flex-shrink: 0;
+  user-select: none;
+  -webkit-user-select: none;
 }
-.brand { display: flex; align-items: center; gap: 10px; }
-.brand-emblem { width: 32px; height: 32px; border-radius: 8px; object-fit: cover; border: 1px solid rgba(16,185,129,.45); }
-.brand strong { display: block; font-size: 14px; letter-spacing: .09em; color: #fff; }
-.brand small { display: block; font-size: 9.5px; font-weight: 700; letter-spacing: .08em; color: var(--emerald); }
+.brand { display: flex; align-items: center; gap: 9px; flex-shrink: 0; }
+.brand-emblem { width: 28px; height: 28px; border-radius: 7px; object-fit: cover; border: 1px solid rgba(16,185,129,.5); box-shadow: 0 0 12px rgba(16,185,129,.22); }
+.brand-copy { display: flex; align-items: center; gap: 7px; }
+.brand strong { font-size: 13.5px; font-weight: 800; letter-spacing: .1em; color: #fff; }
+.brand-pill {
+  font-family: var(--mono); font-size: 9.5px; font-weight: 800; letter-spacing: .07em;
+  color: #34d399; background: rgba(16,185,129,.13); border: 1px solid rgba(16,185,129,.35);
+  padding: 2px 7px; border-radius: 999px;
+}
 
-.mode-tabs { display: flex; gap: 6px; background: var(--subtle); padding: 4px; border-radius: 10px; border: 1px solid var(--line); }
-.mtab { background: transparent; color: var(--sub); border: 1px solid transparent; padding: 6px 12px; border-radius: 7px; font-size: 12px; font-weight: 600; cursor: pointer; }
-.mtab:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,.04); }
-.mtab.active { background: linear-gradient(90deg, rgba(6,182,212,.2), rgba(16,185,129,.12)); border-color: rgba(6,182,212,.45); color: #fff; font-weight: 700; }
-.mtab:disabled { opacity: .4; cursor: not-allowed; }
+.mode-tabs { display: flex; gap: 3px; background: rgba(5, 10, 18, .65); padding: 3px; border-radius: 8px; border: 1px solid #1b2c43; margin-left: 6px; flex-shrink: 0; }
+.mtab { background: transparent; color: var(--sub); border: 1px solid transparent; padding: 5px 11px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+.mtab:hover:not(:disabled) { color: #fff; background: rgba(255,255,255,.05); }
+.mtab.active { background: linear-gradient(90deg, rgba(6,182,212,.24), rgba(16,185,129,.15)); border-color: rgba(6,182,212,.48); color: #fff; font-weight: 700; }
+.mtab:disabled { opacity: .38; cursor: not-allowed; }
 
-.bar-actions { display: flex; align-items: center; gap: 8px; }
+.drag-spacer { flex: 1; min-width: 16px; height: 100%; }
+
+.bar-actions { display: flex; align-items: center; gap: 7px; flex-shrink: 0; padding-right: 10px; }
+
+/* 네이티브 감성의 일체형 윈도우 제어 버튼 (최소화 / 최대화 / 닫기) */
+.win-controls {
+  display: flex; align-items: stretch; height: 100%;
+  border-left: 1px solid rgba(255, 255, 255, .07);
+  flex-shrink: 0;
+}
+.win-btn {
+  width: 46px; height: 100%;
+  display: grid; place-items: center;
+  background: transparent; color: #9fb0c7; border: 0;
+  cursor: pointer; transition: background .12s ease, color .12s ease;
+}
+.win-btn:hover { background: rgba(255, 255, 255, .08); color: #fff; }
+.win-btn:active { background: rgba(255, 255, 255, .14); }
+.win-btn.win-close:hover { background: #e11d48; color: #fff; }
+.win-btn.win-close:active { background: #be123c; color: #fff; }
 
 .banner {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;

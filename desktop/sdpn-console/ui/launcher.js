@@ -257,5 +257,29 @@
     if (p) $("loginHint").textContent = `업무 단말 로그인: lab-user / 비밀번호 파일: ${p} (N2SF_KC_PW_LAB_USER)`;
   }).catch(() => {});
 
+  // 일체형 커스텀 타이틀바 창 제어(최소화·최대화/복원·닫기·더블클릭 최대화)
+  function setMaxIcon(isMax) {
+    document.body.classList.toggle("maximized", Boolean(isMax));
+    const svg = $("winMaxIcon");
+    if (!svg) return;
+    svg.innerHTML = isMax
+      ? '<path d="M3.5 2h6.5v6.5M2 3.8h6.2v6.2H2z" fill="none" stroke="currentColor" stroke-width="1.2"/>'
+      : '<rect x="2" y="2" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.25"/>';
+  }
+  async function syncMaximized() {
+    try { setMaxIcon(await invoke("win_is_maximized")); } catch (_) {}
+  }
+  $("winMin").addEventListener("click", () => invoke("win_minimize").catch(() => {}));
+  $("winMax").addEventListener("click", async () => {
+    try { setMaxIcon(await invoke("win_toggle_maximize")); } catch (_) {}
+  });
+  $("winClose").addEventListener("click", () => invoke("win_close").catch(() => {}));
+  $("titlebar").addEventListener("dblclick", async (ev) => {
+    if (ev.target.closest("button, input, a, .mode-tabs, .win-controls")) return;
+    try { setMaxIcon(await invoke("win_toggle_maximize")); } catch (_) {}
+  });
+  window.addEventListener("resize", () => syncMaximized());
+  syncMaximized();
+
   refresh();
 })();
