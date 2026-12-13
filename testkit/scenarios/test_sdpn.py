@@ -241,3 +241,52 @@ def test_standalone_test_mode_runtime_and_http():
         srv.server_close()
         rt.close()
 
+
+
+def test_standalone_test_mode_attachments_raise_request_grade():
+    """업무 단말 📎 첨부: 등급별 예시 파일 판정, 요청 등급 = max(신고, 첨부), 화면·예시 목록 응답."""
+    import threading
+    import httpx
+    from backend.common import http as safe_http
+    from lab.tools import test_mode
+
+    samples = test_mode.sample_attachments()
+    assert [s["grade"] for s in samples] == ["O", "O", "S", "S", "C", "C"]
+    assert all(s["name"][0] == s["grade"] and s["basis"].startswith("문서 표지") for s in samples)
+    mislabeled = test_mode.judge_attachment("memo.txt", "보안등급: O\n민원인 개인정보 포함")
+    assert mislabeled["grade"] == "S" and "표지보다 높은" in mislabeled["basis"]
+    assert test_mode.judge_attachment("S-보고.txt", "보고 내용")["grade"] == "S"
+    assert test_mode.judge_attachment("메모.txt", "회의 메모: 다음 주 일정 공유")["grade"] == "O"
+    parsed = test_mode.parse_attachments([{"name": "C:\\a\\S_x.txt", "text": "a" * 25_000}, {"name": "", "text": "hi"}, {"bad": 1}, {"name": "4", "text": "x"}])
+    assert [(a["name"], a["chars"]) for a in parsed] == [("S_x.txt", test_mode.MAX_ATTACHMENT_CHARS), ("첨부-2", 2)]
+
+    by_grade = {s["grade"]: s for s in samples}
+    srv, rt = test_mode.create_server("127.0.0.1", 0, seed=True)
+    base = f"http://127.0.0.1:{srv.server_address[1]}"
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        with httpx.Client(timeout=5.0) as cl:
+            page = safe_http.request(cl, "GET", f"{base}/termui/").text
+            assert "%%" not in page and "/test/attachments" in page
+            assert 'id="viewer"' in page and "openViewer" in page  # 첨부 열람 창
+            listed = safe_http.request(cl, "GET", f"{base}/test/attachments").json()
+            assert all(s["text"] and s["basis"] for s in listed["samples"])  # 열람 창이 쓰는 본문·판정 근거
+            assert [s["name"] for s in listed["samples"]] == [s["name"] for s in samples] and listed["max_attachments"] == 3
+
+            def ask(grade: str, **kw):
+                body = {"grade": "O", "requested": "ext", "prompt": "첨부 자료를 요약해 주세요", **kw,
+                        "attachments": [{"name": by_grade[grade]["name"], "text": by_grade[grade]["text"]}]}
+                return safe_http.request(cl, "POST", f"{base}/test/submit", json=body).json()
+
+            r = ask("S")
+            assert r["decision"]["route"] == "int-ai" and r["decision"]["codes"] == ["S-INT"]
+            assert (r["declared_grade"], r["effective_grade"], r["escalated_by"]) == ("O", "S", "attachment")
+            assert r["attachments"][0]["grade"] == "S" and "text" not in r["attachments"][0]
+            r = ask("C", kind="benign")
+            assert r["decision"]["codes"] == ["B-GRD"] and "전달되지 않았습니다" in r["answer"]
+            r = ask("O")
+            assert r["effective_grade"] == "O" and r["escalated_by"] is None
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        rt.close()
