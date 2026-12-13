@@ -55,6 +55,7 @@
   <section id="banner" class="banner info" role="status" aria-live="polite">
     <span id="bannerText">환경을 점검하는 중…</span>
     <div class="banner-btns">
+      <button id="switchVm" class="btn small" type="button" disabled>VirtualBox VM 연결</button>
       <button id="bannerTestBtn" class="btn test-btn small" type="button" hidden>테스트 모드로 바로 실행</button>
       <button id="cancelAuto" class="btn small" type="button" hidden>자동 구동 취소</button>
     </div>
@@ -83,6 +84,7 @@
           <button class="btn test-btn" id="enterTestMode" type="button">테스트 모드 시작 (Docker 없이 실행)</button>
           <button class="btn" data-task="scenario" type="button">▶ 시연 시나리오 실행</button>
           <button class="btn" id="enterConsole" type="button">실시간 관제 열기</button>
+          <button id="vmDashboard" class="btn" type="button" hidden>관제 별도 창 열기</button>
           <button class="btn" id="enterSplit" type="button">분할 시연 열기</button>
           <button class="btn" data-task="setup" type="button">환경 준비</button>
           <button class="btn danger" data-task="down" type="button">게이트웨이 내리기</button>
@@ -105,6 +107,13 @@
   <!-- VIEW 3: 시안 C 기반 3-Pane 라이브 시연 워크벤치 (좌: 단말·시나리오 러너 | 우상: 실시간 토폴로지 | 우하: ML 수식 + NetFlow/OIDC) -->
   <div id="viewSplit" class="view-pane split-pane hidden">
     <aside class="split-left">
+      <section id="vmSplitPane" class="scenario-pane" hidden>
+        <div class="sc-intro"><b>업무 단말 입력 · VirtualBox</b>
+          <small>별도 창에서 로그인하고 질의를 보내면 오른쪽 관제 화면에 처리 결과가 표시됩니다.</small>
+        </div>
+        <button id="vmTerminal" class="btn primary" type="button" disabled>업무 단말 열기 ↗</button>
+        <ul id="vmSplitChecks" class="checks"></ul>
+      </section>
       <div class="split-head">
         <div class="left-switch">
           <button id="swScenario" class="sw-btn active" type="button">시나리오 러너</button>

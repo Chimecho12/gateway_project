@@ -20,6 +20,14 @@ html, body { margin: 0; padding: 0; height: 100%; background: var(--bg); color: 
 body { display: flex; flex-direction: column; overflow: hidden; border: 1px solid #cbd5e1; }
 body.maximized { border: 0; }
 .hidden { display: none !important; }
+.vm-mode .split-left > .split-head, .vm-mode #leftScenarioPane,
+[hidden], .vm-mode [data-task], .vm-mode .repo, .vm-mode #toggleTestMode,
+.vm-mode #enterTestMode, .vm-mode .actions + .hint { display: none !important; }
+@media (max-width: 1200px) {
+  body.vm-mode .unified-bar { gap: 6px; padding-left: 10px; }
+  body.vm-mode .brand { width: auto; }
+  body.vm-mode .mtab { padding: 0 7px; }
+}
 
 /* 일체형 스위스 라이트 커스텀 타이틀바 (44px) */
 .unified-bar {
@@ -194,3 +202,11 @@ body.maximized { border: 0; }
 .vm-recs li small { display: block; font-family: var(--mono); font-size: 9.5px; color: var(--muted); word-break: break-all; }
 .vm-recs li .vm-row { margin-top: 4px; }
 .vm-recs li.active { border-color: #fca5a5; }
+
+#vmSplitPane { padding: 12px; overflow: auto; }
+#vmSplitChecks { padding: 0; list-style: none; overflow-wrap: anywhere; }
+#vmSplitChecks li { display: grid; grid-template-columns: 1fr auto; gap: 4px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+#vmSplitChecks .detail, #vmSplitChecks .fix { grid-column: 1 / -1; font-size: 11.5px; color: var(--sub); }
+#vmSplitChecks .dot { display: none; }
+#vmSplitChecks .ok .state { color: var(--green, #047857); }
+#vmSplitChecks .bad .state { color: var(--red); }
