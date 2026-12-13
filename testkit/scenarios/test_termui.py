@@ -259,7 +259,6 @@ def test_tu03_question_and_answer_never_reach_logs(tu, caplog, capfd):
         ({"text": 3}, "empty_text"),
         ({"docs": "D-1001"}, "bad_docs"),
         ({"docs": ["D-1001", "D-1001"]}, "bad_docs"),
-        ({"docs": ["D-1001", "D-3001", "D-1001", "D-3001"]}, "bad_docs"),
         ({"docs": ["D-9999"]}, "unknown_doc"),
         ({"docs": ["../core/keys/store_key"]}, "unknown_doc"),
         ({"declare": "X"}, "bad_declare"),
@@ -273,6 +272,23 @@ def test_tu04_input_limits_and_format(tu, over, code):
     r = ask(client, **over)
     assert r.status_code == 400 and r.json()["error"]["code"] == code
     assert FakeTerminal.calls == []
+
+
+@pytest.mark.parametrize("count", [4, 10, 11])
+def test_tu04_multiple_registered_documents(tu, count):
+    client, token_file = tu
+    docs = ["D-1001", "D-1002", "D-2001", "D-2002"] + [f"D-{4000 + i}" for i in range(count - 4)]
+    for doc in docs:
+        (config.STATE_DIR / "documents" / f"{doc}.txt").write_text("합성 자료", encoding="utf-8")
+    ready(client, token_file)
+    response = ask(client, docs=docs)
+    if count > 10:
+        assert response.status_code == 400 and response.json()["error"]["code"] == "bad_docs"
+        assert not FakeTerminal.calls
+    else:
+        assert response.status_code == 200
+        assert FakeTerminal.calls[0]["docs"] == docs
+        assert [FakeTerminal.calls[0]["doc_grades"][d] for d in docs[:4]] == ["O", "O", "S", "S"]
 
 
 def test_tu04b_text_at_limit_passes_and_body_size_is_capped(tu):
@@ -365,7 +381,7 @@ def test_tu06_info_masks_terminal_id_and_sets_security_headers(tu, monkeypatch):
     assert info["terminal"] == "TERM…" and "001" not in info["terminal"]
     assert [d["doc_id"] for d in info["documents"]] == ["D-1001", "D-3001"]
     assert {d["doc_id"]: d["grade"] for d in info["documents"]} == {"D-1001": "O", "D-3001": "C"}
-    assert info["limits"] == {"text_chars": termui.MAX_TEXT, "docs": termui.MAX_DOCS} and info["model_display"] is True
+    assert info["limits"] == {"text_chars": termui.MAX_TEXT, "docs": 10} and info["model_display"] is True
     assert {d["model"] for d in info["destinations"]} == {"ext-ai", "int-ai"}
     for path in ("/api/info", "/healthz", "/"):
         h = client.get(path).headers

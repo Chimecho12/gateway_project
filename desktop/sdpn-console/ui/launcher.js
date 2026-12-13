@@ -705,6 +705,10 @@
   try { lastMode = localStorage.getItem("n2sf.mode") || ""; } catch (_) {}
   async function init() {
     S.vm = await invoke("vm_mode");
+    if (!S.vm && (await invoke("get_test_mode")).split_start) {
+      setLeftMode("term");
+      return enterTestMode("split", "live");
+    }
     if (S.vm) {
       S.auto = false;
       document.body.classList.add("vm-mode");

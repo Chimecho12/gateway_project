@@ -49,6 +49,19 @@ def test_inconsistent_evidence_never_passes(index, key, value):
     assert len(results) == 1 and not results[0][0]
 
 
+def test_internal_route_requires_every_attachment_in_order():
+    events = exchange("int")
+    docs = [{"id": f"D-{2000 + i}", "sha": str(i) * 64, "bytes": 100 + i} for i in range(4)]
+    events[0][1]["docs"] = docs
+    events[1][1]["docs"] = docs.copy()
+    results, _ = run(events)
+    assert results[0][0] and "자료 4건 일치" in results[0][1]
+    for incomplete in (docs[:-1], list(reversed(docs)), [*docs[:3], dict(docs[3], sha="0" * 64)]):
+        events[1][1]["docs"] = incomplete
+        results, _ = run(events)
+        assert not results[0][0]
+
+
 def test_hash_prefix_alone_does_not_match():
     events = exchange()
     events[1][1]["docs"][0]["sha"] = "a" * 63 + "b"

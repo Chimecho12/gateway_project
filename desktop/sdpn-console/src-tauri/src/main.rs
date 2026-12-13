@@ -605,7 +605,9 @@ fn stop_test_mode() -> serde_json::Value {
 
 #[tauri::command]
 fn get_test_mode() -> serde_json::Value {
-    test_mode::status()
+    let mut state = test_mode::status();
+    state["split_start"] = serde_json::json!(!vm::active() && std::env::args_os().any(|a| a == "--test-split"));
+    state
 }
 
 #[tauri::command]
@@ -733,6 +735,8 @@ fn main() {
         .invoke_handler(launcher_only(tauri::generate_handler![
             vm::vm_mode,
             vm::vm_terminal_panel,
+            vm::vm_panel_selection,
+            vm::vm_integrity,
             check_env,
             set_repo,
             start_docker,
