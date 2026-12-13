@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -59,7 +60,9 @@ def _ctl(*args: str) -> None:
 
 
 def _policy(variant: str, live: str) -> None:
-    subprocess.run([sys.executable, "-m", "lab.tools.policy", "apply", variant, "--live", live], check=True, capture_output=True)
+    # 실험 실행기는 시험 조립이다: 판 전환을 시험용 자동 2인 승인으로 한다(N2SF_LAB_ONLY=1, W4 A-H2)
+    subprocess.run([sys.executable, "-m", "lab.tools.policy", "apply", variant, "--live", live], check=True, capture_output=True,
+                   env={**os.environ, "N2SF_LAB_ONLY": "1"})
 
 
 def _ready() -> None:

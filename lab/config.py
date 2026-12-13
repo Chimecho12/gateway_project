@@ -54,7 +54,15 @@ TERMINAL_CORE_URL = os.environ.get("N2SF_TERMINAL_CORE_URL", "https://gateway_co
 AGENT_URL = os.environ.get("N2SF_AGENT_URL", "https://control_agent:8089")
 TLS_DIR = os.environ.get("N2SF_TLS_DIR", "")  # 비우면 상태 폴더의 tls/(ca.pem, 서버 또는 단말 인증서·열쇠, crl.pem)
 DEVICE_CERT = os.environ.get("N2SF_DEVICE_CERT", "device")  # 단말 인증서 이름(tls/<이름>.pem·.key)
-DEVICE_MTLS = os.environ.get("N2SF_DEVICE_MTLS", "1") == "1"  # core: 단말 요청에 인증서 필수. 0 은 단위 시험·이전 구성 비교용
+# core: 단말 요청에 인증서 필수. 0 은 단위 시험·이전 구성 비교용이며 N2SF_LAB_ONLY=1 일 때만 기동한다(lab_only, runtime.build_core)
+DEVICE_MTLS = os.environ.get("N2SF_DEVICE_MTLS", "1") == "1"
+LAB_ONLY_ENV = "N2SF_LAB_ONLY"
+
+
+def lab_only() -> bool:
+    """시험 조립임을 명시했는지(N2SF_LAB_ONLY=1). 시험 전용 경로(관리 PC 도구의 자동 2인 승인, 단말 인증서 없는 core 기동)는
+    이 값이 켜졌을 때만 연다. 부르는 때의 환경을 본다(시험이 바꿀 수 있게)."""
+    return os.environ.get(LAB_ONLY_ENV, "") == "1"
 TERMINALS_DIR = os.environ.get("N2SF_TERMINALS_DIR", "/data/terminals")  # 단말 상태 등록부(에이전트 수신만 씀, core·control 은 읽기)
 AGENT_RUNTIME = os.environ.get("N2SF_AGENT_RUNTIME", "/data/runtime")  # 모의 에이전트의 적용 규칙·모드·상태 파일
 # 단말 방화벽 적용기(lab.agent.applier)의 상태 폴더(읽기 전용). 비우면 적용기 없이 모의(enforcer sim, local_up)

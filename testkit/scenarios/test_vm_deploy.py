@@ -508,9 +508,10 @@ def _claims(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
 
 
-def _tool(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", "lab.tools.vm_bundle", *args], cwd=ROOT, capture_output=True,
-                          encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, check=False, timeout=120)
+def _tool(*args: str, drop: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    return subprocess.run([sys.executable, "-m", "lab.tools.vm_bundle", *args], cwd=ROOT, capture_output=True, stdin=subprocess.DEVNULL,
+                          encoding="utf-8", env={**env, "PYTHONIOENCODING": "utf-8"}, check=False, timeout=120)
 
 
 def test_tokens_come_from_pc_state_and_admin_tokens_are_never_printed(dist, tmp_path):
@@ -552,7 +553,7 @@ def _send_policy(pc: Path, ctl, variants: list[str], *, base: str | None = None)
     ctl.approve(draft["draft_id"])
     f = pc / "policy_drafts" / f"{draft['draft_id']}.json"
     f.write_text(json.dumps(ctl.detail(draft["draft_id"]), ensure_ascii=False), encoding="utf-8")
-    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "self_approved_test")  # 시험 자동 승인(N2SF_LAB_ONLY=1)
     assert r.returncode == 0, r.stdout + r.stderr
     return json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8")), r.stdout
 
@@ -578,6 +579,20 @@ def test_policy_signing_on_the_pc_raises_the_issue_and_switches_path2(dist, tmp_
     assert r.returncode != 0 and live == json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
     r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(pc / "policy_drafts" / f"{off['approval']['draft_id']}.json"))
     assert r.returncode != 0
+    # W4 A-H1·A-H2: n2sf.ps1 policy-sign 은 policy-diff(이 PC 가 계산한 차이)를 보이고 yes 를 받은 뒤에만 --confirm 으로 서명한다
+    ctl.approve(pending["draft_id"])
+    f.write_text(json.dumps(ctl.detail(pending["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-diff", "--pc-state", str(pc), "--draft-file", str(f))
+    assert r.returncode == 0 and "experiments.ohttp_only" in r.stdout and f"바탕 발행 번호 {off['issue']}" in r.stdout, r.stdout + r.stderr
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))  # 확인 방식이 없으면(컨테이너는 묻지 못한다) 서명하지 않는다
+    assert r.returncode != 0 and "서명 전 확인이 없다" in r.stderr, r.stdout + r.stderr
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "self_approved_test", drop=("N2SF_LAB_ONLY",))
+    assert r.returncode != 0 and "N2SF_LAB_ONLY" in r.stderr, r.stdout + r.stderr  # 시험 자동 승인 표시는 시험 조립에서만
+    assert live == json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "interactive")
+    assert r.returncode == 0, r.stdout + r.stderr
+    row = [json.loads(x) for x in (pc / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()][-1]
+    assert row["kind"] == "policy_sign" and row["confirm"] == "interactive" and row["diff_base_issue"] == off["issue"] and row["diff_total"] >= 1
 
 
 def _approved(bundle: dict) -> list[str]:

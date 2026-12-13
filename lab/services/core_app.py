@@ -145,6 +145,7 @@ async def healthz():
         "policy_version": policy.policy_version if policy is not None else None,
         "scope_version": policy.scope_version if policy is not None else None,
         "registry_snapshot": runtime.registry.snapshot_hash[:16],
+        "device_mtls": runtime.pipeline.device_required,  # 단말 인증서 필수 여부(끈 조립은 N2SF_LAB_ONLY=1 시험뿐)
         "schemas": schema_versions(),
         "telemetry": runtime.telemetry.stats(),
         "store": store,

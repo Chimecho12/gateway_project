@@ -13,6 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONIOENCODING=utf-8 MSYS_NO_PATHCONV=1
+export N2SF_LAB_ONLY=1  # 시험 조립 명시: lab-admin 초안 → lab-admin2 승인을 한 실행기가 한다(lab.tools.policy apply, W4 A-H2)
 if [ -z "${PYTHON:-}" ]; then
   if [ -x .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python; elif [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; else PYTHON=python3; fi
 fi

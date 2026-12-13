@@ -76,7 +76,7 @@ docker 모드에서는 control 만 호스트 127.0.0.1:8087 로 열린다(contro
 
 끝내기: `bash scripts/local_down.sh`. 실험 정책을 바꿨으면 먼저 `python -m lab.tools.policy apply default --live state/policy_live`.
 
-정책 판 바꾸기(D3): `lab.tools.policy apply <판>` 은 control(기본 127.0.0.1:8087, `N2SF_CONTROL_URL`)에 초안을 관리자 A(작성자)로 내고 관리자 B 로 승인받은 뒤, 승인서를 확인하고 관리 PC 의 정책 서명 키로 서명한다(시험용 자동 2인 승인. 토큰은 `N2SF_TOKEN_ADMIN_AUTHOR`·`N2SF_TOKEN_ADMIN`, 없으면 시험 발급자 폴더에서 만든다). 사람이 하는 흐름은 관리 대시보드 정책 화면에서 초안 → 다른 관리자 승인 → `python -m lab.tools.policy sign <초안 번호>` 다. control 이 떠 있지 않으면 서명하지 않는다.
+정책 판 바꾸기(D3): `lab.tools.policy apply <판>` 은 control(기본 127.0.0.1:8087, `N2SF_CONTROL_URL`)에 초안을 관리자 A(작성자)로 내고 관리자 B 로 승인받은 뒤, 승인서를 확인하고 관리 PC 의 정책 서명 키로 서명한다(시험용 자동 2인 승인. 토큰은 `N2SF_TOKEN_ADMIN_AUTHOR`·`N2SF_TOKEN_ADMIN`, 없으면 시험 발급자 폴더에서 만든다). 이 자동 승인(`apply`, 승인까지 하는 `pin-proposal`·`relay-proposal`, `terminal_ctl act`)은 셸에 `export N2SF_LAB_ONLY=1` 이 있을 때만 돈다. 이 절의 `apply` 명령은 그 값을 켠 셸에서 친다(`scripts/*.sh` 시험은 스스로 켠다). 사람이 하는 흐름은 관리 대시보드 정책 화면에서 초안 → 다른 관리자 승인 → `python -m lab.tools.policy sign <초안 번호>` 다. `sign` 은 이 PC 가 직접 계산한 차이를 모두 보이고 `yes` 를 받은 뒤 서명한다(콘솔이 아니면 `--yes`). control 이 떠 있지 않으면 서명하지 않는다.
 
 ### 1-1. 업무 단말 화면과 실시간 관제로 시연하기(단일 PC)
 
@@ -167,6 +167,7 @@ bash scripts/docker_check.sh --down               # termui 두 컨테이너와 u
 
 ```bash
 # Docker(단일 PC, N2SF_KEEP_UP=1 bash scripts/docker_check.sh 로 남겨 둔 스택). 관리자 토큰은 도구가 시험 발급자로 만든다
+export N2SF_LAB_ONLY=1   # act 의 시험용 자동 2인 승인은 이 값이 있을 때만(--no-approve 초안만 내기는 값 없이도 된다)
 T="python -m lab.tools.terminal_ctl --state .run/docker_check/state --live .run/docker_check/state/terminal_policy_live --control-url http://127.0.0.1:8087"
 $T refs                                            # 단말 ID → 참조값(관리 PC 의 발급 표에서만)
 $T act isolate --terminal TERM-LAB-001 --reason 시연   # 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → 운영 중 폴더

@@ -25,7 +25,7 @@ sudo chmod 700 /home/dpprove /home/dpverify /home/dpprove/dp/keys /home/dpverify
 ok "작업 공간 폴더와 두 계정의 dp 폴더"
 if [ ! -x /home/dpprove/dp/venv/bin/python ]; then
   sudo -iu dpprove bash -c 'python3 -m venv ~/dp/venv && ~/dp/venv/bin/pip install -q --upgrade pip \
-    && ~/dp/venv/bin/pip install -q torch --index-url https://download.pytorch.org/whl/cpu \
+    && ~/dp/venv/bin/pip install -q torch==2.15.0 --index-url https://download.pytorch.org/whl/cpu \
     && ~/dp/venv/bin/pip install -q -r /opt/dp/kit/requirements-teampc-prover.txt --extra-index-url https://download.pytorch.org/whl/cpu \
     && ~/dp/venv/bin/pip freeze > ~/dp/records/pip-freeze.txt' || die "증명자 venv 설치 실패"
 fi

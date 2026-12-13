@@ -10,7 +10,10 @@ PC 에 파이썬을 따로 깔지 않도록 서비스 이미지 컨테이너에�
   policy-draft --pc-state P [--base gpt2|gemma3|mock|gpt2,gemma3] [판 ...]  정책 초안 요청 본문(기본 판 + 주어진 판, 망 없이)
                                                 → P/policy_drafts/outgoing.json. n2sf.ps1 이 control 에 초안(관리자 A)·승인(관리자 B)을 보낸다
                                                 --base: 운영 중 node 모델에 맞춰 기본 판을 바꾼다(n2sf.ps1 model)
-  policy-sign --pc-state P --draft-file F       control 의 승인된 초안 상세(F)를 승인서 확인 뒤 서명 → P/policy_live/policy_bundle.json
+  policy-diff --pc-state P --draft-file F       승인된 초안 상세(F)와 이 PC 의 바탕 판의 차이를 모두 출력(서명하지 않음)
+  policy-sign --pc-state P --draft-file F --confirm interactive|yes_flag|self_approved_test
+                                                control 의 승인된 초안 상세(F)를 승인서 확인 뒤 서명 → P/policy_live/policy_bundle.json
+                                                (확인 방식이 없으면 서명하지 않는다. n2sf.ps1 policy-sign 이 policy-diff 를 보이고 yes 를 받는다)
   terminal-ref --pc-state P --terminal TERM-LAB-002   단말 ID → 참조값(관리 API 경로용 HMAC 값, 원값은 control 에 가지 않는다)
   terminal-sign --pc-state P --draft-file F     control 의 승인된 단말 제어 초안(F)을 승인서 확인 뒤 서명 → P/terminal_policy_live/terminal_policy.json
                                                 (n2sf.ps1 terminal 이 gw 의 운영 중 단말 정책 폴더로 보낸다. FR-OPS-05)
@@ -70,7 +73,10 @@ CODE_SKIP_DIRS = {"__pycache__", ".pytest_cache", "node_modules", ".run", "state
 CODE_SKIP_PREFIX = ("lab/models/hf", "deploy/teampc", "testkit/audit/mock_deepprove")
 CODE_SKIP_SUFFIX = (".pyc", ".pyo", ".safetensors", ".bin", ".log")
 # DeepProve 실행 파일·키·증명과 감사 묶음·표본(팀 PC 와 core 상태 폴더에만. VM 묶음에 넣지 않고, 들어 있으면 check 가 위반으로 본다)
-DP_DENY = re.compile(r"(^|/)(llm-proof-[^/]*|deep-prove[^/]*|extract-logits[^/]*|bench-llm[^/]*|[^/]+\.(pk|vk|age)|dp/samples/[^/]+)$")
+# 팀 PC 비밀 이름(난수 씨앗·결과 서명 열쇠·옮김 age 열쇠)도 teampc_kit.DENY 와 같이 막는다(W4 C-L7). 가중치(*.safetensors)는
+# node 묶음에 들어가야 하므로 여기서는 막지 않는다
+DP_DENY = re.compile(r"(^|/)(llm-proof-[^/]*|deep-prove[^/]*|extract-logits[^/]*|bench-llm[^/]*|[^/]+\.(pk|vk|age|agekey)|dp/samples/[^/]+"
+                     r"|rng_seed|result_sign\.json)$")
 FRONTEND_DIST = Path("frontend/dist")  # gw 의 pathmon·control 이 /ui 로 붙인다(gw 묶음에만)
 
 
@@ -291,21 +297,38 @@ def policy_draft(pc: Path, variants: list[str]) -> tuple[dict, Path]:
     return body, out
 
 
-def policy_sign(pc: Path, draft_file: Path) -> dict:
-    """control 의 승인된 초안 상세를 승인서 확인 뒤 서명해 pc/policy_live 에 쓴다(lab.tools.policy.sign_approved)."""
+def policy_diff(pc: Path, draft_file: Path) -> int:
+    """승인된 초안 상세의 내용을 이 PC 의 바탕 판과 직접 비교해 변경점을 모두 출력한다(서명하지 않는다, W4 A-H1).
+    n2sf.ps1 policy-sign 이 이 출력을 보인 뒤 사람에게 확인을 받고 policy-sign --confirm 으로 서명한다."""
     from lab.tools import policy as policy_tool
 
     detail = json.loads(draft_file.read_text(encoding="utf-8-sig"))
-    return policy_tool.sign_approved(pc, pc / "policy_live", detail, actor="pc-admin")
+    proposed, approval = detail.get("proposed"), detail.get("approval")
+    if not isinstance(proposed, dict) or not isinstance(approval, dict):
+        print("승인되지 않은 초안이다(2인 승인 뒤에만 서명한다)")
+        return 3
+    changes, seen = policy_tool.local_changes(pc, pc / "policy_live", proposed, approval.get("base_issue"))
+    policy_tool.show_changes(changes, seen)
+    return 0
 
 
-def terminal_sign(pc: Path, draft_file: Path) -> dict:
+def policy_sign(pc: Path, draft_file: Path, confirm: str | None = None) -> dict:
+    """control 의 승인된 초안 상세를 승인서 확인 뒤 서명해 pc/policy_live 에 쓴다(lab.tools.policy.sign_approved).
+    이 도구는 컨테이너에서 출력만 보이므로 묻지 않는다: confirm(interactive = n2sf.ps1 이 차이를 보이고 yes 를 받았다, yes_flag,
+    self_approved_test = 시험 자동 승인)이 없으면 서명하지 않는다."""
+    from lab.tools import policy as policy_tool
+
+    detail = json.loads(draft_file.read_text(encoding="utf-8-sig"))
+    return policy_tool.sign_approved(pc, pc / "policy_live", detail, actor="pc-admin", confirm=confirm)
+
+
+def terminal_sign(pc: Path, draft_file: Path, self_approved: bool = False) -> dict:
     """control 의 승인된 단말 초안 상세를 승인서 확인 뒤 서명해 pc/terminal_policy_live 에 쓴다(lab.tools.terminal_ctl.sign_approved).
     인증서 폐기면 pc/admin/pki 의 폐기 목록을 다시 서명한다(VM 에는 서명 단말 정책이 곧바로 폐기를 알린다)."""
     from lab.tools import terminal_ctl
 
     detail = json.loads(draft_file.read_text(encoding="utf-8-sig"))
-    return terminal_ctl.sign_approved(pc, pc / "terminal_policy_live", detail, actor="pc-admin", crl_roots=[])
+    return terminal_ctl.sign_approved(pc, pc / "terminal_policy_live", detail, actor="pc-admin", crl_roots=[], self_approved=self_approved)
 
 
 def build(dist: Path, model: str, rev: str = "", force: bool = False) -> int:
@@ -509,15 +532,21 @@ def main() -> None:
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--base", help="기본 판을 이 모델에 맞춰 바꾼 뒤 초안(n2sf.ps1 model): gpt2 | gemma3 | mock | gpt2,gemma3(바꾸는 동안)")
     s.add_argument("variants", nargs="*")
+    s = sub.add_parser("policy-diff", help="승인된 초안과 이 PC 의 바탕 판의 차이(서명하지 않음)")
+    s.add_argument("--pc-state", required=True, type=Path)
+    s.add_argument("--draft-file", required=True, type=Path)
     s = sub.add_parser("policy-sign")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--draft-file", required=True, type=Path)
+    s.add_argument("--confirm", choices=["interactive", "yes_flag", "self_approved_test"], default=None,
+                   help="서명 전 확인 방식(없으면 서명하지 않는다). self_approved_test 는 N2SF_LAB_ONLY=1 에서만")
     s = sub.add_parser("terminal-ref", help="단말 ID → 참조값(HMAC, 관리 API 경로에 쓴다)")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--terminal", required=True)
     s = sub.add_parser("terminal-sign", help="승인된 단말 제어 초안을 승인서 확인 뒤 서명(pc-state/terminal_policy_live)")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--draft-file", required=True, type=Path)
+    s.add_argument("--self-approved-test", action="store_true", help="시험용 자동 2인 승인으로 온 초안(N2SF_LAB_ONLY=1 에서만)")
     s = sub.add_parser("token")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--kinds", default="user,experimenter", help="쉼표 구분: user, experimenter, admin-author(관리자 A), admin(관리자 B)")
@@ -551,8 +580,10 @@ def main() -> None:
         models = ",".join(m["model_id"] for d in b.get("destinations", []) if d.get("dest_id") == "ext-ai" for m in d.get("approved_models", []))
         print(f"초안 요청: {b['policy_version']} (transport.mode={b['transport']['mode']}, ohttp_only={b['experiments']['ohttp_only']}, "
               f"ext-ai 승인 모델 {models or '-'}) → {DRAFT_OUT}")
+    elif a.cmd == "policy-diff":
+        sys.exit(policy_diff(a.pc_state, a.draft_file))
     elif a.cmd == "policy-sign":
-        b = policy_sign(a.pc_state, a.draft_file)
+        b = policy_sign(a.pc_state, a.draft_file, a.confirm)
         models = ",".join(m["model_id"] for d in b.get("destinations", []) if d.get("dest_id") == "ext-ai" for m in d.get("approved_models", []))
         print(f"서명: {b['policy_version']} 발행 번호 {b['issue']} 초안 {b['approval']['draft_id']} (transport.mode={b['transport']['mode']}, "
               f"ohttp_only={b['experiments']['ohttp_only']}, ext-ai 승인 모델 {models or '-'})")
@@ -564,7 +595,7 @@ def main() -> None:
             if a.cmd == "terminal-ref":
                 print(terminal_ctl.resolve_ref(a.pc_state, a.terminal, None))
             else:
-                print("서명: " + terminal_ctl.summary(terminal_sign(a.pc_state, a.draft_file)))
+                print("서명: " + terminal_ctl.summary(terminal_sign(a.pc_state, a.draft_file, a.self_approved_test)))
         except (PolicyToolError, OSError, ValueError, KeyError) as exc:
             sys.exit(f"단말 제어 실패: {exc}")
     elif a.cmd == "token":

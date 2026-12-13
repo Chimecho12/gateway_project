@@ -50,4 +50,8 @@ N2SF_STATE=state/control N2SF_POLICY_LIVE_DIR=state/policy_live N2SF_CONTROL_DAT
   N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_PATHMON_URL=http://127.0.0.1:8086 python -m uvicorn lab.services.control_app:app --port 8087
 ```
 
-control 에는 정책 묶음 서명 키가 없다(R2-M4). 2인 승인서는 `state/control/keys/policy_approval_signing.json`(POL-APPROVE-01)으로 서명하고, 관리 PC 도구(`lab.tools.policy sign`, `n2sf.ps1 policy-sign`)가 그 승인서와 내용 해시를 확인한 뒤에만 `state/admin/keys/policy_signing.json` 으로 묶음을 서명한다. 시험: `test_policy_flow.py`(PF01~PF12). 시험: `test_path_control.py`(CT01~CT03, PC02), `test_frontend.py`(UI02~UI05: 정적 파일·경로 순회·실험 결과 API).
+control 에는 정책 묶음 서명 키가 없다(R2-M4). 2인 승인서는 `state/control/keys/policy_approval_signing.json`(POL-APPROVE-01)으로 서명하고, 관리 PC 도구(`lab.tools.policy sign`, `n2sf.ps1 policy-sign`)가 그 승인서와 내용 해시를 확인한 뒤에만 `state/admin/keys/policy_signing.json` 으로 묶음을 서명한다. 서명 전에 관리 PC 가 자기 보관 판과 직접 비교한 차이를 모두 보이고 `yes`(콘솔이 아니면 `--yes`·`-Yes`)를 받는다(CR-W4-06). 변경이 200건을 넘는 초안은 승인하지 않는다(409 `too_many_changes`, CR-W4-07).
+
+한계(검토 B M-1·M-2, 코드는 그대로):
+- 승인서(POL-APPROVE-01) 확인은 control 과 관리 PC 도구가 한다. 서명 단말 정책을 읽는 core·에이전트 수신(`lab/services/runtime.py`·`agent_app.py` 의 `terminal_policy_watcher(state)`)과 단말 에이전트(`lab/agent/__main__.py` `load_policy(…, self.ring)`)는 정책 서명 키만 확인한다. 소비 쪽 최종 방어선은 정책 서명 키다.
+- 단말 상태 보고는 단말의 자기 신고다. 규칙 해시는 적용기가 그 프로필이 걸렸다고(synced) 하면 템플릿 해시를 보내며 실제 nft 목록을 해시한 값이 아니다. 수신 쪽은 `seq` 증가를 확인하지 않고, 단말 컨테이너와 에이전트가 같은 단말 열쇠(`device.key`, `lab/tools/provision.py` KEY_PLACEMENT)를 쓴다. 침해된 단말은 정상 보고를 직접 낼 수 있다. 시험: `test_policy_flow.py`(PF01~PF12). 시험: `test_path_control.py`(CT01~CT03, PC02), `test_frontend.py`(UI02~UI05: 정적 파일·경로 순회·실험 결과 API).

@@ -285,6 +285,10 @@ class DraftBook:
             if hmac.compare_digest(draft.author_ref, actor.ref):
                 self._append("policy_draft_approve_rejected", actor_ref=actor.ref, draft_id=draft_id, reason="GOV-POL-01")
                 raise DraftError("GOV-POL-01", "작성자와 승인자가 같은 계정", 403)
+            if len(draft.changes) > MAX_CHANGES:
+                # 화면·응답은 앞 MAX_CHANGES 건만 싣는다. 승인자가 보지 못한 변경이 있는 초안은 승인하지 않는다(W4 A-H3)
+                self._append("policy_draft_approve_rejected", actor_ref=actor.ref, draft_id=draft_id, reason="too_many_changes")
+                raise DraftError("too_many_changes", f"변경 {len(draft.changes)}건이 한 번에 보이는 상한({MAX_CHANGES}건)을 넘는다(초안을 나눠 낸다)", 409)
             bundle, base = self.base()
             if bundle.issue != draft.base_issue:
                 raise DraftError("stale", "초안을 만든 뒤 적재된 정책 판이 바뀌었다(초안을 다시 만든다)", 409)

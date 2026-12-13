@@ -20,10 +20,14 @@ export const SAMPLE_STATE: Record<string, string> = {
   bind_failed: "결속 실패",
   purged: "삭제",
 };
-export const PROPOSAL_LABEL: Record<string, string> = { suspend_destination: "목적지 정지 제안", check_prover: "증명자 점검 제안" };
+export const PROPOSAL_LABEL: Record<string, string> = {
+  suspend_destination: "목적지 정지 제안",
+  check_prover: "증명자 점검 제안",
+  check_node: "노드 점검 제안",
+};
 
 export function proposalText(p: DpProposalRow): string {
-  const base = `${PROPOSAL_LABEL[p.proposal] ?? p.proposal} · ${p.dest_id ?? "-"} · ${p.code ?? "-"}`;
+  const base = `${PROPOSAL_LABEL[p.proposal] ?? p.proposal} · ${p.dest_id ?? "-"} · ${p.code ?? p.reason ?? "-"}`;
   if (!p.decision) return `${base} · 결정 대기`;
   return `${base} · ${p.decision === "accept" ? "수락" : "거절"}`;
 }

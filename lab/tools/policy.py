@@ -12,8 +12,16 @@ core·egress·pathmon·control 은 수정 시각을 보고 다시 읽으며, 서
 N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN(scripts/tokens.sh, Keycloak 이면 lab-admin·lab-admin2)이고 없으면 <state>/issuer 의
 시험 발급자로 만든다. control 주소는 --control-url 또는 N2SF_CONTROL_URL(기본 http://127.0.0.1:8087). control 에 닿지 않으면
 서명하지 않는다(실패 시 닫힘).
+자동 승인(apply, 승인까지 하는 pin-proposal·relay-proposal)은 한 사람이 두 관리자 토큰을 모두 쓰므로 시험 조립을 명시한
+N2SF_LAB_ONLY=1 일 때만 열고, 조작 기록에 confirm=self_approved_test 로 남긴다(W4 A-H2). pin-proposal 은 노드 콘솔 값(--expect)
+없이 핀을 올리지 않는다(처음 본 값을 믿지 않는다).
 
-  python -m lab.tools.policy apply ohttp_required        PC01: 평문 경로를 B-PTH 로 막는 판
+서명 전 확인(W4 A-H1): 승인서가 맞아도 서명 전에 이 PC 가 직접(control 이 준 차이를 믿지 않고) 바탕 판(승인서의 base_issue 와 같은
+번호로 이 PC 가 서명·보관한 판, 없으면 이 PC 의 마지막 판)과 서명할 내용의 차이를 모두 보여 준다. 대화형 콘솔이면 yes 입력을
+받고, 아니면 차이를 본 뒤 --yes 로만 넘긴다. 어느 쪽이었는지(interactive·yes_flag·self_approved_test)와 차이 건수·해시를
+policy_sign 행에 남긴다.
+
+  python -m lab.tools.policy apply ohttp_required       PC01: 평문 경로를 B-PTH 로 막는 판
   python -m lab.tools.policy apply plain_allowed         C02: 경로 ① 평문 비교 실험 판
   python -m lab.tools.policy apply ohttp_only            경로 ② 실험 판(확인서·처리 증거 끔)
   python -m lab.tools.policy apply current_certificate   FR-CRT-09 O1 실험 판(실험자 요청에 한해 경로 ③ 에 현행 확인서)
@@ -26,17 +34,17 @@ N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN(scripts/tokens.sh, Keycloak 이면 lab
   python -m lab.tools.policy apply default               기동 때와 같은 내용의 판을 새 발행 번호로(초안·승인을 거쳐) 서명해 씀
   python -m lab.tools.policy apply default --pin ext-ai:2:<sha256>
                                                          핀을 직접 바꾼 판(관리자 판단). 경로 관제 제안에서 오는 핀 갱신은 pin-proposal
-  python -m lab.tools.policy pin-proposal --dest ext-ai [--expect ext-ai:2:<sha256>]
+  python -m lab.tools.policy pin-proposal --dest ext-ai --expect ext-ai:2:<sha256>
                                                          PC03 핀 갱신: 경로 관제(pathmon)의 update_pin 제안 → control 초안(작성자) →
-                                                         2인 승인(승인자) → 서명. --expect 는 노드 콘솔이 출력한 값과 맞대 본다
+                                                         2인 승인(승인자) → 서명. --expect(필수)는 노드 콘솔이 출력한 값과 맞대 본다
   python -m lab.tools.policy relay-proposal [--to relay-b] [--no-approve]
                                                          PC05 릴레이 전환: 경로 관제의 switch_relay 제안 → control 초안(작성자) →
                                                          2인 승인(승인자) → 서명(GOV-POL-03, 자동 전환 없음). 되돌리기는 apply default
   python -m lab.tools.policy propose <판> [--pin ...] [--reason R]
                                                          초안만 control 에 낸다(작성자). 승인은 대시보드에서 다른 관리자가 한다
   python -m lab.tools.policy propose <판> --out FILE     초안 요청 본문만 파일로 쓴다(망 없이, n2sf.ps1 이 control 에 보낸다)
-  python -m lab.tools.policy sign <초안 번호>            승인된 초안을 control 에서 받아(승인자 토큰) 확인 → 서명·배포
-  python -m lab.tools.policy sign --draft-file FILE      control 의 초안 상세 응답을 파일로 받아(망 없이, n2sf.ps1) 확인 → 서명·배포
+  python -m lab.tools.policy sign <초안 번호> [--yes]    승인된 초안을 control 에서 받아(승인자 토큰) 확인 → 차이 보기·확인 → 서명·배포
+  python -m lab.tools.policy sign --draft-file FILE      control 의 초안 상세 응답을 파일로 받아(망 없이) 확인 → 차이 보기·확인 → 서명·배포
   python -m lab.tools.policy show | archive
 
 발행 번호(R2-M4): 묶음마다 단조 증가 번호 issue 를 서명 대상에 넣는다. 새 번호는 관리자 폴더의 마지막 번호
@@ -58,7 +66,9 @@ import base64
 import json
 import os
 import shutil
+import sys
 from pathlib import Path
+from typing import Callable
 
 import httpx
 
@@ -68,7 +78,7 @@ from backend.common.audit_trail import KEY_FILE as AUDIT_KEY_FILE
 from backend.common.audit_trail import open_trail
 from backend.common.canonical import hash_obj, hmac_hex, sha256_hex
 from backend.common.policy import PROVENANCE_FIELDS, SCOPE_FILE, draft_content, finalize_source, scope_digest, sign_bundle
-from backend.common.policy_draft import DraftError, approved_bundle_body, verify_for_signing, with_pins
+from backend.common.policy_draft import DraftError, approved_bundle_body, diff, verify_for_signing, with_pins
 from backend.common.policy_live import BUNDLE_FILE
 from backend.common.signing import SIG_FIELD
 from backend.node.serving.engine import PINS
@@ -85,6 +95,8 @@ DEFAULT_CONTROL_URL = "http://127.0.0.1:8087"
 ARCHIVE_DIR = "policy_archive"
 AUDIT_FILE = "admin_audit.jsonl"
 DEFAULT_ACTOR = "pc-admin"
+SELF_APPROVED = "self_approved_test"  # 시험용 자동 2인 승인(한 사람이 두 토큰)으로 서명했다는 조작 기록 표시
+CONFIRM_MODES = ("interactive", "yes_flag", SELF_APPROVED)
 
 
 class PolicyToolError(SystemExit):
@@ -92,6 +104,13 @@ class PolicyToolError(SystemExit):
 
     def __init__(self, message: str) -> None:
         super().__init__(message)
+
+
+def require_lab_only(what: str) -> None:
+    """시험용 자동 2인 승인은 시험 조립 명시(N2SF_LAB_ONLY=1)가 있을 때만(W4 A-H2, GOV-POL-01). 없으면 초안도 만들지 않는다."""
+    if not config.lab_only():
+        raise PolicyToolError(f"{what}: 시험용 자동 2인 승인(작성자·승인자 토큰을 한 사람이 씀)은 {config.LAB_ONLY_ENV}=1 일 때만 연다. "
+                              "운영에서는 propose(작성자) → 대시보드에서 다른 관리자가 승인 → sign <초안 번호>")
 
 
 def build(source: dict, variants: list[str]) -> dict:
@@ -280,15 +299,17 @@ def used_drafts(state: Path) -> set[str]:
 
 
 def record_sign(state: Path, bundle: dict, variants: list[str], pins: list[tuple[str, int, str]], actor: str = DEFAULT_ACTOR,
-                approval: dict | None = None) -> dict:
-    """정책 서명·핀 갱신을 관리자 폴더의 추가 전용 기록에 남긴다. 기록하지 못하면 예외(배포하지 않는다)."""
+                approval: dict | None = None, review: dict | None = None) -> dict:
+    """정책 서명·핀 갱신을 관리자 폴더의 추가 전용 기록에 남긴다. 기록하지 못하면 예외(배포하지 않는다).
+    review: 서명 전 확인(confirm 방식, 이 PC 가 계산한 차이 건수·해시, 바탕 발행 번호)."""
     trail = _trail(state)
     actor_ref = hmac_hex(trail.writer.key, b"actor:" + actor.encode("utf-8"))[:16]
     approval = approval or {}
     row = trail.append("policy_sign", actor_ref=actor_ref, policy_version=bundle["policy_version"], issue=bundle["issue"],
                        bundle_hash=hash_obj(bundle), variants=list(variants), signer_key_id=(bundle.get(SIG_FIELD) or {}).get("key_id"),
                        draft_id=approval.get("draft_id"), draft_hash=approval.get("draft_hash"), author_ref=approval.get("author_ref"),
-                       approver_ref=approval.get("approver_ref"), approval_key_id=(approval.get("sig") or {}).get("key_id"))
+                       approver_ref=approval.get("approver_ref"), approval_key_id=(approval.get("sig") or {}).get("key_id"),
+                       **(review or {}))
     for dest_id, key_id, sha in pins:
         trail.append("pin_update", actor_ref=actor_ref, policy_version=bundle["policy_version"], dest_id=dest_id, key_id=key_id,
                      config_sha256=sha, issue=bundle["issue"], draft_id=approval.get("draft_id"))
@@ -321,9 +342,66 @@ def _write_live(state: Path, live: Path, bundle: dict) -> None:
     counter.write_text(json.dumps({"issue": bundle["issue"]}), encoding="utf-8", newline="\n")
 
 
+def base_bundle(state: Path, live: Path, base_issue: int | None = None) -> dict | None:
+    """차이의 바탕: 이 PC 가 가진 판(보관소·운영 중 판·기동 때 판) 가운데 발행 번호가 base_issue 인 것, 없으면 가장 높은 번호.
+    control 이 준 차이(changes)나 바탕 판을 믿지 않으려고 이 PC 의 사본만 본다(W4 A-H1)."""
+    folder = state / "admin" / ARCHIVE_DIR
+    paths = [*(sorted(folder.glob("*.json")) if folder.is_dir() else []), live / BUNDLE_FILE, state / "core" / "policy" / "policy_bundle.json"]
+    found: list[dict] = []
+    for path in paths:
+        try:
+            doc = read_json(path)
+        except (OSError, ValueError):
+            continue
+        if isinstance(doc, dict) and isinstance(doc.get("issue"), int):
+            found.append(doc)
+    same = [d for d in found if d["issue"] == base_issue]
+    return (same or sorted(found, key=lambda d: d["issue"]) or [None])[-1]
+
+
+def local_changes(state: Path, live: Path, proposed: dict, base_issue: int | None = None) -> tuple[list[dict], int | None]:
+    """이 PC 가 계산한 바탕 판 → 서명할 내용의 변경점 전부와 바탕 발행 번호."""
+    base = base_bundle(state, live, base_issue)
+    return diff(draft_content(base) if base else None, proposed), (base or {}).get("issue")
+
+
+def show_changes(changes: list[dict], base_issue: int | None, out: Callable[[str], None] = print) -> None:
+    """변경점을 모두 보인다(앞 몇 건으로 자르지 않는다). 값은 policy_draft 가 줄인 JSON 문자열이다(묶음에 원문·열쇠는 없다)."""
+    out(f"서명할 내용의 차이(이 PC 가 계산, 바탕 발행 번호 {base_issue if base_issue is not None else '없음'}): {len(changes)}건")
+    for c in changes:
+        mark = {"added": "+", "removed": "-"}.get(c["change"], "~")
+        out(f"  {mark} {c['path']}: {c['before'] if c['before'] is not None else '-'} → {c['after'] if c['after'] is not None else '-'}")
+
+
+def confirm_sign(changes: list[dict], confirm: str | None, ask: Callable[[str], str] | None = None) -> str:
+    """서명 전 사람 확인. confirm 을 주면(--yes 등) 그 방식으로 기록하고, 없으면 대화형 콘솔에서 yes 를 받는다.
+    콘솔이 아니고 confirm 도 없으면 서명하지 않는다(실패 시 닫힘). 시험 자동 승인 표시는 시험 조립에서만 받는다."""
+    if confirm is not None:
+        if confirm not in CONFIRM_MODES:
+            raise PolicyToolError(f"알 수 없는 확인 방식: {confirm}")
+        if confirm == SELF_APPROVED:
+            require_lab_only("자동 승인 서명")
+        return confirm
+    missing = ("서명 전 확인이 없다: 대화형 콘솔에서 차이를 보고 yes 를 입력하거나, 차이를 본 뒤 --yes 로 서명한다"
+               "(건너뛴 사실은 조작 기록에 남는다)")
+    if ask is None:
+        if not sys.stdin or not sys.stdin.isatty():
+            raise PolicyToolError(missing)
+        ask = input
+    try:
+        answer = ask(f"위 {len(changes)}건을 서명·배포하려면 yes 를 입력한다: ")
+    except (EOFError, OSError) as exc:  # Windows 의 NUL 은 콘솔로 보이지만 읽으면 바로 끝이다
+        raise PolicyToolError(missing) from exc
+    if answer.strip().lower() != "yes":
+        raise PolicyToolError("서명하지 않았다(확인 입력이 yes 가 아니다)")
+    return "interactive"
+
+
 def sign_approved(state: Path, live: Path, detail: dict, *, actor: str = DEFAULT_ACTOR, variants: list[str] | None = None,
-                  pins: list[tuple[str, int, str]] | None = None, allow_older_base: bool = False) -> dict:
-    """control 의 초안 상세({"draft", "proposed", "approval"})를 확인하고 서명해 운영 중 정책 폴더에 쓴다."""
+                  pins: list[tuple[str, int, str]] | None = None, allow_older_base: bool = False, confirm: str | None = None,
+                  ask: Callable[[str], str] | None = None, out: Callable[[str], None] = print) -> dict:
+    """control 의 초안 상세({"draft", "proposed", "approval"})를 확인하고, 이 PC 가 계산한 차이를 보여 확인받은 뒤 서명해
+    운영 중 정책 폴더에 쓴다. confirm: yes_flag(--yes)·self_approved_test(시험 자동 승인)·interactive, None 이면 콘솔에서 묻는다."""
     approval, proposed = detail.get("approval"), detail.get("proposed")
     if not isinstance(approval, dict) or not isinstance(proposed, dict):
         raise PolicyToolError("승인되지 않은 초안이다(2인 승인 뒤에만 서명한다)")
@@ -338,9 +416,13 @@ def sign_approved(state: Path, live: Path, detail: dict, *, actor: str = DEFAULT
     if approval["base_issue"] < last and not allow_older_base:
         raise PolicyToolError(f"초안 {approval['draft_id']} 의 바탕 판(발행 번호 {approval['base_issue']}) 뒤에 이 PC 에서 다른 판(발행 번호 {last})을 "
                               "서명했다. 그 판을 적재한 뒤 초안을 다시 만든다(배포하지 않은 판이면 --allow-older-base)")
+    changes, seen = local_changes(state, live, proposed, approval["base_issue"])
+    show_changes(changes, seen, out)
+    mode = confirm_sign(changes, confirm, ask)
+    review = {"confirm": mode, "diff_total": len(changes), "diff_hash": hash_obj(changes), "diff_base_issue": seen}
     issue = next_issue(state, live)
     bundle = sign_bundle(load_signing_key(state / "admin" / "keys" / "policy_signing.json"), approved_bundle_body(proposed, approval, issue))
-    record_sign(state, bundle, list(variants or []), list(pins or []), actor, approval)  # 기록하지 못하면 예외로 끝나 배포하지 않는다
+    record_sign(state, bundle, list(variants or []), list(pins or []), actor, approval, review)  # 기록하지 못하면 예외로 끝나 배포하지 않는다
     archive_bundle(state, bundle)
     _write_live(state, live, bundle)
     return bundle
@@ -352,7 +434,9 @@ def _same_content(a: dict, b: dict) -> bool:
 
 def apply(state: Path, live: Path, variants: list[str], source: Path = SOURCE, pins: list[tuple[str, int, str]] | None = None,
           actor: str = DEFAULT_ACTOR, *, url: str | None = None, reason: str | None = None, client: ControlClient | None = None) -> dict:
-    """시험용 자동 2인 승인: 초안(작성자) → 승인(승인자) → 승인서 확인 → 서명. control 이 내용을 근거 칸 말고 바꿨으면 서명하지 않는다."""
+    """시험용 자동 2인 승인: 초안(작성자) → 승인(승인자) → 승인서 확인 → 서명. control 이 내용을 근거 칸 말고 바꿨으면 서명하지 않는다.
+    시험 조립(N2SF_LAB_ONLY=1)에서만 연다."""
+    require_lab_only("apply")
     variants = [] if variants == ["default"] else list(variants)
     proposed = proposed_content(state, variants, source, pins)
     client = client or ControlClient(control_url(url), *admin_tokens(state))
@@ -362,16 +446,20 @@ def apply(state: Path, live: Path, variants: list[str], source: Path = SOURCE, p
     detail = client.detail(draft["draft_id"])
     if not _same_content(detail.get("proposed") or {}, proposed):
         raise PolicyToolError("control 이 돌려준 승인 내용이 낸 초안과 다르다(서명하지 않는다)")
-    return sign_approved(state, live, detail, actor=actor, variants=variants, pins=pins)
+    return sign_approved(state, live, detail, actor=actor, variants=variants, pins=pins, confirm=SELF_APPROVED)
 
 
 def pin_from_proposal(state: Path, live: Path, dest_id: str, *, expect: tuple[str, int, str] | None = None, url: str | None = None,
                       actor: str = DEFAULT_ACTOR, approve: bool = True, client: ControlClient | None = None) -> dict:
-    """PC03 핀 갱신: 경로 관제 update_pin 제안 → control 초안(작성자) → 2인 승인(승인자) → 서명. approve=False 면 초안만."""
+    """PC03 핀 갱신: 경로 관제 update_pin 제안 → control 초안(작성자) → 2인 승인(승인자) → 서명. approve=False 면 초안만.
+    노드 콘솔이 출력한 값(expect)과 같은 제안만 쓴다(경로 관제가 처음 본 값을 그대로 믿지 않는다). 승인까지는 시험 조립에서만."""
+    if expect is None or expect[0] != dest_id:
+        raise PolicyToolError("pin-proposal 은 노드 콘솔이 출력한 목적지:key_id:sha256(--expect) 없이 핀을 올리지 않는다")
+    if approve:
+        require_lab_only("pin-proposal")
     client = client or ControlClient(control_url(url), *admin_tokens(state))
     props = [p for p in client.proposals() if p.get("kind") == "update_pin" and p.get("dest_id") == dest_id and not p.get("applied")]
-    if expect is not None:
-        props = [p for p in props if (p.get("detail") or {}).get("key_id") == expect[1] and (p.get("detail") or {}).get("config_sha256") == expect[2]]
+    props = [p for p in props if (p.get("detail") or {}).get("key_id") == expect[1] and (p.get("detail") or {}).get("config_sha256") == expect[2]]
     if not props:
         raise PolicyToolError(f"{dest_id} 의 핀 갱신 제안(update_pin)이 경로 관제에 없다")
     prop = max(props, key=lambda p: p["proposal_id"])
@@ -384,13 +472,15 @@ def pin_from_proposal(state: Path, live: Path, dest_id: str, *, expect: tuple[st
     detail_pin = (dest_id, prop["detail"]["key_id"], prop["detail"]["config_sha256"])
     if len(pins) != 1 or (pins[0]["key_id"], pins[0]["config_sha256"]) != detail_pin[1:]:
         raise PolicyToolError("승인된 초안의 핀이 경로 관제 제안 값과 다르다(서명하지 않는다)")
-    return sign_approved(state, live, detail, actor=actor, variants=[], pins=[detail_pin])
+    return sign_approved(state, live, detail, actor=actor, variants=[], pins=[detail_pin], confirm=SELF_APPROVED)
 
 
 def relay_from_proposal(state: Path, live: Path, to_relay: str | None = None, *, url: str | None = None, actor: str = DEFAULT_ACTOR,
                         approve: bool = True, client: ControlClient | None = None) -> dict:
     """PC05 릴레이 전환: 경로 관제 switch_relay 제안 → control 초안(작성자) → 2인 승인(승인자) → 서명. approve=False 면 초안만.
-    승인된 초안의 주 릴레이가 제안의 전환 대상과 다르면 서명하지 않는다."""
+    승인된 초안의 주 릴레이가 제안의 전환 대상과 다르면 서명하지 않는다. 승인까지는 시험 조립에서만."""
+    if approve:
+        require_lab_only("relay-proposal")
     client = client or ControlClient(control_url(url), *admin_tokens(state))
     props = [p for p in client.proposals() if p.get("kind") == "switch_relay" and not p.get("applied")
              and (to_relay is None or (p.get("detail") or {}).get("to_relay") == to_relay)]
@@ -406,7 +496,7 @@ def relay_from_proposal(state: Path, live: Path, to_relay: str | None = None, *,
     main = relay_rules.primary(detail["proposed"]["transport"])
     if main is None or main.relay_id != target:
         raise PolicyToolError("승인된 초안의 주 릴레이가 경로 관제 제안과 다르다(서명하지 않는다)")
-    return sign_approved(state, live, detail, actor=actor, variants=[f"relay:{target}"])
+    return sign_approved(state, live, detail, actor=actor, variants=[f"relay:{target}"], confirm=SELF_APPROVED)
 
 
 def _summary(b: dict) -> str:
@@ -433,6 +523,7 @@ def main() -> None:
     ap.add_argument("--no-approve", action="store_true", help="pin-proposal·relay-proposal: 초안만 만든다(승인은 대시보드에서)")
     ap.add_argument("--to", default=None, help="relay-proposal: 전환 대상 릴레이(예: relay-b). 비우면 가장 최근 제안")
     ap.add_argument("--allow-older-base", action="store_true")
+    ap.add_argument("--yes", action="store_true", help="sign: 차이를 본 뒤 대화형 확인 없이 서명(조작 기록에 confirm=yes_flag 로 남는다)")
     ap.add_argument("--actor", default=DEFAULT_ACTOR, help="조작 기록의 행위자 이름(HMAC 참조값으로만 남긴다)")
     a = ap.parse_args()
     state, live = Path(a.state), Path(a.live)
@@ -474,7 +565,8 @@ def main() -> None:
             detail = client.detail(a.args[0])
         else:
             ap.error("sign 은 초안 번호 하나 또는 --draft-file 이 필요하다")
-        print("서명: " + _summary(sign_approved(state, live, detail, actor=a.actor, allow_older_base=a.allow_older_base)))
+        print("서명: " + _summary(sign_approved(state, live, detail, actor=a.actor, allow_older_base=a.allow_older_base,
+                                                  confirm="yes_flag" if a.yes else None)))
     elif a.cmd == "pin-proposal":
         expect = parse_pin(a.expect) if a.expect else None
         out = pin_from_proposal(state, live, a.dest, expect=expect, url=a.control_url, actor=a.actor, approve=not a.no_approve)

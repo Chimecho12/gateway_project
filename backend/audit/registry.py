@@ -10,7 +10,8 @@
   vk_sha256      팀 PC 등록 때 정한 검증 키 해시(결과 반입 때 대조). baseline 은 기준선 기록(없으면 집계 판정을 하지 않는다)
 등록부 파일은 config/audit/dp_registry/*.json(이미지 안, 읽기 전용) 또는 N2SF_DP_REGISTRY_DIR. 키·증명 파일은 두지 않는다.
 팀 PC 등록(vk_sha256·status·baseline)은 core 상태 폴더 audit/dp_registry/*.json 에 두고 같은 등록 ID 를 덮는다(with_overlay).
-덮는 항목은 모델(model_id·model_hash)·용량·입력 규칙을 바꿀 수 없다(바뀌면 무시하고 기록만). 형식이 틀린 파일도 무시한다.
+덮는 항목은 모델(model_id·model_hash)·용량·입력 규칙·토크나이저 해시를 바꿀 수 없다(바뀌면 무시하고 기록만. 이미지 값이 null 인 칸도
+채울 수 없다: 서명 없는 덮어쓰기를 넓히지 않으려고 이미지 등록부에 고정 해시를 둔다). 형식이 틀린 파일도 무시한다.
 설정(config/audit/audit.json, N2SF_AUDIT_CONFIG): enabled, rate, daily_cap, retention_days, proof_retention_days, window_n,
 prove_timeout_min, verify_limit_sec, force(표본 강제 모드: 기준선 수집 때 상한 안에서 모든 대상 요청을 고른다).
 하루 상한 기본값은 floor(480 ÷ 증명 중앙 분 ÷ 3) 로 정한다(daily_cap_for).
@@ -95,7 +96,8 @@ class Entry:
 
     @property
     def active(self) -> bool:
-        return self.status == "active"
+        """표본 대상. 검증 키 해시가 없는 항목은 결과를 대조할 수 없으므로 status 가 active 여도 대상이 아니다."""
+        return self.status == "active" and self.vk_sha256 is not None
 
     def summary(self) -> dict:
         """화면·관제용(해시·수치만)."""

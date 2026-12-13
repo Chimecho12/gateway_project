@@ -423,6 +423,48 @@ def test_registry_overlay_takes_teampc_registration_but_not_model_changes(tmp_pa
     assert base.with_overlay(tmp_path / "none")[0] is base
 
 
+def test_c1_gemma3_teampc_registration_overlays_the_image_entry_with_pinned_tokenizer(tmp_path, monkeypatch):
+    # w3-review-C C-1: 이미지 등록부의 dp-gemma3 tokenizer_sha256 이 null 이면, 팀 PC dptools registry 가 받은 파일 해시로 채운
+    # 항목이 고정 칸 불일치로 버려져 Gemma 3 감사가 켜지지 않았다. 고정 리비전의 토크나이저 해시를 양쪽에 두고(이미지 값이 null 인
+    # 칸을 덮어쓰게 하지는 않는다: 서명 없는 덮어쓰기를 넓히지 않음) 같은 등록 흐름으로 active 가 되는지 본다
+    from argparse import Namespace
+
+    from backend.audit.registry import Entry, Registry
+
+    models = dptools.load_models(KIT / "models.json")
+    image_dir = ROOT / "config" / "audit" / "dp_registry"
+    base = Registry.load(image_dir, env={})
+    for key in ("gpt2", "gemma3"):
+        m = models[key]
+        img = base.get(m["dp_reg_id"])
+        assert img.tokenizer == "hf" and img.tokenizer_sha256 == m["files"]["tokenizer.json"] == m["entry"]["tokenizer_sha256"]
+        assert all(m["files"][n] for n in dptools.MODEL_FILES)  # 세 파일 모두 고정(첫 내려받기 값을 믿지 않는다, M-5)
+    # 팀 PC 가 고정값과 같은 파일을 받았을 때 dptools registry 가 만드는 항목(파일 해시 계산만 흉내 낸다)
+    monkeypatch.setattr(dptools, "check_model_dir", lambda d, m, record=None: dict(m["files"]))
+    monkeypatch.setattr(dptools, "sha256_concat", lambda paths: "c" * 64)
+    keys = tmp_path / "keys" / "gemma3"
+    keys.parent.mkdir()
+    keys.with_suffix(".vk").write_bytes(b"verifying key")
+    over = tmp_path / "dp_registry"
+    dptools.cmd_registry(Namespace(models=str(KIT / "models.json"), key="gemma3", model_dir=str(tmp_path), records=None, keys=str(keys),
+                                   status="active", version=1, baseline=None, out=str(over / "dp-gemma3.json"), record=None, skip_pk=True))
+    reg, skipped = base.with_overlay(over)
+    e = reg.get("dp-gemma3")
+    assert skipped == [] and e.active and e.vk_sha256 == toks.file_sha256(keys.with_suffix(".vk"))
+    assert reg.match(e.model_id, e.model_hash) is e and e.tokenizer_sha256 == models["gemma3"]["files"]["tokenizer.json"]
+    # VM(n2sf-vm.sh audit-register)은 이 VM 등록부의 고정 해시와 같은 토크나이저만 core 상태에 둔다: Gemma 도 이제 고정값이 있다
+    assert json.loads((image_dir / "dp-gemma3.json").read_text(encoding="utf-8"))["tokenizer_sha256"] == e.tokenizer_sha256
+    # 덮는 항목이 토크나이저 해시를 바꾸면 버린다. 이미지 값이 null 이어도 덮어 채우지 못한다((b) 안을 쓰지 않음)
+    doc = json.loads((over / "dp-gemma3.json").read_text(encoding="utf-8"))
+    (over / "dp-gemma3.json").write_text(json.dumps({**doc, "tokenizer_sha256": "d" * 64}), encoding="utf-8")
+    reg2, skipped2 = base.with_overlay(over)
+    assert not reg2.get("dp-gemma3").active and len(skipped2) == 1
+    (over / "dp-gemma3.json").write_text(json.dumps(doc), encoding="utf-8")
+    nulled = Registry([Entry.parse({**json.loads((image_dir / "dp-gemma3.json").read_text(encoding="utf-8")), "tokenizer_sha256": None})])
+    reg3, skipped3 = nulled.with_overlay(over)
+    assert not reg3.get("dp-gemma3").active and len(skipped3) == 1
+
+
 def test_dp_xfer_moves_only_ciphertext_out_and_results_in(tmp_path):
     import io
     import tarfile
@@ -506,8 +548,8 @@ def test_vm_code_bundle_leaves_out_teampc_kit_and_mock_prover():
 
 
 def test_gw_core_reads_the_registered_tokenizer_so_long_gpt2_inputs_can_be_sampled(tmp_path):
-    # 한국어 요청은 GPT-2 로 256 토큰을 넘어 노드가 앞을 자른다. core 에 토크나이저가 없으면 다시 만들지 못해 표본에서 빠진다
-    # (input_not_reproducible). audit register 가 고정 해시 토크나이저를 core 상태(audit/tokenizers/<등록 ID>)에 두면 고른다
+    # 한국어 요청은 GPT-2 로 256 토큰을 넘어 노드가 앞을 자른다. core 에 토크나이저가 없으면 다시 만들지 못하고 출력 결속도 확인할
+    # 수 없어 표본에서 빠진다(no_tokenizer). audit register 가 고정 해시 토크나이저를 core 상태(audit/tokenizers/<등록 ID>)에 두면 고른다
     pytest.importorskip("tokenizers")
     src = ROOT / "lab" / "models" / "hf" / "gpt2" / "tokenizer.json"
     if not src.is_file():

@@ -300,8 +300,11 @@ foreach ($n in "n2sf-gw", "n2sf-term1", "n2sf-term2", "n2sf-relay", "n2sf-node")
 # [3-1] 준비가 다 됐는지 점검(doctor)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 둘째 줄의 N2SF_LAB_ONLY 는 "이 창은 시험 조립이다" 라는 표시다. regress·path2·model·relay switch·terminal·resume 는
+# 관리자 A·B 시험 토큰으로 스스로 2인 승인하므로 이 값이 있는 창에서만 돈다(창을 닫으면 풀린다)
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
+$env:N2SF_LAB_ONLY = '1'
 Set-Location $REPO
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 doctor
 
@@ -620,6 +623,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [5-13] (선택) 관리자 B 가 대시보드에서 승인한 초안을 PC 에서 확인·서명해 gw 로 보내기(policy-sign)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $DRAFT = 5-12 에서 나온 초안 번호(대시보드 정책 화면의 '승인됨(서명 대기)' 초안)
+# PC 가 직접 계산한 차이(서명할 내용의 차이 ...건)를 보인 뒤 묻는다. 차이를 읽고 yes 를 입력하면 서명한다
 # =====================================================================
 $DRAFT = "D0003"
 $REPO = "C:\n2sf\gateway_project"

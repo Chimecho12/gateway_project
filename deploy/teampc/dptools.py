@@ -91,7 +91,7 @@ def read_json(path):
 def write_json(path, obj, mode: int | None = None) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{os.urandom(4).hex()}.tmp")  # 동시 실행이 같은 임시 파일을 쓰지 않게(W4 C-L9)
     tmp.write_text(json.dumps(obj, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     os.replace(tmp, path)
     if mode is not None:
@@ -313,7 +313,8 @@ def float_generate(model_dir: Path, m: dict, input_ids: list[int], new: int) -> 
     import torch
     from transformers import AutoModelForCausalLM
 
-    model = AutoModelForCausalLM.from_pretrained(str(model_dir), dtype=torch.float32, local_files_only=True, use_safetensors=True)
+    model = AutoModelForCausalLM.from_pretrained(str(model_dir), dtype=torch.float32, local_files_only=True, use_safetensors=True,
+                                                 trust_remote_code=False)  # 기본값이지만 명시한다(W4 C-L9)
     model.eval()
     x = torch.tensor([list(input_ids)], dtype=torch.long)
     with torch.no_grad():
@@ -371,8 +372,12 @@ def cmd_agekey(a) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     if out.exists() and not a.force:
         raise Fail(f"이미 있다: {out}")
-    out.write_text(f"# created: {iso_now()}\n# public key: {pub}\n{ident}\n", encoding="ascii", newline="\n")
-    os.chmod(out, 0o600)
+    if out.exists():
+        out.unlink()  # --force: 새 파일로 만든다(아래에서 처음부터 0600)
+    fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)  # 쓰는 순간에도 기본 권한으로 열리지 않게(W4 C-L5)
+    with os.fdopen(fd, "w", encoding="ascii", newline="\n") as f:
+        f.write(f"# created: {iso_now()}\n# public key: {pub}\n{ident}\n")
+    os.chmod(out, 0o600)  # umask 와 무관하게
     Path(a.pub).write_text(pub + "\n", encoding="ascii", newline="\n")
     print(f"Public key: {pub}")
 

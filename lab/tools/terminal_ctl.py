@@ -33,7 +33,7 @@ from backend.common.canonical import hash_obj, hmac_hex
 from backend.common.signing import KeyRing
 from lab import config
 from lab.store import load_ring, load_signing_key, read_json
-from lab.tools.policy import ControlClient, PolicyToolError, _trail, admin_tokens, control_url
+from lab.tools.policy import SELF_APPROVED, ControlClient, PolicyToolError, _trail, admin_tokens, control_url, require_lab_only
 
 DEFAULT_LIVE = "state/terminal_policy_live"
 DEFAULT_ACTOR = "pc-admin"
@@ -106,8 +106,11 @@ def revoke_crl(state: Path, terminal_ref: str, roots: list[Path]) -> int:
 
 
 def sign_approved(state: Path, live: Path, detail: dict, *, actor: str = DEFAULT_ACTOR, crl_roots: list[Path] | None = None,
-                  now: float | None = None) -> dict:
-    """control 의 단말 초안 상세({"draft", "final", "approval"})를 확인하고 서명해 운영 중 단말 정책 폴더에 쓴다."""
+                  now: float | None = None, self_approved: bool = False) -> dict:
+    """control 의 단말 초안 상세({"draft", "final", "approval"})를 확인하고 서명해 운영 중 단말 정책 폴더에 쓴다.
+    self_approved: 시험용 자동 2인 승인으로 온 초안(시험 조립에서만, 조작 기록에 confirm=self_approved_test)."""
+    if self_approved:
+        require_lab_only("단말 자동 승인 서명")
     approval, final = detail.get("approval"), detail.get("final")
     if not isinstance(approval, dict) or not isinstance(final, dict):
         raise PolicyToolError("승인되지 않은 단말 초안이다(2인 승인 뒤에만 서명한다)")
@@ -129,7 +132,8 @@ def sign_approved(state: Path, live: Path, detail: dict, *, actor: str = DEFAULT
     actor_ref = hmac_hex(trail.writer.key, b"actor:" + actor.encode("utf-8"))[:16]
     trail.append("terminal_policy_sign", actor_ref=actor_ref, issue=signed["issue"], policy_hash=hash_obj(signed),
                  draft_id=approval["draft_id"], action=approval["action"], terminal_ref=approval["terminal_ref"],
-                 author_ref=approval["author_ref"], approver_ref=approval["approver_ref"], signer_key_id=signed["sig"]["key_id"])
+                 author_ref=approval["author_ref"], approver_ref=approval["approver_ref"], signer_key_id=signed["sig"]["key_id"],
+                 **({"confirm": SELF_APPROVED} if self_approved else {}))
     if approval["action"] == "revoke_cert":
         revoke_crl(state, approval["terminal_ref"], crl_roots if crl_roots is not None else [state])
     live.mkdir(parents=True, exist_ok=True)
@@ -156,6 +160,8 @@ def act(state: Path, live: Path, action: str, terminal_ref: str, *, notice: str 
         url: str | None = None, actor: str = DEFAULT_ACTOR, approve: bool = True, client: TerminalControlClient | None = None) -> dict:
     if action not in tp.ACTIONS:
         raise PolicyToolError(f"고정 동작이 아니다: {action} ({', '.join(tp.ACTIONS)})")
+    if approve:
+        require_lab_only(f"단말 {action}")  # 시험용 자동 2인 승인(W4 A-H2). 운영은 --no-approve → 대시보드 승인 → sign
     if client is None:
         author, approver = admin_tokens(state)
         client = TerminalControlClient(control_url(url), author, approver if approve else None)
@@ -163,7 +169,7 @@ def act(state: Path, live: Path, action: str, terminal_ref: str, *, notice: str 
     if not approve:
         return {"draft": draft}
     client.approve(draft["draft_id"])
-    return sign_approved(state, live, client.detail(draft["draft_id"]), actor=actor)
+    return sign_approved(state, live, client.detail(draft["draft_id"]), actor=actor, self_approved=True)
 
 
 def summary(doc: dict) -> str:

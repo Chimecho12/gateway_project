@@ -482,6 +482,9 @@ describe("사후 감사(D7)", () => {
     const prop = FIXTURES.dpProposals.rows[0] as unknown as DpProposalRow;
     expect(screen.getByTestId(`dp-prop-${prop.proposal_id}`).textContent).toBe(proposalText(prop));
     expect(proposalText(prop)).toContain("목적지 정지 제안");
+    // 노드 점검 제안(메타데이터 누락 되풀이)은 코드 대신 사유를 보인다
+    const nodeCheck = { ...prop, proposal: "check_node", code: undefined, reason: "no_gen_meta", decision: null };
+    expect(proposalText(nodeCheck)).toBe(`노드 점검 제안 · ${prop.dest_id} · no_gen_meta · 결정 대기`);
     for (const v of ["samples", "registry", "baseline", "ledger", "proposals"]) {
       expect(calls.some((c) => c.path === `/admin/dp-audit/${v}`)).toBe(true);
     }

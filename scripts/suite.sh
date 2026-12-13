@@ -13,6 +13,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-docker}"
 export PYTHONIOENCODING=utf-8  # 호스트(Windows) Python 이 파이프에 콘솔 코드 페이지(cp949)로 쓰면 결과 줄의 "일치" 를 못 읽는다
+export N2SF_LAB_ONLY=1  # 시험 조립 명시: 정책 판 전환을 시험용 자동 2인 승인으로 한다(lab.tools.policy apply, W4 A-H2)
 PY="${PYTHON:-python3}"
 ST="${N2SF_STATE_ROOT:-state}"
 export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"

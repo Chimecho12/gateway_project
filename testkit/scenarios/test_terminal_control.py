@@ -184,6 +184,24 @@ def test_tcl02_two_person_approval_tool_signing_and_deploy(env):
     # 도구의 한 번에 흐름(시험용 2인 자동 승인): 해제 → 발행 3, 바탕은 control 이 적재한 발행 2
     out = terminal_ctl.act(e.state, e.tlive, "release", ref, client=e.tool)
     assert out["issue"] == 3 and out["approval"]["base_issue"] == 2 and tp.load_policy(out, _ring(e.state)).state_of(ref) == "allowed"
+    assert terminal_ctl._trail(e.state).rows(kinds=("terminal_policy_sign",))[-1]["confirm"] == "self_approved_test"
+    assert "confirm" not in sign_row  # 사람이 대시보드에서 승인한 초안은 시험 자동 승인 표시가 없다
+
+
+def test_w4_a_h2_terminal_self_approval_needs_an_explicit_lab_assembly(env, monkeypatch):
+    e = env
+    ref = e.refs["TERM-LAB-001"]
+    monkeypatch.delenv(config.LAB_ONLY_ENV)
+    before = e.client.get("/admin/terminal-drafts", headers=e.b).json()["drafts"]
+    with pytest.raises(PolicyToolError, match=config.LAB_ONLY_ENV):
+        terminal_ctl.act(e.state, e.tlive, "isolate", ref, client=e.tool)
+    assert e.client.get("/admin/terminal-drafts", headers=e.b).json()["drafts"] == before  # 초안도 만들지 않았다
+    d = terminal_ctl.act(e.state, e.tlive, "isolate", ref, client=e.tool, approve=False)["draft"]  # 초안만은 된다(승인은 다른 관리자)
+    assert e.client.post(f"/admin/terminal-drafts/{d['draft_id']}/approve", headers=e.b).status_code == 200
+    detail = e.client.get(f"/admin/terminal-drafts/{d['draft_id']}", headers=e.b).json()
+    with pytest.raises(PolicyToolError, match=config.LAB_ONLY_ENV):  # 시험 자동 승인 표시로 서명하려 해도 같다
+        terminal_ctl.sign_approved(e.state, e.tlive, detail, self_approved=True)
+    assert terminal_ctl.sign_approved(e.state, e.tlive, detail)["issue"] == 2
 
 
 def test_tcl03_tool_refuses_unapproved_tampered_reused_or_stale(env):

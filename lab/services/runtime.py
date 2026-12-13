@@ -139,6 +139,9 @@ def terminal_policy_watcher(state: Path, approval_ring: KeyRing | None = None,
 
 
 def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
+    if not config.DEVICE_MTLS and not config.lab_only():
+        # 단말 인증서 요구를 끄면 헤더만으로 단말 신원이 선다(FR-GW-02). 서명 정책 밖의 환경 값이므로 시험 조립 명시가 없으면 기동하지 않는다
+        raise RuntimeError(f"N2SF_DEVICE_MTLS=0 은 시험 조립({config.LAB_ONLY_ENV}=1)에서만 기동한다")
     refs = load_refs(state / "keys" / REFS_KEY_FILE)  # 키 ID(HMAC-01 등)와 함께 읽는다(GOV-PRV-01)
     catalog = load_catalog(state)
     registry = RegistryStore.build(read_json(state / "registry.json"), load_documents(state), load_ring(state / "rings" / "classifier.json"))

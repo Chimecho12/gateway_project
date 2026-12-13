@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+from pathlib import Path
 
 import pytest
 
@@ -439,3 +440,119 @@ def test_dp18_admin_decides_a_proposal_once_and_accepting_suspends_the_destinati
     assert rows[0]["decision"] == "accept" and rows[0]["decided_by"] and rows[0]["decided_at"]
     dec = [r for r in dpctl.trail().rows() if r["kind"] == "dp_proposal_decision"]
     assert len(dec) == 1 and dec[0]["dest_id"] == "ext-ai" and "admin-001" not in json.dumps(dec, ensure_ascii=False)
+
+
+# 12/7 뒤 검토 반영(w3-review-C H-1·H-2·H-3, M-2, L-1) ---------------------------------------------------------------------
+
+
+def _set_entry(env: Env, reg: str, **changes) -> None:
+    """시험 등록부 항목을 바꾸고 감사 서비스를 다시 만든다(core 재기동과 같다)."""
+    path = Path(env.env["N2SF_DP_REGISTRY_DIR"]) / f"{reg}.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps({**doc, **changes}), encoding="utf-8")
+    env.service = env.build_service()
+
+
+def test_w4_h1_entry_without_tokenizer_is_not_sampled_and_no_bundle_skips_output_binding(tmp_path):
+    # 토크나이저가 없으면 노드가 서명 범위 안에 낸 출력 토큰 열과 단말이 받은 글을 맞댈 수 없다(다른 모델 글 + 승인 모델 토큰 열로
+    # A-OK 를 받는 우회). 그런 요청은 표본으로 고르지 않고, 고른 뒤 토크나이저가 빠지면 결속 실패로 적지 않고 기다린다
+    from backend.audit.bundle import BindingFailure, check_binding
+
+    e = Env(tmp_path, register_teampc=False)
+    first = e.run("sess-w4h1-0001")
+    held = e.sample(first)  # 수신자가 없어 봉인만 된 표본
+    assert held and e.events(held) == ["sampled"]
+    _set_entry(e, "dp-mock-gpt2", tokenizer="hf", tokenizer_sha256="e" * 64)  # 토크나이저 파일이 놓이지 않은 hf 항목
+    out = e.run("sess-w4h1-0002")
+    assert out.action == "PASS" and e.sample(out) is None  # 실시간 판정은 그대로, 표본만 빠진다
+    last = e.world.store.dp_rows(events=("excluded",))[-1]
+    assert (last["reason"], last["dp_reg_id"]) == ("no_tokenizer", "dp-mock-gpt2")
+    st = e.service.stats()
+    assert st["why"] == {"excluded:no_tokenizer": 1} and st["registry_active"] == 2 and st["tokenizer_ready"] == 1  # Gemma 형만 준비
+    # 묶음 만들기도 토크나이저 없이는 거부한다(표본 선정을 거치지 않은 호출도 결속을 건너뛰지 않는다)
+    m = first.audit_material
+    sample = {k: m[k] for k in ("sent_certificate", "outbound_body", "node_payload", "evidence_hash")}
+    entry = e.service.registry.get("dp-mock-gpt2")
+    with pytest.raises(BindingFailure) as caught:
+        check_binding(sample, entry, e.world.pipeline.core.importer.node_keys, None)
+    assert caught.value.reason == "no_tokenizer"
+    # 팀 PC 를 등록해도 이미 고른 표본은 내보내지 않고 기다린다(A-BND 가 아니다). 기한이 지나면 A-EXP 로 닫고 지운다
+    e.teampc.register(e.state)
+    e.service = e.build_service()
+    assert e.service.tick()["exported"] == 0 and e.events(held) == ["sampled"] and e.audit_of(first) is None
+    assert e.service.stats()["why"] == {"export:no_tokenizer": 1} and not list(e.outbox.glob("*.age"))
+    e.world.clock[0] += 8 * DAY
+    assert e.service.tick()["expired"] == 1 and e.audit_of(first)["code"] == "A-EXP" and not e.service.samples.exists(held)
+
+
+def test_w4_h2_one_unreadable_sample_does_not_stop_import_or_expiry_and_leftovers_are_swept(tmp_path, monkeypatch):
+    e = Env(tmp_path, register_teampc=False)
+    broken = e.sample(e.run("sess-w4h2-0001"))
+    (e.dp_dir / "samples" / f"{broken}.key").unlink()  # 열쇠만 지워진 표본: 열 때마다 SampleStoreError
+    good_out = e.run("sess-w4h2-0002")
+    good = e.sample(good_out)
+    e.teampc.register(e.state)
+    e.service = e.build_service()
+    assert e.service.tick()["exported"] == 1  # 열리지 않는 표본이 앞에 있어도 다른 표본은 나간다
+    assert e.service.stats()["why"] == {"error:export:SampleStoreError": 1} and e.events(good)[-1] == "exported"
+    assert e.service.sampler.export(good) is False and e.events(good).count("exported") == 1  # 같은 표본을 두 번 내보내지 않는다(L-1)
+    e.teampc.process(e.outbox, e.inbox)
+    assert e.service.tick()["attached"] == 1 and e.audit_of(good_out)["code"] == "A-OK"
+    e.world.clock[0] += 8 * DAY
+    assert e.service.tick()["expired"] == 1  # 열리지 않는 표본도 기한이 지나면 닫고 남은 암호문을 지운다(보관 기한)
+    assert not e.service.samples.exists(broken) and e.events(broken)[-2:] == ["expired", "purged"]
+    # 결과를 붙인 뒤 평문 삭제가 실패하면 대장은 닫힌 채 평문이 남는다 → 다음 주기의 쓸어내기가 지운다
+    third_out = e.run("sess-w4h2-0003")
+    third = e.sample(third_out)
+    e.teampc.process(e.outbox, e.inbox)
+
+    def fail(sample_id):
+        raise OSError("disk")
+
+    monkeypatch.setattr(e.service.samples, "purge", fail)
+    tick = e.service.tick()
+    assert tick["attached"] == 1 and tick["swept"] == 0 and e.audit_of(third_out)["code"] == "A-OK"
+    assert e.service.samples.exists(third) and (e.outbox / f"{third}.bundle.age").exists() and "purged" not in e.events(third)
+    assert e.service.importer.counts["purge_failed"] >= 1
+    monkeypatch.undo()
+    assert e.service.tick()["swept"] == 1
+    assert not e.service.samples.exists(third) and not (e.outbox / f"{third}.bundle.age").exists() and e.events(third)[-1] == "purged"
+    assert e.service.tick()["swept"] == 0
+
+
+def test_w4_h3_registered_model_without_gen_meta_or_repeated_a_bnd_raises_one_node_check(env):
+    # 승인 모델로 응답한다는 노드가 n2sf_gen 을 빼거나 틀리게 내면 감사를 피한다. 같은 목적지에서 되풀이되면 노드 점검 제안(닫는
+    # 방향 제안만, 사람이 결정)을 한 번 만들고, 주간 대장에 목적지별 건수를 보인다
+    dest = None
+    for i in range(4):
+        out = env.run(f"sess-w4h3-{i:04d}", gen_meta=False)
+        dest = out.audit_material["dest_id"]
+        assert out.action == "PASS" and env.sample(out) is None
+    rows = env.world.store.dp_rows(events=("excluded",))
+    assert [(r["reason"], r.get("dp_reg_id")) for r in rows] == [("no_gen_meta", "dp-mock-gpt2")] * 4
+    props = env.service.proposals_view()
+    assert [(p["proposal"], p.get("code"), p.get("reason"), p["dest_id"]) for p in props] == [("check_node", None, "no_gen_meta", dest)]
+    legacy = env.run("sess-w4h3-0100", engine=MockEngine(ROOT / "lab" / "models" / "mock-llm-1.weights.json"))
+    assert env.sample(legacy) is None and env.world.store.dp_rows(events=("excluded",))[-1].get("dp_reg_id") is None  # 미등록 모델은 세지 않는다
+    for i in range(2):  # 출력 토큰 열을 서명된 응답과 다르게 낸 노드: A-BND 두 번
+        material = dict(env.run(f"sess-w4h3-b{i:03d}").audit_material)
+        payload = json.loads(json.dumps(material["node_payload"]))
+        payload["n2sf_gen"]["output_token_ids"][0] += 1
+        material["node_payload"] = payload
+        assert env.service.after_response(AuditMaterial(**material)) is not None
+    props = env.service.proposals_view()
+    assert [(p["proposal"], p.get("code"), p.get("reason")) for p in props] == [("check_node", None, "no_gen_meta"), ("check_node", "A-BND", None)]
+    assert env.service.weekly_view()["node_checks"] == {dest: {"no_gen_meta": 4, "A-BND": 2}}
+    assert all(p["proposal"] != "suspend_destination" for p in props)  # 정지는 사람이 control 에서만 한다
+
+
+def test_w4_m2_entry_without_vk_is_not_a_sampling_target_and_results_need_a_known_vk(env):
+    out = env.run("sess-w4m2-0001")
+    sid = env.sample(out)
+    [good] = env.teampc.process(env.outbox, env.inbox)
+    _set_entry(env, "dp-mock-gpt2", vk_sha256=None)  # status 는 active 인데 검증 키 해시가 없는 항목
+    assert env.service.registry.get("dp-mock-gpt2").active is False
+    assert env.service.importer.import_result(good) == (False, "vk") and env.audit_of(out) is None
+    assert env.sample(env.run("sess-w4m2-0002")) is None
+    assert env.world.store.dp_rows(events=("excluded",))[-1]["reason"] == "not_registered"
+    assert sid and env.events(sid) == ["sampled", "exported", "rejected"]  # 붙이지 않고 거부 사유만 남는다(표본은 대기 그대로)

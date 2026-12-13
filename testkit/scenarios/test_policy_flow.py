@@ -110,7 +110,7 @@ def test_pf01_draft_two_person_approval_tool_signing_and_load(env):
     approval = detail["approval"]
     assert approval["author_ref"] != approval["approver_ref"] and approval["base_issue"] == 1
     # 관리 PC 도구가 승인서를 확인하고 서명한다. 승인서는 서명된 묶음 안에 들어간다
-    bundle = policy_tool.sign_approved(e.state, e.live, detail)
+    bundle = policy_tool.sign_approved(e.state, e.live, detail, confirm="yes_flag")
     assert bundle["issue"] == 2 and bundle["approval"] == approval and bundle["bundle_version"] == "8"  # 판 8(D6 릴레이 A·B·위험 규칙 임계)
     loaded = load_bundle(bundle, load_ring(e.state / "control" / "rings" / "policy.json"),
                          load_ring(e.state / "control" / "rings" / config.APPROVAL_RING_FILE))
@@ -127,6 +127,7 @@ def test_pf01_draft_two_person_approval_tool_signing_and_load(env):
     signs = [json.loads(line) for line in (e.state / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()]
     sign = [s for s in signs if s["kind"] == "policy_sign"][-1]
     assert sign["draft_id"] == d["draft_id"] and sign["approver_ref"] == approval["approver_ref"] and sign["kid"] == "ADM-AUDIT-01"
+    assert sign["confirm"] == "yes_flag" and sign["diff_total"] >= 1 and sign["diff_base_issue"] == 1  # 서명 전 확인(W4 A-H1)
     # 기록·화면에 원 sub 가 없다
     assert "admin-author-001" not in json.dumps(e.trail()) and "admin-author-001" not in json.dumps(view)
 
@@ -181,7 +182,7 @@ def test_pf02_tool_refuses_anything_but_an_approved_untouched_draft(env):
     assert exc.value.code == "expired"
 
     assert not (e.live / "policy_bundle.json").exists()  # 여기까지 하나도 서명·배포하지 않았다
-    signed = policy_tool.sign_approved(e.state, e.live, good)
+    signed = policy_tool.sign_approved(e.state, e.live, good, confirm="yes_flag")
     with pytest.raises(SystemExit, match="두 번"):
         policy_tool.sign_approved(e.state, e.live, good)
     assert read_json(e.live / "policy_bundle.json") == signed
@@ -220,7 +221,7 @@ def test_pf03_provenance_is_filled_by_control_and_inherited(env):
                    "approved_by": detail["approval"]["approver_ref"], "approved_in": d["draft_id"]}
     old = detail["proposed"]["destinations"][0]["approved_models"][0]["provenance"]
     assert old["approved_in"] == "provision"  # 그대로 둔 기준 판 항목
-    bundle = policy_tool.sign_approved(e.state, e.live, detail)
+    bundle = policy_tool.sign_approved(e.state, e.live, detail, confirm="yes_flag")
     view = e.client.get("/admin/policy", headers=e.b).json()
     assert bundle["issue"] == 2
     models = [m for dest in view["destinations"] if dest["dest_id"] == "ext-ai" for m in dest["approved_models"]]
@@ -429,3 +430,89 @@ def test_pf12_core_index_counts_verdicts_decided_by_default_cells():
     w = build_world()
     usage = w.store.scope_usage()
     assert usage["records"] == 0 and usage["with_defaults"] == 0 and usage["by_cell"] == {}
+
+
+# W4 검토 반영(A-H1·A-H2·A-H3) -----------------------------------------------------------------------------
+
+
+def _approved_detail(e, change=_ohttp) -> dict:
+    d = _create(e, _variant(e, change)).json()["draft"]
+    assert e.client.post(f"/admin/policy/drafts/{d['draft_id']}/approve", headers=e.b).status_code == 200
+    return _detail(e, d["draft_id"])
+
+
+def test_w4_a_h1_pc_shows_its_own_full_diff_and_signs_only_after_confirmation(env):
+    e = env
+    detail = _approved_detail(e)
+    detail["draft"]["changes"], detail["draft"]["changes_total"] = [], 0  # control 이 준 차이는 믿지 않는다(비워도 PC 가 다시 계산)
+    lines: list[str] = []
+    # 대화형 콘솔이 아니고 확인 방식도 없으면 서명하지 않는다(pytest 표준 입력은 콘솔이 아니다)
+    with pytest.raises(SystemExit, match="서명 전 확인이 없다"):
+        policy_tool.sign_approved(e.state, e.live, detail, out=lines.append)
+    assert any("transport.mode" in line and "plain_allowed" in line for line in lines), lines  # 이 PC 가 계산한 차이를 먼저 보였다
+    with pytest.raises(SystemExit, match="yes 가 아니다"):
+        policy_tool.sign_approved(e.state, e.live, detail, ask=lambda prompt: "no", out=lines.append)
+    with pytest.raises(SystemExit, match="알 수 없는 확인 방식"):
+        policy_tool.sign_approved(e.state, e.live, detail, confirm="skip", out=lines.append)
+    assert not (e.live / "policy_bundle.json").exists()  # 여기까지 아무것도 서명·배포하지 않았다
+    asked: list[str] = []
+    bundle = policy_tool.sign_approved(e.state, e.live, detail, ask=lambda prompt: asked.append(prompt) or "yes", out=lines.append)
+    assert bundle["issue"] == 2 and asked
+    row = policy_tool._trail(e.state).rows(kinds=("policy_sign",))[-1]
+    changes, base = policy_tool.local_changes(e.state, e.live, detail["proposed"], 1)
+    assert base == 1 and any(c["path"] == "transport.mode" for c in changes)
+    assert (row["confirm"], row["diff_total"], row["diff_base_issue"]) == ("interactive", len(changes), 1)
+    # 다음 판의 바탕은 이 PC 가 방금 서명·보관한 판이다(control 이 말하는 바탕이 아니라 PC 사본)
+    assert policy_tool.base_bundle(e.state, e.live, 2)["issue"] == 2 and policy_tool.base_bundle(e.state, e.live, 99)["issue"] == 2
+
+
+def test_w4_a_h2_self_approval_paths_open_only_in_an_explicit_lab_assembly(env, monkeypatch):
+    e = env
+    monkeypatch.delenv(config.LAB_ONLY_ENV)
+    with pytest.raises(SystemExit, match=config.LAB_ONLY_ENV):
+        policy_tool.apply(e.state, e.live, ["plain_allowed"], client=e.tool)
+    with pytest.raises(SystemExit, match=config.LAB_ONLY_ENV):
+        policy_tool.relay_from_proposal(e.state, e.live, "relay-b", client=e.tool)
+    with pytest.raises(SystemExit, match=config.LAB_ONLY_ENV):
+        policy_tool.pin_from_proposal(e.state, e.live, "ext-ai", expect=("ext-ai", 2, "c" * 64), client=e.tool)
+    assert e.client.get("/admin/policy/drafts", headers=e.b).json()["drafts"] == []  # 초안도 만들지 않았다
+    detail = _approved_detail(e)
+    with pytest.raises(SystemExit, match=config.LAB_ONLY_ENV):  # 시험 자동 승인 표시로 서명하려 해도 같다
+        policy_tool.sign_approved(e.state, e.live, detail, confirm=policy_tool.SELF_APPROVED, out=lambda line: None)
+    monkeypatch.setenv(config.LAB_ONLY_ENV, "0")
+    with pytest.raises(SystemExit, match=config.LAB_ONLY_ENV):
+        policy_tool.apply(e.state, e.live, ["plain_allowed"], client=e.tool)
+    # pin-proposal 은 노드 콘솔 값(--expect) 없이는 핀을 올리지 않는다(초안만 만드는 경우도)
+    with pytest.raises(SystemExit, match="--expect"):
+        policy_tool.pin_from_proposal(e.state, e.live, "ext-ai", approve=False, client=e.tool)
+    with pytest.raises(SystemExit, match="--expect"):
+        policy_tool.pin_from_proposal(e.state, e.live, "ext-ai", expect=("int-ai", 2, "c" * 64), approve=False, client=e.tool)
+    # 시험 조립에서는 열리고 조작 기록에 시험 자동 승인으로 남는다
+    monkeypatch.setenv(config.LAB_ONLY_ENV, "1")
+    bundle = policy_tool.apply(e.state, e.live, ["plain_allowed"], client=e.tool)
+    row = policy_tool._trail(e.state).rows(kinds=("policy_sign",))[-1]
+    assert row["issue"] == bundle["issue"] and row["confirm"] == policy_tool.SELF_APPROVED and row["diff_total"] >= 1
+
+
+def _many_models(proposed: dict) -> None:
+    proposed["policy_version"] += "-many"
+    for i in range(201):
+        proposed["destinations"][0]["approved_models"].append({
+            "model_id": f"pf-many-{i:03d}", "file_sha256": f"{i:064x}", "deepprove_commitment": None,
+            "provenance": {"source": "시험 대량 변경", "registered_by": None, "approved_by": None, "approved_in": None}})
+
+
+def test_w4_a_h3_draft_with_more_changes_than_shown_cannot_be_approved(env):
+    e = env
+    r = _create(e, _variant(e, _many_models))
+    assert r.status_code == 201, r.text
+    d = r.json()["draft"]
+    assert d["changes_total"] > len(d["changes"]) == 200
+    r = e.client.post(f"/admin/policy/drafts/{d['draft_id']}/approve", headers=e.b)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "too_many_changes"
+    assert _detail(e, d["draft_id"])["draft"]["status"] == "pending" and _detail(e, d["draft_id"]).get("approval") is None
+    rows = [row for row in e.trail(("policy_draft_approve_rejected",)) if row["draft_id"] == d["draft_id"]]
+    assert [row["reason"] for row in rows] == ["too_many_changes"]
+    # 상한 안의 초안은 그대로 승인된다
+    small = _create(e, _variant(e, _ohttp)).json()["draft"]
+    assert e.client.post(f"/admin/policy/drafts/{small['draft_id']}/approve", headers=e.b).status_code == 200

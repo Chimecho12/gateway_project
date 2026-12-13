@@ -772,7 +772,7 @@ export interface DpLedgerRow {
 
 export interface DpProposalRow extends DpLedgerRow {
   proposal_id: string;
-  proposal: "suspend_destination" | "check_prover" | string;
+  proposal: "suspend_destination" | "check_prover" | "check_node" | string;
   decision: "accept" | "reject" | null;
   decided_by: string | null;
   decided_at: number | null;

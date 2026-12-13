@@ -22,6 +22,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONIOENCODING=utf-8 MSYS_NO_PATHCONV=1
+export N2SF_LAB_ONLY=1  # 시험 조립 명시: n2sf.ps1 의 시험용 자동 2인 승인(regress·path2·model·relay switch·terminal·resume, W4 A-H2)
 if [ -z "${PYTHON:-}" ]; then
   if [ -x .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python; elif [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; else PYTHON=python3; fi
 fi
@@ -385,7 +386,8 @@ code=$(admin_api admin-a.txt "/admin/policy/drafts/$did/approve" -X POST); [ -n 
 step "정책 초안 ${did:-?}: 작성자(관리자 A) 자기 승인 403" $?
 code=$(admin_api admin-b.txt "/admin/policy/drafts/$did/approve" -X POST); [ "$code" = 200 ] && grep -q '"status": *"approved"' "$WORK/api.out"
 step "정책 초안 ${did:-?}: 관리자 B 승인(승인서 서명)" $?
-pc "policy-sign ${did:-?}(PC 에서 승인서 확인·서명 → gw)" policy-sign "$did"
+pc "policy-sign ${did:-?}(PC 에서 승인서 확인·차이 출력·서명 → gw, -Yes 는 조작 기록에 yes_flag)" policy-sign "$did" -Yes
+last_has "서명할 내용의 차이(이 PC 가 계산"; step "policy-sign 이 서명 전에 PC 가 직접 계산한 차이를 보였다(W4 A-H1)" $?
 deployed=1
 for _ in $(seq 1 20); do
   code=$(admin_api admin-b.txt "/admin/policy/drafts/$did")

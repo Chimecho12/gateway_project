@@ -8,7 +8,7 @@
   audit/xfer_recipients.txt     묶음 암호화 수신자(age 공개키). 비어 있으면 표본만 보관하고 내보내지 않는다
   audit/dp_registry/*.json      팀 PC 등록 항목(vk_sha256·status·baseline). 이미지 등록부의 같은 등록 ID 를 덮는다
   audit/tokenizers/<등록 ID>/tokenizer.json  등록부 tokenizer hf 항목의 토크나이저(공개 파일, tokenizer_sha256 과 대조).
-                                없으면 잘린 긴 입력(GPT-2 256 토큰 초과 등)을 다시 만들지 못해 표본에서 뺀다
+                                없으면 출력 글 ↔ 출력 토큰 결속을 확인할 수 없어 그 모델 요청을 표본에서 뺀다(no_tokenizer)
 폴더(환경 변수): N2SF_DP_DIR(기본 <감사 저장소>/dp: samples/), N2SF_DP_OUTBOX(기본 <dp>/outbox), N2SF_DP_INBOX(기본 <dp>/inbox),
 N2SF_AUDIT_TOKENIZER_DIR(기본 <상태>/audit/tokenizers, 등록 ID 별 tokenizer.json). 열쇠가 없으면(옛 상태 폴더) 감사를 끈 채 core 는 그대로 돈다.
 읽기 보기(samples·registry·baseline·ledger·proposals)는 원문·토큰 열·request_id 원값 없이 참조값·상태·해시·수치만 낸다.
@@ -27,7 +27,7 @@ from backend.common.signing import KeyRing, SigningKey, VerifyKey
 
 from . import agefile
 from .baseline import aggregate
-from .bundle import EXPORT_KEY_FILE, BundleExporter
+from .bundle import EXPORT_KEY_FILE, BundleExporter, tokenizer_present
 from .registry import Registry, Settings, daily_cap_for
 from .report import RESULT_RING_FILE, ResultImporter, sample_states
 from .sampler import AuditMaterial, AuditSampler
@@ -50,7 +50,7 @@ class AuditService:
         self.clock = clock
         self.importer = ResultImporter(settings, registry, samples, ledger, exporter, ring, inbox, clock)
         self.sampler = AuditSampler(settings, registry, samples, ledger, exporter, on_bind_failure=self.importer.bind_failed, clock=clock,
-                                    tokenizer_dir=tokenizer_dir)
+                                    tokenizer_dir=tokenizer_dir, on_missing_meta=self.importer.missing_meta)
         self.samples = samples
         self.exporter = exporter
         self.errors = 0
@@ -95,19 +95,42 @@ class AuditService:
             log.warning("표본 처리 실패(%s)", type(exc).__name__)
             return None
 
+    def _failed(self, where: str, exc: Exception) -> None:
+        self.errors += 1
+        key = f"error:{where}:{type(exc).__name__}"
+        self.sampler.why[key] = self.sampler.why.get(key, 0) + 1
+        log.warning("감사 주기 작업 실패(%s, %s)", where, type(exc).__name__)
+
     def tick(self) -> dict:
-        """주기 작업: 대기 표본 내보내기 재시도 → 결과 반입 → 만료."""
-        out = {"exported": 0, "attached": 0, "rejected": 0, "expired": 0}
+        """주기 작업: 대기 표본 내보내기 재시도 → 결과 반입 → 만료 → 쓸어내기. 단계·표본마다 따로 실패를 잡아, 표본 하나가
+        열리지 않아도 결과 반입·만료(보관 기한)가 멈추지 않는다(H-2)."""
+        out = {"exported": 0, "attached": 0, "rejected": 0, "expired": 0, "swept": 0}
         try:
-            for sid, st in sample_states(self.ledger.dp_rows()).items():
-                if st.get("state") == "sampled" and self.samples.exists(sid) and self.sampler.export(sid):
+            states = sample_states(self.ledger.dp_rows())
+        except Exception as exc:
+            self._failed("ledger", exc)
+            states = {}
+        for sid, st in states.items():
+            if st.get("state") != "sampled":
+                continue
+            try:
+                if self.samples.exists(sid) and self.sampler.export(sid):
                     out["exported"] += 1
+            except Exception as exc:
+                self._failed("export", exc)
+        try:
             polled = self.importer.poll()
             out["attached"], out["rejected"] = polled["attached"], polled["rejected"]
+        except Exception as exc:
+            self._failed("poll", exc)
+        try:
             out["expired"] = self.importer.expire()
         except Exception as exc:
-            self.errors += 1
-            log.warning("감사 주기 작업 실패(%s)", type(exc).__name__)
+            self._failed("expire", exc)
+        try:
+            out["swept"] = self.importer.sweep()
+        except Exception as exc:
+            self._failed("sweep", exc)
         return out
 
     # 읽기 보기 ---------------------------------------------------------------------------------------------------------
@@ -148,9 +171,17 @@ class AuditService:
             by_code[r["code"]] = by_code.get(r["code"], 0) + 1
         turn = sorted((r["attached_at"] - sampled_at[r["sample_id"]]) / 3600 for r in attached if r.get("sample_id") in sampled_at)
         excluded: dict[str, int] = {}
+        by_dest: dict[str, dict[str, int]] = {}  # 목적지별 노드 협조 점검(H-3): 등록 모델의 메타데이터 누락·결속 실패 건수
         for r in rows:
             if r.get("event") == "excluded" and r.get("ts", 0) >= since:
                 excluded[r.get("reason", "-")] = excluded.get(r.get("reason", "-"), 0) + 1
+                if r.get("reason") == "no_gen_meta" and r.get("dp_reg_id") and r.get("dest_id"):
+                    d = by_dest.setdefault(r["dest_id"], {"no_gen_meta": 0, "A-BND": 0})
+                    d["no_gen_meta"] += 1
+        for r in attached:
+            if r.get("code") == "A-BND" and r.get("dest_id"):
+                d = by_dest.setdefault(r["dest_id"], {"no_gen_meta": 0, "A-BND": 0})
+                d["A-BND"] += 1
 
         def median(values: list[float]) -> float | None:
             return round(statistics.median(values), 3) if values else None
@@ -160,7 +191,7 @@ class AuditService:
         allowed = daily_cap_for(prove_median / 60) if prove_median else None  # FR-DPS-05: 하루 처리 가능 건수의 1/3
         return {
             "days": days, "since": round(since, 3), "sampled": sum(1 for t in sampled_at.values() if t >= since), "excluded": excluded,
-            "attached": len(attached), "by_code": by_code,
+            "attached": len(attached), "by_code": by_code, "node_checks": by_dest,
             "prove_sec_median": prove_median,
             "cap_check": {"daily_cap": self.settings.daily_cap, "allowed": allowed,
                           "ok": None if allowed is None else self.settings.daily_cap <= allowed},
@@ -173,6 +204,8 @@ class AuditService:
         }
 
     def stats(self) -> dict:
+        active = [e for e in self.registry.entries.values() if e.active]
         return {"enabled": self.settings.enabled, "force": self.settings.force, "rate": self.settings.rate, "daily_cap": self.settings.daily_cap,
                 "export_ready": self.exporter.ready, "sampler": dict(self.sampler.counts), "why": dict(self.sampler.why), "importer": dict(self.importer.counts),
-                "errors": self.errors, "registry_active": sum(1 for e in self.registry.entries.values() if e.active)}
+                "errors": self.errors, "registry_active": len(active),
+                "tokenizer_ready": sum(1 for e in active if tokenizer_present(e, self.sampler.tokenizer_dir))}

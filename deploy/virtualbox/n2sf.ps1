@@ -30,7 +30,8 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
                     관리자 B 승인(시험용 자동) → PC 서명 → gw 로(자동 전환 없음, GOV-POL-03)
   path2 <on|off>    경로 ② 실험(OHTTP 단독 정책 + node 확인서 없는 요청 처리)
   policy-draft [판 ...]    관리자 A 로 정책 초안만 만든다(기본 판 + 주어진 판). 승인은 관리 대시보드에서 관리자 B 가 한다
-  policy-sign <초안 번호>   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인·서명해 gw 로 보낸다
+  policy-sign <초안 번호> [-Yes]   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인 → 이 PC 가 계산한 차이를 모두
+                    보이고 yes 입력을 받은 뒤 서명해 gw 로 보낸다(-Yes: 입력 없이, 조작 기록에 yes_flag 로 남는다)
   terminal <isolate|release|end_session|refresh_list|notice|revoke_cert|allow> <term1|term2> [공지 문구]
                     단말 제어(격리·해제 등): 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → 단말 에이전트가 받아 적용
   terminal wait <term1|term2> <base|isolate> | terminal status   단말 방화벽 적용 확인
@@ -52,8 +53,9 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   zone-check [live]   영역별 열쇠 배치(VM 묶음, live 는 켜진 VM 상태 폴더의 파일 이름까지)
   memory            VM 별 메모리 실측(전체·사용 가능·컨테이너별)을 보이고 기록 파일로
   snapshot <take|list|restore> [이름]   실제 VirtualBox VM 다섯 대 스냅숏(restore 는 VM 을 끈 뒤)
-정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)은
-관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인한다.
+정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)과
+relay switch·terminal·resume 는 관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인하므로 시험 조립을 명시했을 때만 돈다
+(PowerShell 에서 $env:N2SF_LAB_ONLY = '1'). 없으면 policy-draft·terminal-draft 로 초안만 만들고 다른 관리자가 대시보드에서 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
 #>
 param(
@@ -66,6 +68,7 @@ param(
   [switch]$NoBrowser,
   [switch]$Hidden,
   [switch]$Clip,
+  [switch]$Yes,
   [int]$Hours = 0,
   [int]$Tail = 80
 )
@@ -252,7 +255,9 @@ function Need-Docker {
   if ($LASTEXITCODE -ne 0) { Die "Docker Desktop 이 켜져 있지 않다(시작 메뉴에서 Docker Desktop 을 켜고 1분 뒤 다시)" 3 }
 }
 function Tool-Args([string]$image) {
-  return @("run", "--rm", "--network", "none", "-v", "${Root}:/work", "-w", "/work", "-e", "PYTHONIOENCODING=utf-8", "-e", "PYTHONDONTWRITEBYTECODE=1", $image)
+  # N2SF_LAB_ONLY 는 이름만 넘긴다(이 셸에 값이 있을 때만 컨테이너에 들어간다. 도구도 시험 자동 승인 표시를 이 값으로 다시 본다)
+  return @("run", "--rm", "--network", "none", "-v", "${Root}:/work", "-w", "/work", "-e", "PYTHONIOENCODING=utf-8", "-e", "PYTHONDONTWRITEBYTECODE=1",
+    "-e", "N2SF_LAB_ONLY", $image)
 }
 function Invoke-Tool([string[]]$ToolArgs) {
   # 이미지 컨테이너에서 파이썬 도구(출력은 보이기만). 반환값: 종료 코드
@@ -275,6 +280,12 @@ function Get-Tokens([string]$kinds, [int]$ttl) {
   $out = @(Get-ToolOutput @("lab.tools.vm_bundle", "token", "--pc-state", (To-Posix $PcState), "--kinds", $kinds, "--ttl", "$ttl"))
   if ($script:LastRc -ne 0 -or $out.Count -lt 1) { Die "토큰 발급 실패(n2sf-lab:local 이미지와 $PcState 를 확인)" 3 }
   return ($out[-1] | ConvertFrom-Json)
+}
+function Need-LabOnly([string]$what) {
+  # 시험용 자동 2인 승인(이 PC 가 관리자 A·B 토큰을 모두 만들어 스스로 승인)은 시험 조립을 명시했을 때만(W4 A-H2, GOV-POL-01)
+  if ($env:N2SF_LAB_ONLY -eq "1") { return $true }
+  Bad "${what}: 시험용 자동 2인 승인은 N2SF_LAB_ONLY=1 일 때만 연다(PowerShell: `$env:N2SF_LAB_ONLY = '1'). 운영은 policy-draft·terminal-draft 로 초안만 만들고 다른 관리자가 대시보드에서 승인한 뒤 policy-sign·terminal-sign"
+  return $false
 }
 function Restrict-File([string]$path) {
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
@@ -335,6 +346,7 @@ function Send-Policy([string[]]$variants, [string]$base = "") {
   # 정책 판 바꾸기(결정 4): PC 에서 초안 내용(망 없이) → control 에 초안(관리자 A) → 승인(관리자 B, 시험용 자동 2인 승인)
   # → 승인된 초안을 받아 PC 에서 승인서 확인·서명(정책 서명 열쇠는 PC 에만) → 서명된 공개 묶음만 gw 의 운영 중 정책 폴더로
   # $base: gpt2|gemma3|mock|gpt2,gemma3 이면 기본 판(승인 모델)을 그 모델에 맞춘다(model). 비우면 지금 기본 판 그대로
+  if (-not (Need-LabOnly "정책 판 바꾸기")) { return 3 }
   $id = Submit-PolicyDraft $variants $base
   if (-not $id) { return 3 }
   $t = Get-Tokens "admin" 300
@@ -342,7 +354,7 @@ function Send-Policy([string[]]$variants, [string]$base = "") {
   $t = $null
   if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
   Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
-  return (Send-ApprovedPolicy $id)
+  return (Send-ApprovedPolicy $id "self_approved_test")
 }
 function Submit-PolicyDraft([string[]]$variants, [string]$base = "") {
   # PC 에서 초안 내용(망 없이, 정책 서명 열쇠는 쓰지 않음) → control 에 관리자 A 로 초안. 초안 번호를 돌려준다(실패면 빈 문자열)
@@ -358,8 +370,9 @@ function Submit-PolicyDraft([string[]]$variants, [string]$base = "") {
   if ($r.status -ne 201) { Bad "control 이 정책 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
   return "$($r.data.draft.draft_id)"
 }
-function Send-ApprovedPolicy([string]$id) {
+function Send-ApprovedPolicy([string]$id, [string]$confirm = "") {
   # 승인된 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw 로
+  # $confirm: self_approved_test(시험 자동 승인, Send-Policy) 또는 비움(사람 확인: 이 PC 가 계산한 차이를 보이고 yes 입력, -Yes 면 yes_flag)
   if ($id -notmatch '^D[0-9]{4,8}$') { Bad "초안 번호 형식이 아니다: $id"; return 2 }
   $t = Get-Tokens "admin" 300
   $r = Invoke-Api "GET" "/admin/policy/drafts/$id" $t.admin
@@ -367,7 +380,19 @@ function Send-ApprovedPolicy([string]$id) {
   if ($r.status -ne 200) { Bad "control 에서 초안 $id 을 받지 못했다: $($r.status) $($r.text)"; return 3 }
   $draftFile = Join-Path $PcState "policy_drafts\$id.json"
   [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
-  $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+  if (-not $confirm) {
+    # W4 A-H1: control 이 준 차이가 아니라 이 PC 가 자기 판과 직접 비교한 차이를 모두 보인 뒤에만 서명한다
+    $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-diff", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+    if ($rc -ne 0) { return $rc }
+    if ($Yes) {
+      $confirm = "yes_flag"
+    } else {
+      $ans = Read-Host "  위 차이를 서명해 gw 로 보내려면 yes 를 입력"
+      if ("$ans".Trim() -ne "yes") { Bad "정책 초안 $id 을 서명하지 않았다(확인 입력이 yes 가 아니다)"; return 3 }
+      $confirm = "interactive"
+    }
+  }
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile), "--confirm", $confirm)
   if ($rc -ne 0) { return $rc }
   $file = Join-Path $PcState "policy_live\policy_bundle.json"
   $rc = Copy-ToVm "gw" @($file) "n2sf-policy-incoming.json"
@@ -392,8 +417,9 @@ function Submit-TerminalDraft([string]$action, [string]$vm, [string]$notice) {
   if ($r.status -ne 201) { Bad "control 이 단말 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
   return "$($r.data.draft.draft_id)"
 }
-function Send-ApprovedTerminal([string]$id) {
+function Send-ApprovedTerminal([string]$id, [bool]$selfApproved = $false) {
   # 승인된 단말 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw
+  # $selfApproved: 시험 자동 승인(Cmd-Terminal)으로 온 초안이면 조작 기록에 그렇게 남긴다
   if ($id -notmatch '^T[0-9]{4,8}$') { Bad "단말 초안 번호 형식이 아니다: $id"; return 2 }
   $t = Get-Tokens "admin" 300
   $r = Invoke-Api "GET" "/admin/terminal-drafts/$id" $t.admin
@@ -403,7 +429,9 @@ function Send-ApprovedTerminal([string]$id) {
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   $draftFile = Join-Path $dir "$id.json"
   [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
-  $rc = Invoke-Tool @("lab.tools.vm_bundle", "terminal-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+  $ta = @("lab.tools.vm_bundle", "terminal-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+  if ($selfApproved) { $ta += @("--self-approved-test") }
+  $rc = Invoke-Tool $ta
   if ($rc -ne 0) { return $rc }
   $file = Join-Path $PcState "terminal_policy_live\terminal_policy.json"
   $rc = Copy-ToVm "gw" @($file) "n2sf-terminal-policy-incoming.json"
@@ -456,6 +484,7 @@ function Cmd-Terminal {
   if ($Rest.Count -ge 3) { $notice = (@($Rest[2..($Rest.Count - 1)]) -join " ") }
   if ($action -eq "notice" -and -not $notice) { Die "notice 에는 공지 문구가 필요하다" 2 }
   Step "단말 제어 $action → $vm($($TermIds[$vm])): 초안(관리자 A) → 승인(관리자 B) → PC 서명 → gw"
+  if (-not (Need-LabOnly "terminal $action")) { return 3 }
   $id = Submit-TerminalDraft $action $vm $notice
   if (-not $id) { return 3 }
   $t = Get-Tokens "admin" 300
@@ -463,7 +492,7 @@ function Cmd-Terminal {
   $t = $null
   if ($r.status -ne 200) { Bad "단말 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
   Say "  단말 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
-  $rc = Send-ApprovedTerminal $id
+  $rc = Send-ApprovedTerminal $id $true
   if ($rc -ne 0) { return $rc }
   Ok "단말 초안 $id 을 서명해 gw 로 보냈다. $vm 의 에이전트가 다음 보고 주기에 받아 적용한다(terminal wait $vm, terminal status)"
   return 0
@@ -969,6 +998,7 @@ function Save-RunArchive([string]$script, [int]$pass, [int]$fail) {
 }
 function Cmd-Regress {
   Need-Docker; Need-PcState
+  if (-not (Need-LabOnly "regress")) { return 3 }  # 정책 판 단계가 시험용 자동 2인 승인이라 시작 전에 멈춘다(W4 A-H2)
   $plan = (Get-ToolOutput @("lab.tools.vm_bundle", "regress-plan")) -join "" | ConvertFrom-Json
   $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "1800"))
   if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
@@ -1149,6 +1179,7 @@ function Cmd-Observe {
 function Cmd-Path2 {
   if ($Rest.Count -lt 1 -or @("on", "off") -notcontains $Rest[0]) { Die "사용: path2 <on|off>" 2 }
   Need-Docker
+  if (-not (Need-LabOnly "path2 $($Rest[0])")) { return 3 }  # off 는 node 를 먼저 바꾸므로 바꾸기 전에 멈춘다(W4 A-H2)
   if ($Rest[0] -eq "on") {
     Step "경로 ② 실험 켜기: 정책 ohttp_only(PC 서명 → gw), node 확인서 없는 요청 처리 on"
     $rc = Send-Policy @("ohttp_only"); if ($rc -ne 0) { Die "정책을 보내지 못했다" }
@@ -1202,6 +1233,7 @@ function Cmd-Relay {
     return 0
   }
   # switch: 경로 관제의 전환 제안(대기) → control 초안(관리자 A) → 승인(관리자 B) → PC 확인·서명 → gw
+  if (-not (Need-LabOnly "relay switch")) { return 3 }
   $t = Get-Tokens "admin-author,admin" 600
   $ta = $t.'admin-author'; $tb = $t.admin
   $t = $null
@@ -1220,7 +1252,7 @@ function Cmd-Relay {
   $tb = $null
   if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
   Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
-  $rc = Send-ApprovedPolicy $id
+  $rc = Send-ApprovedPolicy $id "self_approved_test"
   if ($rc -ne 0) { return $rc }
   Ok "주 릴레이 $rid 판을 서명해 gw 로 보냈다(다음 요청부터 $rid 경유)"
   return 0
@@ -1249,6 +1281,7 @@ function Cmd-PolicySign {
 
 function Cmd-Resume {
   Need-Docker
+  if (-not (Need-LabOnly "resume")) { return 3 }
   $dest = "ext-ai"; if ($Rest.Count -gt 0) { $dest = $Rest[0] }
   $t = Get-Tokens "admin-author,admin" 900
   $ta = $t.'admin-author'; $tb = $t.admin
@@ -1296,6 +1329,7 @@ function Cmd-Wait {
 
 function Cmd-Reset {
   Need-Docker
+  if (-not (Need-LabOnly "reset")) { return 3 }  # 기본 정책 되돌리기가 시험용 자동 2인 승인이라 아무것도 바꾸기 전에 멈춘다(W4 A-H2)
   Step "공격 끄기(릴레이 A·B, node)"
   Set-Mode "relay" "normal" | Out-Null; Set-Mode "node" "normal" | Out-Null
   Invoke-Vm "relay" "$VmSh ctl relay_b mode normal" -Quiet | Out-Null
@@ -1427,6 +1461,7 @@ function Cmd-Model {
   }
   if ($what -eq "gemma3") { Say "Gemma 3 가중치 묶음은 팀 밖으로 넘기지 않는다." }
   Need-Docker; Need-PcState
+  if (-not (Need-LabOnly "model $what")) { return 3 }  # mock 은 node 를 먼저 바꾸므로 바꾸기 전에 멈춘다(W4 A-H2)
   $rc = Invoke-Vm "node" "$VmSh model $what --check"
   if ($rc -ne 0) { Die "node 모델을 $what 로 바꿀 수 없다(위 안내)" 3 }
   $label = @{ "gpt2" = "GPT-2 124M"; "gemma3" = "Gemma 3 270M-it"; "mock" = "모의 모델" }[$what]

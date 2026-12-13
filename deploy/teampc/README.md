@@ -56,7 +56,7 @@ python -m lab.tools.teampc_kit check <그 폴더>      # [통과] 꾸러미 해�
 | 6 성능 실측 [팀 PC 전용] | admin | NFR-DPP-01·02, FR-DPS-05, NFR-PER-06 | `bash dp_perf.sh gpt2` | `bench-llm exit=0, bench.csv 4행`, 64토큰 증명 3회·검증 3회 중앙값, 검증 10초 이내, 하루 상한 | records/perf-gpt2/perf.md(아래 실측표로 옮김) |
 | 7 기준선 20건 | admin + 발표 PC | FR-DPB-01~05, DP-03 | 발표 PC `n2sf.ps1 audit force on` → GPT-2 노드에 정직한 요청 20건 → `audit pull` → `bash dp_baseline.sh gpt2 <표본 목록>` → `audit force off` | `A-OK k / compared m / target 20`, k·u·m*(20건 모두 일치면 u = 0.1391, m* = 6) | records/baseline-gpt2.json, 등록부 baseline 칸 |
 | 7 표본 증명·검증·보조 판정 | admin(각 계정으로) | FR-DPP·DPV·DPC-02 | `bash dp_round.sh` | `받은 묶음 n개를 prover/inbox 로 옮겼다`, 표본마다 결과 코드, `결과 n개와 해시 목록을 … 에 두었다` | results/<sid>.result.json(서명), xfer-manifest.sha256 |
-| 7 증명 파일 30일 보관 | admin | FR-DPL-02 | `bash dp_purge.sh` (cron 으로 매일) | `증명 파일 보관 기한 30일 정리 끝` | records/purge-ledger.txt(지운 파일의 해시만) |
+| 7 증명 파일 30일 보관 | admin | FR-DPL-02 | `bash dp_purge.sh` (cron 으로 매일) | `증명 파일 보관 기한 30일 정리 끝` | records/purge-ledger.txt(지운 파일의 해시만). 증명 전달 파일(`handoff/<sid>.bin`)의 머리에는 프롬프트·응답 원문이 들어 있어, gw 표본(7일 뒤 열쇠 삭제)보다 길게 30일 동안 암호화 작업 공간 안에 남는다(W4 C-M7, 기한을 맞출지는 CR-W4-08) |
 | 8 매체 이동 | 사람 | FR-DPA-04 | 발표 PC `n2sf.ps1 audit pull` / `audit push` | gw `sha256sum -c` OK, `inbox_processed` 증가, `inbox_rejected 0` | 발표 PC dp-xfer\pulled.txt, from-teampc\sent\<시각> |
 | 정지 제안 수락·거절 | 사람(보안 관리자) | FR-DPC-05 | 관리 화면 '사후 감사' 탭의 '정지 제안' 에서 사유를 적고 수락·거절(관리자 역할) | 결정 이력(작성자 ≠ 결정자) | 관리 조작 기록 |
 | 시연 대본·발표 표기 | 사람 | FR-DPD-04, NFR-DPC-04, NFR-DPS-04 | 화면의 trust_mode L 표기, 가이드 부록 A 캡처 17장 | 비밀값 없는 캡처(`python scripts/check_public.py <캡처 설명 폴더>`) | 발표 자료 |
@@ -88,7 +88,9 @@ python -m lab.tools.teampc_kit check <그 폴더>      # [통과] 꾸러미 해�
 
 ## Phase 8 수정판: gw 봉인 저장소와 전달 경로
 
-표본에는 프롬프트 원문이 있어 S급으로 다룬다. 원문은 gw 의 봉인 저장소(core 상태 볼륨, gocryptfs)와 팀 PC 의 암호화 작업 공간에만 있다.
+표본에는 프롬프트 원문이 있어 S급으로 다룬다. 원문은 gw 의 봉인 저장소와 팀 PC 의 암호화 작업 공간에만 있다. gw 쪽은 사용자 결정 8 대로
+앱 수준 봉인(표본마다 AES-256-GCM 열쇠, 보관 기한이 지나면 열쇠를 지워 읽지 못하게 함)이고 위치는 `secure/sealed_audit`(core 컨테이너의
+`/data/audit`)다. gocryptfs 는 팀 PC 의 작업 공간(`/srv/dp/plain`)에만 쓴다.
 gw 의 감사 폴더는 봉인 저장소 안 `audit/dp/outbox`(묶음)·`audit/dp/inbox`(결과)이고 core(uid 10001)만 읽고 쓴다. SSH 사용자는 이 폴더를 직접 보지 못하므로
 옮기기는 core 컨테이너 안의 `lab.tools.dp_xfer` 가 맡는다(묶음 이름·결과 이름 규칙에 맞는 파일만 통과).
 

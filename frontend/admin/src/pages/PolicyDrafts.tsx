@@ -142,7 +142,11 @@ export function PolicyDrafts({ onChanged }: { onChanged?: () => void }) {
             {d.proposal_id ? ` · 경로 관제 제안 #${d.proposal_id}` : ""}
           </p>
           <DataTable
-            caption={d.changes_total > d.changes.length ? `차이 ${d.changes_total}건 중 앞 ${d.changes.length}건` : `차이 ${d.changes_total}건`}
+            caption={
+              d.changes_total > d.changes.length
+                ? `차이 ${d.changes_total}건 중 앞 ${d.changes.length}건(상한을 넘어 승인할 수 없다. 초안을 나눠 낸다)`
+                : `차이 ${d.changes_total}건`
+            }
             rows={d.changes}
             rowKey={(c) => `${c.change}-${c.path}`}
             empty="바뀐 칸 없음"
@@ -155,7 +159,12 @@ export function PolicyDrafts({ onChanged }: { onChanged?: () => void }) {
           />
           {d.status === "pending" ? (
             <div className="row">
-              <button type="button" className="btn btn-primary" disabled={busy} onClick={() => void act(`${d.draft_id} 승인`, `/admin/policy/drafts/${d.draft_id}/approve`)}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={busy || d.changes_total > d.changes.length}
+                onClick={() => void act(`${d.draft_id} 승인`, `/admin/policy/drafts/${d.draft_id}/approve`)}
+              >
                 승인(작성자와 다른 관리자)
               </button>
               <label className="field">

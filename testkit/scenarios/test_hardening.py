@@ -1077,6 +1077,7 @@ def test_ht10d_failed_pc02_persists_until_new_signed_resume(tmp_path, monkeypatc
                         telemetry=w.pipeline.core.telemetry, store=w.store, pipeline=w.pipeline.core))
     health = TestClient(core_app.app).get("/healthz").json()
     assert health["pc02"] == {"pending": 1} and health["ok"] is False
+    assert health["device_mtls"] is w.pipeline.core.device_required  # 단말 인증서 필수 여부를 드러낸다(W4 B-H1)
     resume(w.policy_key)
     assert restarted.current().status_of("ext-ai") == "suspended"
     resume(w.resume_key)

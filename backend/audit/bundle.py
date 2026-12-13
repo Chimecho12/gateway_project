@@ -4,8 +4,8 @@
   노드 증거 서명(승인 노드 키) · 보낸 외부용 확인서 해시(xcert_hash) · 재조립 본문과 확인서 안 salt 로 request_digest ·
   응답에서 증거를 뺀 response_digest · 증거 해시(판정 때 기록한 evidence_hash) · 등록 항목의 model_id·model_hash ·
   공용 규칙(prompt_builder)으로 다시 만든 모델 입력의 SHA-256 = n2sf_gen.model_input_sha256 ·
-  (토크나이저가 있으면) 입력 재토큰화 = input_ids, 출력 왕복(되돌린 글을 다시 토큰화해도 같은 ID, 출력 상한에서 끊긴 마지막 덜 찬
-  글자 하나만 예외: output_roundtrips)·서빙 글과 같음 ·
+  입력 재토큰화 = input_ids, 출력 왕복(되돌린 글을 다시 토큰화해도 같은 ID, 출력 상한에서 끊긴 마지막 덜 찬
+  글자 하나만 예외: output_roundtrips)·서빙 글과 같음(토크나이저가 없으면 묶음을 만들지 않는다: no_tokenizer) ·
   창(입력 토큰 + max_new_tokens) ≤ 등록 용량, 출력 길이 ≤ max_new_tokens.
 통과하면 묶음 1판(audit_bundle.schema.json)을 만들어 Ed25519(AUDIT-EXPORT-01)로 서명한 봉투 {bundle, sig} 를
 age(X25519 수신자)로 암호화해 outbox/<sample_id>.bundle.age 와 .sha256 을 쓴다. 묶음 해시(bundle_sha256)는 봉투의 JCS 해시다.
@@ -53,6 +53,13 @@ def tokenizer_for(entry: Entry, tokenizer_dir: Path | None = None):
         except (ImportError, toks.TokenizerError):
             return None
     return None
+
+
+def tokenizer_present(entry: Entry, tokenizer_dir: Path | None = None) -> bool:
+    """토크나이저 파일이 놓였는가(읽지 않는 가벼운 확인, 운영 점검용. 해시 대조는 tokenizer_for 가 한다)."""
+    if entry.tokenizer in ("toy-gpt2", "toy-gemma3"):
+        return True
+    return entry.tokenizer == "hf" and tokenizer_dir is not None and (Path(tokenizer_dir) / entry.dp_reg_id / "tokenizer.json").is_file()
 
 
 def rebuild_input(entry: Entry, messages: list[dict], gen: dict, tokenizer) -> ModelInput:
@@ -138,6 +145,8 @@ def check_binding(sample: dict, entry: Entry, node_keys: dict[str, VerifyKey], t
     gen = payload.get(GEN_FIELD)
     if not isinstance(gen, dict) or schema_errors("node_gen", gen):
         raise BindingFailure("gen_format")
+    if tokenizer is None:  # 출력 글 ↔ 출력 토큰 결속을 건너뛴 묶음은 만들지 않는다(표본 선정이 먼저 거른다)
+        raise BindingFailure("no_tokenizer")
     try:
         mi = rebuild_input(entry, body["messages"], gen, tokenizer)
     except (KeyError, TypeError, ValueError) as exc:
@@ -149,17 +158,16 @@ def check_binding(sample: dict, entry: Entry, node_keys: dict[str, VerifyKey], t
     out = list(gen["output_token_ids"])
     if len(out) > int(gen["max_new_tokens"]) or window_of(gen) > entry.capacity:
         raise BindingFailure("capacity")
-    if tokenizer is not None:
-        stops = set(entry.stop_ids)
-        visible = out[:-1] if out and out[-1] in stops else out
-        if not output_roundtrips(tokenizer, visible, str(gen.get("finish_reason")), int(gen["max_new_tokens"])):
-            raise BindingFailure("output_roundtrip")
-        try:
-            content = payload["choices"][0]["message"]["content"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise BindingFailure("output_text") from exc
-        if tokenizer.decode(visible, skip_special_tokens=True).strip() != content:
-            raise BindingFailure("output_text")
+    stops = set(entry.stop_ids)
+    visible = out[:-1] if out and out[-1] in stops else out
+    if not output_roundtrips(tokenizer, visible, str(gen.get("finish_reason")), int(gen["max_new_tokens"])):
+        raise BindingFailure("output_roundtrip")
+    try:
+        content = payload["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise BindingFailure("output_text") from exc
+    if tokenizer.decode(visible, skip_special_tokens=True).strip() != content:
+        raise BindingFailure("output_text")
     return mi
 
 

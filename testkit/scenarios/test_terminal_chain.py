@@ -464,3 +464,34 @@ def test_tc10_policy_v7_terminals_block_rules():
     settings = TerminalSettings.parse(short["terminals"])
     assert (settings.heartbeat_ttl_seconds, settings.report_interval_seconds, settings.enforce) == (3, 2, True)
     assert sign_bundle(w.policy_key, short)["terminals"]["heartbeat_ttl_seconds"] == 3
+
+
+# W4 B-H1 단말 인증서 요구 끄기는 시험 조립에서만 ------------------------------------------------------------------
+
+
+def test_w4_b_h1_core_without_device_certificates_starts_only_in_an_explicit_lab_assembly(tmp_path, monkeypatch):
+    from lab.services import runtime
+
+    monkeypatch.setattr(config, "DEVICE_MTLS", False)
+    monkeypatch.delenv(config.LAB_ONLY_ENV, raising=False)
+    with pytest.raises(RuntimeError, match=config.LAB_ONLY_ENV):  # 인증서 요구를 끈 core 는 시험 조립 명시 없이 기동하지 않는다
+        runtime.build_core(tmp_path / "state")
+    monkeypatch.setenv(config.LAB_ONLY_ENV, "0")
+    with pytest.raises(RuntimeError, match=config.LAB_ONLY_ENV):  # 1 만 켠 것으로 본다
+        runtime.build_core(tmp_path / "state")
+    monkeypatch.setenv(config.LAB_ONLY_ENV, "1")
+    with pytest.raises(OSError):  # 시험 조립이면 이 검사는 지나고 다음 단계(상태 폴더 읽기)에서 멈춘다
+        runtime.build_core(tmp_path / "state")
+    monkeypatch.setattr(config, "DEVICE_MTLS", True)
+    monkeypatch.delenv(config.LAB_ONLY_ENV)
+    with pytest.raises(OSError):  # 기본(인증서 필수)은 시험 조립 값과 무관하다
+        runtime.build_core(tmp_path / "state")
+    # compose·VM 묶음·VM 스크립트는 두 값을 넣지 않는다(운영 조립에서 인증서 요구가 꺼질 길이 없다)
+    root = Path(__file__).resolve().parents[2]
+    files = [*root.glob("docker-compose*.yml"), *root.glob("deploy/**/*.yml"), *root.glob("deploy/**/*.env"),
+             *root.glob("deploy/vm/**/*.sh"), root / "lab" / "tools" / "vm_state.py"]
+    assert len(files) > 10
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        assert "N2SF_DEVICE_MTLS" not in text and config.LAB_ONLY_ENV not in text, path
+    assert "N2SF_DEVICE_MTLS" not in (root / "lab" / "tools" / "vm_bundle.py").read_text(encoding="utf-8")  # VM 묶음 .env 를 만드는 도구
