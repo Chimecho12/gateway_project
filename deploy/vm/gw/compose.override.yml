@@ -22,6 +22,9 @@ networks:
     ipam: {config: [{subnet: 192.168.60.0/24, gateway: 192.168.60.254}]}
 
 services:
+  node_int:
+    environment:
+      N2SF_TRANSFER_WATCH: "${N2SF_TRANSFER_WATCH:-0}"
   gateway_core:
     networks: !override
       zone_a: {ipv4_address: 10.10.1.10}

@@ -52,6 +52,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from backend.common import http as safe_http
+from backend.common import transfer_probe
 from backend.common.codes import explain
 from backend.common.service import make_app
 from backend.common.webui import StaticUI, default_root
@@ -355,7 +356,9 @@ def send_question(q: Question, token: str, experimenter: bool) -> dict:
         t = Terminal(experimenter=experimenter, token=token)
         body = t.question(q.text, q.docs, q.declare, q.model, doc_grades={d: g for d, (_, g) in DOC_LABELS.items()},
                           template=q.template, slots=dict(q.slots))
+        tx = transfer_probe.sent(t, q, body)
         reply = t.send(body, transport=q.transport)
+        transfer_probe.returned(tx, reply)
     except (httpx.HTTPError, safe_http.UnsafeResponse) as exc:
         log.warning("termui: 게이트웨이 호출 실패(%s)", type(exc).__name__)
         raise GatewayError("gateway_unreachable") from None

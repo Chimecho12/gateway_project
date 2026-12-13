@@ -8,6 +8,8 @@ networks:
 
 services:
   node:
+    environment:
+      N2SF_TRANSFER_WATCH: "${N2SF_TRANSFER_WATCH:-0}"
     networks: !override
       zone_c: {ipv4_address: 10.30.1.30}
   terminal: {profiles: [not-on-this-vm]}
