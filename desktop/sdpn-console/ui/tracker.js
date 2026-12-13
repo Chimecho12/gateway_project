@@ -14,6 +14,21 @@
   const DEC_KO = { ALLOW_EXT: "허용(외부)", ALLOW_INT: "허용(내부)", RESTRICT_INT: "Restrict(내부 전환)", BLOCK: "차단", HOLD: "보류", QUARANTINE: "격리" };
   const SRC_KO = { "gw-core": "gw core", "pc-tool": "PC 도구", vbox: "VirtualBox", tracker: "추적기", app: "앱", operator: "운영자" };
   const VMS = ["gw", "relay", "node", "term1", "term2"];
+  // 응답 무결성(실시간 층)과 DeepProve 사후 표본 감사(집계)
+  const LAYER_KO = { certificate: "확인서", transport: "전송", precheck: "노드 사전 확인", evidence: "처리 증거" };
+  const EVIDENCE_STEP_KO = ["증거 존재·형식", "승인 키 서명", "승인 모델", "확인서·본문 결속", "nonce·시한", "응답 해시"];
+  const RESULT_KO = { pass: "통과", block: "실패", not_reached: "미도달", skipped: "생략" };
+  const INTEGRITY_CODES = ["T-REQ", "T-RES", "T-NET", "B-KEY", "N-SIG", "N-DIG", "N-RPL", "N-EXP", "N-DST", "N-GRD", "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL"];
+  const DP_OUTCOME_KO = { sampled: "표본", not_selected: "비율 밖", excluded: "대상 아님", capped: "하루 상한", off: "감사 꺼짐", error: "오류" };
+  const DP_REASON_KO = { no_gen_meta: "생성 메타데이터 없음", not_registered: "미등록 모델", no_tokenizer: "토크나이저 없음", input_not_reproducible: "입력 재현 불가", capacity: "회로 용량 초과" };
+  /** 외부 응답 문제: 응답 위협(R-THR, 내용 검사) | 응답 무결성 실패(전송·노드 사전 확인·처리 증거) | null */
+  function responseIssue(codes) {
+    const bad = (codes || []).filter((c) => INTEGRITY_CODES.includes(c));
+    if (bad.length) return { kind: "integrity", ko: "무결성 실패", codes: bad };
+    if ((codes || []).includes("R-THR")) return { kind: "threat", ko: "응답 위협", codes: ["R-THR"] };
+    return null;
+  }
+  const stepKo = (n) => (n ? `${n}/6 ${EVIDENCE_STEP_KO[n - 1] || ""}` : "");
   const GAP_MS = 3000;
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -44,6 +59,7 @@
     if (a[0] === "attack") return ["relay", "node"];
     if (["up", "down", "status", "check"].includes(a[0])) return VMS.slice();
     if (a[0] === "token") return ["term1"];
+    if (a[0] === "audit") return ["gw"];
     return [];
   }
 
@@ -51,7 +67,7 @@
   function newState() {
     return {
       session: null, ended: null, link: null, rtt: null, vms: {}, vboxError: null, baseline: null,
-      terms: {}, termMap: {}, sdpn: null, attack: null,
+      terms: {}, termMap: {}, sdpn: null, attack: null, audit: [],
       steps: [], curStep: null, cmds: [], curCmd: null, curSend: null, lastSend: null,
       reqs: [], reqById: {}, lastReq: null, log: [], tool: [], trust: {}, restarts: 0, version: 0,
     };
@@ -113,12 +129,31 @@
       }
       case "threat.detected": {
         if (e.request) reqOf(S, e.request, r).threat = e;
-        addLog(S, r, `응답 위협 · ${who} · ${(e.codes || []).join(", ")} · TS → ${n2(e.trust_after)}`, "red", { seq: e.seq, req: e.request });
+        const issue = responseIssue(e.codes);
+        addLog(S, r, `${issue ? issue.ko : "응답 위협"} · ${who} · ${(e.codes || []).join(", ")} · TS → ${n2(e.trust_after)}`, "red", { seq: e.seq, req: e.request });
+        break;
+      }
+      case "integrity.failed": {
+        if (e.request) reqOf(S, e.request, r).integrityFail = e;
+        addLog(S, r, `무결성 실패 · ${who} · ${LAYER_KO[e.layer] || e.layer} · ${(e.codes || []).join(", ")}${e.failed_step ? ` · ${stepKo(e.failed_step)}` : ""}${e.detail ? ` · ${e.detail}` : ""}${e.simulated ? " · 모의" : ""}`, "red", { seq: e.seq, req: e.request });
+        break;
+      }
+      case "audit.sample":
+      case "audit.exported":
+      case "audit.result":
+      case "audit.rejected": {
+        S.audit.push(Object.assign({ t: r.t }, e));
+        if (S.audit.length > 40) S.audit.shift();
+        const sim = e.simulated ? " · 모의" : "";
+        if (e.type === "audit.sample") addLog(S, r, `사후 표본 · ${DP_OUTCOME_KO[e.outcome] || e.outcome}${e.reason ? ` · ${DP_REASON_KO[e.reason] || e.reason}` : ""}${e.dp_reg_id ? ` · ${e.dp_reg_id}` : ""}${sim}`, e.outcome === "sampled" ? "blue" : e.outcome === "excluded" || e.outcome === "error" ? "amber" : "", { seq: e.seq });
+        else if (e.type === "audit.exported") addLog(S, r, `표본 묶음 내보냄 · ${e.dp_reg_id || "-"}${sim}`, "", { seq: e.seq });
+        else if (e.type === "audit.result") addLog(S, r, `사후 증명 결과 · ${e.code} · ${e.dp_reg_id || "-"} · 신뢰 모드 ${e.trust_mode || "L"}${sim}`, e.code === "A-OK" ? "green" : "red", { seq: e.seq });
+        else addLog(S, r, `증명 결과 거부 · ${e.reason || "-"}${sim}`, "red", { seq: e.seq });
         break;
       }
       case "request.completed": {
         const q = reqOf(S, e.request, r);
-        Object.assign(q, { terminal: term, t_done: r.t, gts_done: e.ts, action: e.action, codes: e.codes || [], route: e.route || null, decision: e.decision || q.decision, grade: e.grade || q.grade, trust_before: isNum(e.trust_before) ? e.trust_before : q.trust_before, trust_after: e.trust_after, latency_ms: e.latency_ms, stages: e.stages || [] });
+        Object.assign(q, { terminal: term, t_done: r.t, gts_done: e.ts, action: e.action, codes: e.codes || [], route: e.route || null, decision: e.decision || q.decision, grade: e.grade || q.grade, trust_before: isNum(e.trust_before) ? e.trust_before : q.trust_before, trust_after: e.trust_after, latency_ms: e.latency_ms, stages: e.stages || [], integrity: e.integrity || q.integrity || null });
         if (vm) q.vm = vm;
         S.lastReq = q;
         addTrust(S, term, r.t, e.trust_after, "요청 완료");
@@ -182,6 +217,7 @@
         if (!q.t_done) Object.assign(q, { t_done: r.t, action: d.action, codes: d.codes || [], route: d.route, decision: d.decision, trust_before: d.trust_before, trust_after: d.trust_after, latency_ms: d.latency_ms, stages: d.stages || [], terminal: d.terminal, grade: d.grade });
         q.reason_ko = q.reason_ko || d.reason_ko;
         q.rule_row = q.rule_row || d.rule_row;
+        q.integrity = q.integrity || d.integrity || null;
         if (!q.vm) q.vm = vmOfTerm(S, d.terminal);
         if (!S.lastReq || (S.lastReq.t_done || 0) <= q.t_done) S.lastReq = q;
         break;
@@ -327,6 +363,7 @@
       <aside class="trk-side">
         <div class="trk-card"><div class="trk-sec-h"><b>단말 신뢰도</b><small>θ1 0.70 · θ2 0.40</small></div><div data-r="terms" class="trk-terms"></div><div data-r="trust" class="trk-trust"></div></div>
         <div class="trk-card"><div class="trk-sec-h"><b>SDPN 상태</b><small data-r="stateAge"></small></div><div data-r="kpis" class="trk-kpis"></div><div data-r="gov" class="trk-gov"></div></div>
+        <div class="trk-card"><div class="trk-sec-h"><b>응답 무결성</b><small data-r="integAge"></small></div><div data-r="integ" class="trk-integ"></div></div>
         <div class="trk-card"><div class="trk-sec-h"><b>진행 단계</b><small data-r="stepAge"></small></div><div data-r="step" class="trk-step"></div></div>
       </aside>
     </div>
@@ -451,14 +488,15 @@
           setPath(termPath(qvm), `done ${tone}`, title);
           coreCls = `hi-${tone || "blue"}`;
           coreSt = `${q.decision || "-"} · ${q.action}${(q.codes || []).length ? ` ${q.codes.join(",")}` : ""} · ${fmtMs(q.latency_ms)}`;
-          const threat = (q.codes || []).some((c) => ["R-THR", "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL", "N-RPL", "N-DIG", "T-RES"].includes(c));
+          const issue = responseIssue(q.codes);
           if (q.route === "ext-ai") {
             const c = q.action === "PASS" ? "done blue" : "done red";
             setPath("core-relay", c, title);
             setPath("relay-node", c, title);
             relaySt = `OHTTP 중계 · ${q.action}`;
-            nodeSt = threat ? `응답 위협 ${q.codes.join(",")}` : `응답 · ${fmtMs(stageMs(q, "send"))}`;
-            if (q.action !== "PASS") setPath("core-blk", "done red", "응답 반입 검사에서 차단");
+            const ev = q.integrity && q.integrity.evidence;
+            nodeSt = issue ? `${issue.ko} ${issue.codes.join(",")}` : `응답 · ${fmtMs(stageMs(q, "send"))}${ev && ev.result === "pass" ? ` · 증거 ${ev.steps_passed}/${ev.steps_total || 6}` : ""}`;
+            if (q.action !== "PASS") setPath("core-blk", "done red", issue && issue.kind === "integrity" ? "응답 무결성 확인에서 차단" : "응답 반입 검사에서 차단");
           } else if (q.route === "int-ai") {
             setPath("core-int", `done ${q.decision === "RESTRICT_INT" ? "amber" : "green"}`, title);
             intSt = `${q.code || (q.codes || [])[0] || q.decision} · ${fmtMs(stageMs(q, "send"))}`;
@@ -495,7 +533,7 @@
       setNode("blk", blkSt ? "hi-red" : "", blkSt || (k.block != null ? `차단 ${k.block} · 격리 ${k.quarantine}` : ""), "");
       const attackOnRelay = S.attack && /^C0/.test(S.attack);
       setNode("relay", `${running("relay") === false ? "off" : ""} ${relaySt ? "hi-blue" : ""}`.trim(), relaySt || (k.ext != null ? `외부 처리 ${k.ext}` : ""), attackOnRelay ? `${S.attack} 훅` : running("relay") === false ? "꺼짐" : "");
-      setNode("node", `${running("node") === false ? "off" : ""} ${nodeSt ? (/위협/.test(nodeSt) ? "hi-red" : "hi-blue") : ""}`.trim(), nodeSt || (sdpn.ext ? `ext ${sdpn.ext.policy_status || "-"}${sdpn.ext.held ? " · 보류" : ""}` : ""), S.attack && !attackOnRelay ? `${S.attack} 훅` : running("node") === false ? "꺼짐" : "");
+      setNode("node", `${running("node") === false ? "off" : ""} ${nodeSt ? (/위협|무결성/.test(nodeSt) ? "hi-red" : "hi-blue") : ""}`.trim(), nodeSt || (sdpn.ext ? `ext ${sdpn.ext.policy_status || "-"}${sdpn.ext.held ? " · 보류" : ""}` : ""), S.attack && !attackOnRelay ? `${S.attack} 훅` : running("node") === false ? "꺼짐" : "");
       const gwOff = running("gw") === false;
       $("gwFrame").setAttribute("class", `tn-gw-frame${gwOff ? " off" : ""}`);
 
@@ -537,6 +575,7 @@
         <div>격리 ${qs.length ? qs.map((x) => `<b class="red">${esc(vmOfTerm(S, x.terminal) || short(x.terminal, 8))}</b>${x.resume_requested ? "(해제 요청됨)" : ""}`).join(", ") : "없음"}</div>
         <div>n2sf_guard ${esc(g.enforcer || "-")} · 적용 ${esc(g.applied_profile || "-")} / 원함 ${esc(g.wanted_profile || "-")} ${g.synced ? "· 일치" : g.synced === false ? '· <b class="amber">불일치</b>' : ""}</div>
         ${S.attack ? `<div>공격 훅 <b class="red">${esc(S.attack)}</b> 켜짐</div>` : ""}` : "";
+      paintIntegrity(S);
       const lastState = S.log.slice().reverse().find((x) => x.src === "gw-core");
       R.stateAge.textContent = lastState ? `마지막 gw 관측 ${fmtT(lastState.t)}` : "";
       const st = S.curStep || S.steps[S.steps.length - 1];
@@ -547,6 +586,43 @@
           ${res ? `<div class="trk-step-r">단말 출력: ${esc(res.action || "?")} ${esc((res.codes || []).join(","))} · ${esc(res.decision || "-")} · ${esc(res.dest || "목적지 없음")} · TS ${esc(res.trust ?? "-")}</div>` : ""}`;
         R.stepAge.textContent = st.t1 != null ? `${fmtT(st.t0)}–${fmtT(st.t1)}` : `${fmtT(st.t0)} 시작`;
       } else { R.step.innerHTML = '<div class="trk-mute">실행한 단계 없음</div>'; R.stepAge.textContent = ""; }
+    }
+
+    /** 실시간 층 셈(요청마다) + DeepProve 사후 표본 감사 집계(요청 참조값 없음, 표본별 열람은 감사자 화면) */
+    function paintIntegrity(S) {
+      const sd = S.sdpn || {};
+      const ig = sd.integrity || {};
+      const c = ig.counts;
+      const dp = ig.dp || {};
+      const sum = sd.dp_audit || {};
+      if (!c && !sum.available && !S.audit.length) {
+        R.integ.innerHTML = '<div class="trk-mute">관측 전</div>';
+        R.integAge.textContent = "";
+        return;
+      }
+      const failed = c ? (c.transport_fail || 0) + (c.precheck_fail || 0) + (c.evidence_fail || 0) : 0;
+      const L = S.lastReq && S.lastReq.integrity;
+      const lastLine = L ? (() => {
+        const ev = L.evidence || {};
+        const parts = ["certificate", "transport", "precheck"].map((k) => `${LAYER_KO[k]} ${RESULT_KO[(L[k] || {}).result] || "-"}`);
+        parts.push(`처리 증거 ${ev.steps_passed ?? 0}/${ev.steps_total || 6}${ev.code ? ` ${ev.code}` : ""}`);
+        return `<div>마지막 요청 · ${esc(parts.join(" · "))}${L.simulated ? " · 모의" : ""}</div>`;
+      })() : "";
+      const state = sum.available === false ? "감사 열쇠 없음" : sum.available ? (!sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : `비율 ${n2((sum.rate || 0) * 100, 1)}%`) : "-";
+      const reg = sum.registry || [];
+      const ex = Object.entries(dp.excluded_by || {}).map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ");
+      const res = Object.entries(dp.results || {});
+      const resHtml = res.length ? res.map(([k, n]) => `<b class="${k === "A-OK" ? "green" : "red"}">${esc(k)} ${n}</b>`).join(" · ") : "없음";
+      R.integ.innerHTML = `
+        ${c ? `<div>실시간 확인 ${c.checked || 0}건 · 증거 통과 ${c.evidence_ok || 0} · ${failed ? `<b class="red">실패 ${failed}</b>` : "실패 0"}${c.transport_fail ? ` (전송 ${c.transport_fail})` : ""}${c.precheck_fail ? ` (사전 확인 ${c.precheck_fail})` : ""}</div>` : ""}
+        ${lastLine}
+        <div>DeepProve 사후 표본 · ${esc(state)}${sum.simulated ? " · 모의" : ""} · 신뢰 모드 L</div>
+        <div>등록 모델 ${sum.available ? `${sum.registry_active ?? 0}/${reg.length}${reg.length ? ` (${esc(reg.map((x) => x.dp_reg_id + (x.active ? "" : " 대기")).join(", "))})` : ""}` : "-"}${sum.available && !sum.registry_active ? ' · <b class="amber">표본 대상 모델 없음</b>' : ""}</div>
+        <div>표본 ${dp.sampled || 0} · 내보냄 ${dp.exported || 0} · 대상 아님 ${dp.excluded || 0}${ex ? ` (${esc(ex)})` : ""}</div>
+        <div>증명 결과 ${resHtml}${dp.rejected ? ` · <b class="red">거부 ${dp.rejected}</b>` : ""}</div>
+        <div>학습 사용 여부 · 범위 밖</div>`;
+      const lastA = S.audit[S.audit.length - 1];
+      R.integAge.textContent = lastA ? `마지막 감사 관측 ${fmtT(lastA.t)}` : "";
     }
 
     function trustChart(S, t) {
@@ -588,7 +664,7 @@
         const pcRt = q.send && q.send.t_answer ? fmtMs(q.send.t_answer - q.send.t0) : "";
         return `<div class="trk-wf-row ${tone}${open ? " open" : ""}" data-req="${esc(q.id)}" data-t="${q.t_done ?? q.t_score ?? q.t0}">
           <div class="trk-wf-h"><b>${esc(q.step || "")}</b> <span>${esc(vm)}</span> <span>${esc(q.grade || "?")}</span> <code>${esc(q.id)}</code>
-            <span class="trk-tag ${tone}">${esc(q.decision || "…")}</span> <span>${esc(q.action || "")} ${esc((q.codes || []).join(","))}</span>
+            <span class="trk-tag ${tone}">${esc(q.decision || "…")}</span> <span>${esc(q.action || "")} ${esc((q.codes || []).join(","))}</span>${integTag(q)}
             <span class="trk-grow"></span><span>TS ${n2(q.trust_before)}→${n2(q.trust_after)}</span> <b>${q.t_done != null ? fmtMs(q.latency_ms) : "…"}</b></div>
           <div class="trk-wf-bar">${bars}</div>
           <div class="trk-wf-f">${q.t_done != null ? `gw 실측 ${esc(top)}${pcRt ? ` · PC 관측 왕복 ${pcRt}` : ""} · 완료 관측 ${fmtT(q.t_done)}` : ""}</div>
@@ -596,6 +672,30 @@
         </div>`;
       }).join("");
       if (P.follow || P.mode === "replay") R.wf.scrollTop = R.wf.scrollHeight;
+    }
+
+    function integTag(q) {
+      const iv = q.integrity;
+      if (!iv) return "";
+      const ev = iv.evidence || {};
+      const bad = ["transport", "precheck"].find((k) => (iv[k] || {}).result === "block");
+      if (bad) return ` <span class="trk-tag red">${esc(LAYER_KO[bad])} 실패</span>`;
+      if (ev.result === "block") return ` <span class="trk-tag red">증거 ${ev.steps_passed}/${ev.steps_total || 6}</span>`;
+      if (ev.result === "pass") return ` <span class="trk-tag green">증거 ${ev.steps_passed}/${ev.steps_total || 6}</span>`;
+      return "";
+    }
+
+    function integrityTable(iv) {
+      if (!iv) return "";
+      const ev = iv.evidence || {};
+      const cell = (r) => `<td class="st-${esc(r || "not_reached")}">${esc(RESULT_KO[r] || r || "-")}</td>`;
+      const rows = [
+        ["certificate", (iv.certificate || {}).result, (iv.certificate || {}).ref || "-"],
+        ["transport", (iv.transport || {}).result, `${iv.channel === "ohttp" ? "OHTTP" : "내부"}${((iv.transport || {}).codes || []).length ? " " + iv.transport.codes.join(",") : ""}`],
+        ["precheck", (iv.precheck || {}).result, ((iv.precheck || {}).codes || []).join(",") || "-"],
+        ["evidence", ev.result, `${ev.steps_passed ?? 0}/${ev.steps_total || 6}${ev.code ? ` ${ev.code} · ${stepKo(ev.failed_step)}` : ""}${ev.model_id ? ` · ${ev.model_id}` : ""}`],
+      ].map(([k, r, c]) => `<tr><td>${esc(LAYER_KO[k])}</td>${cell(r)}<td colspan="2">${esc(c)}</td></tr>`).join("");
+      return `<table><tr><th>응답 무결성${iv.simulated ? " (모의)" : ""}</th><th>결과</th><th colspan="2">코드 · 단계</th></tr>${rows}</table>`;
     }
 
     function detail(q) {
@@ -608,6 +708,7 @@
         ${(q.contributors || []).length ? `<div>신뢰도 하락 요인 ${q.contributors.map((c) => `${esc(c.label || c.feature || c.name)} ${n2(c.delta)}`).join(", ")}</div>` : ""}
         ${q.termResult && q.termResult.answer ? `<div>단말 응답: ${esc(q.termResult.answer)}</div>` : ""}
         <table><tr><th>단계</th><th>결과</th><th>실측</th><th>코드</th></tr>${st}</table>
+        ${integrityTable(q.integrity)}
         <div class="trk-mute">gw 시각 ${q.gts_score ?? "-"} → ${q.gts_done ?? "-"} · 관측(PC) ${fmtT(q.t_score)} → ${fmtT(q.t_done)}</div>
       </div>`;
     }
@@ -813,5 +914,5 @@
     return { beginLive, pushLive, loadRecording, backToLive, hasLive: () => !!P.live, mode: () => P.mode, state: () => P.S, seek: (t) => seek(t) };
   }
 
-  global.N2SFTracker = { create, _test: { newState, apply, cmdTargets, fmtT, fmtMs } };
+  global.N2SFTracker = { create, _test: { newState, apply, cmdTargets, fmtT, fmtMs, responseIssue } };
 })(typeof window !== "undefined" ? window : globalThis);

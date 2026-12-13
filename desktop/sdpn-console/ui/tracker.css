@@ -96,6 +96,7 @@
 .trk-kpis small { font-size: 9px; color: var(--t-mute); }
 .trk-kpis b { font-family: var(--t-mono); font-size: 12.5px; }
 .trk-gov { margin-top: 6px; font-size: 10.5px; color: var(--t-sub); display: flex; flex-direction: column; gap: 2px; }
+.trk-integ { font-size: 10.5px; color: var(--t-sub); display: flex; flex-direction: column; gap: 2px; }
 .trk-step-h { font-size: 11.5px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .trk-step-e, .trk-step-r { font-family: var(--t-mono); font-size: 10px; color: var(--t-sub); margin-top: 3px; }
 .trk-step-r { color: var(--t-ink); }

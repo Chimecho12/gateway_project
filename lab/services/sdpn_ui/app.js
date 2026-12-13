@@ -38,10 +38,23 @@
     "score.calculated": "ML 신뢰도 산출",
     "route.decided": "SDPN 라우팅 결정",
     "enforcement.requested": "n2sf_guard 격리",
-    "threat.detected": "응답 위협(R-THR)",
+    "threat.detected": "응답 위협 · 무결성",
     "request.completed": "파이프라인 완료",
     "destination.suspended": "외부 목적지 정지",
     "governance.updated": "OIDC 운영 조치",
+    "integrity.failed": "응답 무결성 실패",
+    "audit.sample": "사후 표본 선정",
+    "audit.exported": "표본 묶음 내보냄",
+    "audit.result": "사후 증명 결과",
+    "audit.rejected": "증명 결과 거부",
+  };
+  const LAYER_KO = { certificate: "확인서", transport: "전송", precheck: "노드 사전 확인", evidence: "처리 증거" };
+  const EVIDENCE_STEP_KO = ["증거 존재·형식", "승인 키 서명", "승인 모델", "확인서·본문 결속", "nonce·시한", "응답 해시"];
+  const RESULT_KO = { pass: "통과", block: "실패", not_reached: "미도달", skipped: "생략" };
+  const DP_OUTCOME_KO = { sampled: "표본", not_selected: "비율 밖", excluded: "대상 아님", capped: "하루 상한", off: "감사 꺼짐", error: "오류" };
+  const DP_REASON_KO = {
+    no_gen_meta: "생성 메타데이터 없음", not_registered: "미등록 모델", no_tokenizer: "토크나이저 없음",
+    input_not_reproducible: "입력 재현 불가", capacity: "회로 용량 초과",
   };
 
   function toast(msg) {
@@ -50,6 +63,17 @@
     t.classList.remove("hidden");
     clearTimeout(toast.timer);
     toast.timer = setTimeout(() => t.classList.add("hidden"), 3200);
+  }
+
+  // 외부 응답 문제를 둘로 가른다: 응답 위협(R-THR, 내용 검사) | 응답 무결성 실패(전송·노드 사전 확인·처리 증거)
+  const INTEGRITY_CODES = ["T-REQ", "T-RES", "T-NET", "B-KEY", "N-SIG", "N-DIG", "N-RPL", "N-EXP", "N-DST", "N-GRD",
+    "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL"];
+  function responseIssue(d) {
+    const codes = d.codes || [];
+    const bad = codes.filter((c) => INTEGRITY_CODES.includes(c));
+    if (bad.length) return { kind: "integrity", label: "INTEGRITY", codes: bad };
+    if (codes.includes("R-THR")) return { kind: "threat", label: "R-THR", codes: ["R-THR"] };
+    return null;
   }
 
   function decisionOf(d) {
@@ -169,6 +193,7 @@
     renderGovernance(s);
     renderTerminals(s.terminals || []);
     renderEvalModels(s.model_meta);
+    renderAuditSummary(s);
 
     if (sel && sel.request !== S.lastAnimatedReq) {
       S.lastAnimatedReq = sel.request;
@@ -207,7 +232,8 @@
     if (!d) return;
     const dec = decisionOf(d);
     const blocked = d.action !== "PASS";
-    const threat = (d.codes || []).some((c) => ["R-THR", "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL", "N-RPL", "N-DIG", "T-RES"].includes(c));
+    const issue = responseIssue(d);
+    const threat = Boolean(issue);
     const mainColor = dec === "RESTRICT_INT" ? "amber" : blocked ? "red" : d.route === "int-ai" ? "green" : "blue";
 
     $("nodeTerminal").classList.add(dec === "QUARANTINE" ? "hi-red" : `hi-${mainColor}`);
@@ -228,7 +254,7 @@
       setPath("pathSdpnExt", "act-blue", false);
       setPath("pathExtReturn", "act-red", true);
       $("nodeExt").classList.add("hi-red");
-      $("svgExtState").textContent = "THREAT · R-THR"; $("svgExtState").setAttribute("class", "n-state n-red");
+      $("svgExtState").textContent = `${issue.kind === "threat" ? "THREAT" : "INTEGRITY"} · ${issue.codes[0]}`; $("svgExtState").setAttribute("class", "n-state n-red");
       setPath("pathSdpnBlk", "act-red", false);
       $("nodeBlk").classList.add("hi-red");
       $("svgBlkState").textContent = "BLOCKED"; $("svgBlkState").setAttribute("class", "n-state n-red");
@@ -275,14 +301,17 @@
     const dec = decisionOf(d);
     const meta = DECISION[dec] || DECISION.BLOCK;
     const blocked = d.action !== "PASS";
-    const threat = (d.codes || []).some((c) => ["R-THR", "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL", "N-RPL", "N-DIG", "T-RES"].includes(c));
+    const issue = responseIssue(d);
+    const threat = Boolean(issue);
 
     const chip = $("decision");
     chip.textContent = blocked && dec !== "QUARANTINE" && dec !== "BLOCK" ? `${meta.chip} → ${d.action}` : meta.chip;
     chip.className = "v-code " + (blocked ? (dec === "QUARANTINE" ? "d-qrn" : "d-blk") : meta.cls);
     $("verdictBox").className = "verdict-strip " + (blocked ? "v-blk" : meta.box);
     $("reason").textContent = threat
-      ? `외부 응답 위협 탐지(${d.codes.join(", ")}) → 전달 차단, 같은 단말 ML 신뢰도에 즉시 반영`
+      ? (issue.kind === "threat"
+        ? `외부 응답 위협 탐지(${d.codes.join(", ")}) → 전달 차단, 같은 단말 ML 신뢰도에 즉시 반영`
+        : `응답 무결성 실패(${issue.codes.join(", ")}) → 전달 차단, 같은 단말 ML 신뢰도에 즉시 반영`)
       : (d.reason_ko || (dec === "QUARANTINE" ? "격리 단말: core 차단 + n2sf_guard isolate" : "게이트웨이 결정적 판정"));
     $("decisionDetail").textContent = `코드 ${(d.codes || []).join(" · ") || "-"} | TS ${fmt(d.trust_before)} → ${fmt(d.trust_after)} (${LEVEL_KO[d.level_after] || "-"}) | 목적지 ${d.route || "없음"} | ${fmt(d.latency_ms, 1)}ms`;
     $("requestBadge").textContent = `REQ ${d.request || "-"}`;
@@ -317,6 +346,70 @@
     renderCandidates(d);
     renderMathInspector(d);
     renderTimeline(d);
+    renderIntegrity(d);
+  }
+
+  // ---- 응답 무결성: 요청마다 실시간 층(확인서·전송·노드 사전 확인·처리 증거 6단계) ---------------
+  function resultCell(r) {
+    const cls = r === "pass" ? "ok" : r === "block" ? "bad" : "";
+    return `<td class="${cls}">${esc(RESULT_KO[r] || r || "—")}</td>`;
+  }
+
+  function renderIntegrity(d) {
+    const iv = d && d.integrity;
+    $("intReqTag").textContent = d ? `${d.request || "-"}${iv && iv.simulated ? " · 모의" : ""}` : "—";
+    if (!iv) {
+      $("intLayers").innerHTML = `<tr><td colspan="3" class="empty">${d ? "AI 로 보내지 않은 요청" : "선택된 요청이 없습니다."}</td></tr>`;
+      $("intSteps").innerHTML = "";
+      return;
+    }
+    const ev = iv.evidence || {};
+    const rows = [
+      ["certificate", iv.certificate?.result, iv.certificate?.ref || "-"],
+      ["transport", iv.transport?.result, `${iv.channel === "ohttp" ? "OHTTP" : "내부"}${(iv.transport?.codes || []).length ? " · " + iv.transport.codes.join(", ") : ""}`],
+      ["precheck", iv.precheck?.result, (iv.precheck?.codes || []).join(", ") || "-"],
+      ["evidence", ev.result, `${ev.steps_passed ?? 0}/${ev.steps_total ?? 6}${ev.code ? " · " + ev.code : ""}${ev.model_id ? " · " + ev.model_id : ""}`],
+    ];
+    $("intLayers").innerHTML = rows.map(([k, r, c]) => `<tr><td>${esc(LAYER_KO[k])}</td>${resultCell(r)}<td class="mono">${esc(c)}</td></tr>`).join("");
+    const passed = ev.steps_passed ?? 0;
+    $("intSteps").innerHTML = EVIDENCE_STEP_KO.map((name, i) => {
+      const n = i + 1;
+      const st = ev.result === "not_reached" || ev.result === "skipped" ? "" : n <= passed ? "s-ok" : n === ev.failed_step ? "s-bad" : "";
+      return `<span class="int-step ${st}"><b>${n}</b>${esc(name)}</span>`;
+    }).join("");
+  }
+
+  // ---- DeepProve 사후 표본 감사: 집계만(표본별 열람은 감사자 화면) -----------------------------
+  function renderAuditSummary(s) {
+    const counts = (s.integrity || {}).counts || {};
+    const dp = (s.integrity || {}).dp || {};
+    const sum = s.dp_audit || {};
+    const failed = (counts.transport_fail || 0) + (counts.precheck_fail || 0) + (counts.evidence_fail || 0);
+    $("intCountTag").textContent = counts.checked || 0;
+    $("intCounts").textContent = `${counts.checked || 0}건 · 통과 ${counts.evidence_ok || 0} · 실패 ${failed}`;
+    $("intCounts").className = failed ? "bad" : "";
+    const state = !sum.available ? "감사 열쇠 없음" : !sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : "켜짐";
+    $("dpAuditLink").classList.toggle("hidden", Boolean(s.test_mode));  // 테스트 모드 서버에는 관리 화면이 없다
+    $("dpState").textContent = `${state}${sum.simulated ? " · 모의" : ""}`;
+    $("dpRate").textContent = sum.available ? `${fmt((sum.rate || 0) * 100, 1)}% · ${sum.daily_cap ?? "-"}건` : "—";
+    const reg = sum.registry || [];
+    $("dpRegistry").textContent = sum.available ? `${sum.registry_active ?? 0}/${reg.length}${reg.length ? " · " + reg.map((r) => r.dp_reg_id + (r.active ? "" : "(대기)")).join(", ") : ""}` : "—";
+    $("dpRegistry").className = sum.available && !sum.registry_active ? "bad" : "";
+    $("dpSampled").textContent = `${dp.sampled || 0} · ${dp.exported || 0}`;
+    const ex = Object.entries(dp.excluded_by || {});
+    $("dpExcluded").textContent = `${dp.excluded || 0}${ex.length ? " · " + ex.map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ") : ""}`;
+    const res = Object.entries(dp.results || {});
+    $("dpResults").textContent = res.length ? res.map(([k, n]) => `${k} ${n}`).join(" · ") : "없음";
+    $("dpResults").className = res.some(([k]) => k !== "A-OK") ? "bad" : res.length ? "ok" : "";
+    const recent = S.events.filter((e) => e.type.startsWith("audit.")).slice(-6).reverse();
+    $("dpEvents").innerHTML = recent.length ? recent.map((e) => {
+      let text = "";
+      if (e.type === "audit.sample") text = `${DP_OUTCOME_KO[e.outcome] || e.outcome}${e.reason ? " · " + (DP_REASON_KO[e.reason] || e.reason) : ""}${e.dp_reg_id ? " · " + e.dp_reg_id : ""}`;
+      else if (e.type === "audit.result") text = `${e.code} · ${e.dp_reg_id || "-"} · 신뢰 모드 ${e.trust_mode || "L"}`;
+      else if (e.type === "audit.exported") text = e.dp_reg_id || "-";
+      else text = e.reason || "";
+      return `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(text)}${e.simulated ? " · 모의" : ""}</span></div>`;
+    }).join("") : '<p class="empty">사후 감사 이벤트가 없습니다.</p>';
   }
 
   function renderMathInspector(d) {
@@ -426,6 +519,7 @@
       else if (e.type === "route.decided") text = `${e.decision_ko || e.decision}${e.rule_row ? " [" + e.rule_row + "]" : ""}${e.code ? " · " + e.code : ""}`;
       else if (e.type === "threat.detected") text = `${(e.codes || []).join(", ")} → TS ${fmt(e.trust_after)}`;
       else if (e.type === "request.completed") text = `${e.action} · ${(e.codes || []).join(", ")} · ${e.route || "-"} · TS ${fmt(e.trust_after)}`;
+      else if (e.type === "integrity.failed") text = `${LAYER_KO[e.layer] || e.layer} · ${(e.codes || []).join(", ")}${e.failed_step ? ` · ${e.failed_step}/6 ${EVIDENCE_STEP_KO[e.failed_step - 1] || ""}` : ""}`;
       else text = e.detail || e.action || "";
       return `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(text)}</span></div>`;
     }).join("") : '<p class="empty">이벤트가 없습니다.</p>';
@@ -637,7 +731,7 @@
       const ok = audit.trail.verify && audit.trail.verify.ok;
       $("gwAuditDot").className = "sdot " + (ok ? "sdot-green" : "sdot-red");
       $("gwAuditCount").textContent = `${audit.count ?? 0}건`;
-      $("gwAuditSub").textContent = ok ? "HMAC-SHA256 무결성 확인됨" : "사슬 불일치";
+      $("gwAuditSub").textContent = ok ? "HMAC 사슬 일치" : "사슬 불일치";
       $("gwAuditRows").innerHTML = (audit.rows || []).slice(0, 12).map((r) =>
         `<tr><td class="mono">${timeStr(r.ts)}</td><td class="mono">${esc(r.kind)}</td><td class="mono">${esc((r.actor_ref || "-").slice(0, 12))}</td><td>${esc(r.action || r.policy_version || r.request_ref?.slice(0, 12) || "-")}</td></tr>`).join("");
     }
@@ -674,7 +768,7 @@
         { name: "SDPN 학습 ML 모델", ok: Boolean(h.sdpn?.ok && h.sdpn?.trained), detail: `${h.sdpn?.model_kind || "-"} · L2 로지스틱 회귀` },
         { name: "NetFlow/IPFIX 수집기", ok: Boolean(h.sdpn?.ok), detail: `${fc.mode || "-"} (${fc.listen || "-"}) · 누적 ${fc.flows_collected || 0}건` },
         { name: "단말 방화벽 n2sf_guard", ok: Boolean(fw.linked || h.sdpn?.ok), detail: `${fw.table || "inet n2sf_term"} · 프로필 ${fw.applied_profile || fw.wanted_profile || "base"}` },
-        { name: "OIDC 인증 · HMAC 감사 사슬", ok: Boolean(h.control?.audit_chain_ok && h.oidc?.enforced), detail: `역할 ${h.oidc?.admin_role || "n2sf-admin"} · 사슬 ${h.control?.audit_chain_ok ? "OK" : "점검"}` },
+        { name: "OIDC 인증 · 관리자 조작 기록 사슬", ok: Boolean(h.control?.audit_chain_ok && h.oidc?.enforced), detail: `역할 ${h.oidc?.admin_role || "n2sf-admin"} · 사슬 ${h.control?.audit_chain_ok ? "OK" : "점검"}` },
       ];
       $("healthList").innerHTML = items.map((it) =>
         `<li class="cl-row"><div><b>${esc(it.name)}</b><small>${esc(it.detail)}</small></div>` +
@@ -700,7 +794,7 @@
   function switchDock(dock) {
     S.activeDock = dock;
     document.querySelectorAll(".dtab").forEach((b) => b.classList.toggle("active", b.dataset.dock === dock));
-    for (const d of ["trace", "netflow", "chart", "gov"]) {
+    for (const d of ["trace", "integrity", "netflow", "chart", "gov"]) {
       const id = "dock" + d.charAt(0).toUpperCase() + d.slice(1);
       $(id).classList.toggle("hidden", d !== dock);
     }

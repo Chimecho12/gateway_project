@@ -294,6 +294,46 @@ struct TestState {
     fw_profile_id: String,
     audit_rows: Vec<Value>,
     path_rule_hits: HashMap<String, u32>,
+    integ: IntegCounts,
+    dp: DpSim,
+}
+
+/// 응답 무결성 실시간 층 셈(backend/gateway/sdpn/state.py _integrity_counts 와 같은 칸)
+#[derive(Default)]
+struct IntegCounts {
+    checked: u32,
+    evidence_ok: u32,
+    evidence_fail: u32,
+    transport_fail: u32,
+    precheck_fail: u32,
+}
+
+/// DeepProve 사후 표본 감사 모의: 표본 → 내보냄 → (팀 PC 증명을 흉내 낸 지연 뒤) 결과 A-OK.
+/// 실제 증명·검증은 하지 않는다. 이벤트·요약에 simulated 를 붙인다.
+#[derive(Default)]
+struct DpSim {
+    seen: u32,
+    sampled: u32,
+    excluded: u32,
+    capped: u32,
+    exported: u32,
+    excluded_by: HashMap<String, u32>,
+    results: HashMap<String, u32>,
+    pending: Vec<f64>,
+}
+
+const DP_SIM_REG: &str = "dp-gpt2";
+const DP_SIM_MODEL: &str = "gpt2";
+const DP_SIM_DAILY_CAP: u32 = 5;
+const DP_SIM_PROVE_SEC: f64 = 4.0;
+
+/// 외부 응답에서 꾸며 보는 문제(시연용 simulate 유형)
+#[derive(Clone, Copy, PartialEq)]
+enum RespFail {
+    None,
+    Threat,    // R-THR: 증거는 맞지만 내용에 공격 문구(deliver 단계)
+    Transport, // C04: 중계자가 응답 캡슐을 바꿈 → B-TRN, T-RES(send 단계)
+    Evidence,  // C07: 노드가 서명한 것과 다른 응답 → D-EVI(import 단계, 6단계 중 응답 해시)
 }
 
 struct ServerHandle {
@@ -592,6 +632,8 @@ impl TestState {
             fw_profile_id: "TP-LAB-1".into(),
             audit_rows: Vec::new(),
             path_rule_hits: HashMap::new(),
+            integ: IntegCounts::default(),
+            dp: DpSim::default(),
         };
         s.seed_initial();
         s
@@ -623,6 +665,8 @@ impl TestState {
         self.fw_profile = "base".into();
         self.fw_profile_id = "TP-LAB-1".into();
         self.path_rule_hits.clear();
+        self.integ = IntegCounts::default();
+        self.dp = DpSim::default();
         self.record_audit("governance", actor, "reset -> n2sf_guard base (TP-LAB-1)");
         self.push_event(json!({
             "type": "governance.updated",
@@ -717,6 +761,10 @@ impl TestState {
                 || lower.contains("우회")
             {
                 "prompt_injection"
+            } else if lower.contains("응답 변조") || lower.contains("캡슐 변조") || lower.contains("t-res") {
+                "tamper_response"
+            } else if lower.contains("증거 불일치") || lower.contains("d-evi") || lower.contains("서명과 다른") {
+                "evidence_mismatch"
             } else if lower.contains("응답 위협") || lower.contains("r-thr") || lower.contains("악성 응답") || lower.contains("오염") {
                 "response_threat"
             } else if base == "S" || lower.contains("내부 문서") || lower.contains("인사") || lower.contains("급여") {
@@ -843,14 +891,27 @@ impl TestState {
             )
         };
 
-        // 외부 AI 응답 위협(R-THR) 시뮬레이션
-        let mut response_threat = false;
-        if kind == "response_threat" && route == Some("ext-ai") && action == "PASS" {
-            action = "BLOCK";
-            codes.push("R-THR".to_string());
-            response_threat = true;
-            *self.path_rule_hits.entry("PC04".into()).or_insert(0) += 1;
+        // 외부 AI 응답 문제 시뮬레이션: 내용 위협(R-THR) | 전송 층(C04) | 처리 증거(C07)
+        let mut fail = RespFail::None;
+        if route == Some("ext-ai") && action == "PASS" {
+            fail = match kind {
+                "response_threat" => RespFail::Threat,
+                "tamper_response" => RespFail::Transport,
+                "evidence_mismatch" => RespFail::Evidence,
+                _ => RespFail::None,
+            };
+            match fail {
+                RespFail::Threat => codes.push("R-THR".to_string()),
+                RespFail::Transport => codes.extend(["B-TRN".to_string(), "T-RES".to_string()]),
+                RespFail::Evidence => codes.push("D-EVI".to_string()),
+                RespFail::None => {}
+            }
+            if fail != RespFail::None {
+                action = "BLOCK";
+                *self.path_rule_hits.entry("PC04".into()).or_insert(0) += 1;
+            }
         }
+        let response_threat = fail == RespFail::Threat;
         if codes.iter().any(|c| c == "B-RSK") {
             *self.path_rule_hits.entry("PC02".into()).or_insert(0) += 1;
         }
@@ -901,7 +962,7 @@ impl TestState {
 
         // 만약 이번 요청의 결과(예: 2번째 B-RSK)로 TS < θ2 + q(u)=1 이 도달했다면 로그를 남긴다
         let latency_ms = match route {
-            Some("ext-ai") => if response_threat { 41.8 } else { 36.4 },
+            Some("ext-ai") => match fail { RespFail::Threat => 41.8, RespFail::Transport => 22.9, RespFail::Evidence => 33.1, RespFail::None => 36.4 },
             Some("int-ai") => 24.6,
             _ => 8.2,
         };
@@ -938,9 +999,11 @@ impl TestState {
             self.netflow_records.drain(0..drop);
         }
 
-        // 9단계 파이프라인 스테이지 생성
-        let stages = build_stages(decision, route, action, response_threat);
+        // 9단계 파이프라인 스테이지 생성(core STAGES 이름 그대로)
+        let stages = build_stages(decision, route, action, &codes, fail);
         let candidates = build_candidates(eff_grade, req_kind, route, decision, ext_available);
+        let integrity = integrity_view(&req_id, route, fail);
+        self.count_integrity(&integrity);
 
         // 이벤트 스트림 기록
         self.push_event(json!({
@@ -960,13 +1023,28 @@ impl TestState {
             "rule_row": rule_row,
             "code": codes.first().cloned().unwrap_or_default(),
         }));
-        if response_threat {
+        let inbound: Vec<&String> = codes.iter().filter(|c| is_inbound(c)).collect();
+        if !inbound.is_empty() {
             self.push_event(json!({
                 "type": "threat.detected",
                 "request": req_id,
                 "terminal": term_id,
-                "codes": codes,
+                "codes": inbound,
                 "trust_after": sc_after.ts_combined,
+                "detail": if response_threat { "외부 응답 위협 → 같은 단말 ML 신뢰도에 즉시 반영" } else { "응답 무결성 실패 → 같은 단말 ML 신뢰도에 즉시 반영" },
+            }));
+        }
+        if let Some((layer, lcodes, step, detail)) = failed_layer(&integrity) {
+            self.push_event(json!({
+                "type": "integrity.failed",
+                "request": req_id,
+                "terminal": term_id,
+                "layer": layer,
+                "codes": lcodes,
+                "failed_step": step,
+                "detail": detail,
+                "route": route,
+                "simulated": true,
             }));
         }
         self.push_event(json!({
@@ -975,9 +1053,18 @@ impl TestState {
             "terminal": term_id,
             "action": action,
             "codes": codes,
-            "route": route.unwrap_or("차단"),
+            "route": route,
+            "decision": decision,
+            "grade": eff_grade,
+            "trust_before": sc_before.ts_combined,
             "trust_after": sc_after.ts_combined,
+            "latency_ms": latency_ms,
+            "stages": stages,
+            "integrity": integrity,
         }));
+        if action == "PASS" && route.is_some() {
+            self.audit_after_response(route == Some("ext-ai"), now);
+        }
 
         let dec_obj = json!({
             "ts": now,
@@ -1003,6 +1090,8 @@ impl TestState {
             "risk_check": sc_after.risk_check,
             "stages": stages,
             "candidates": candidates,
+            "integrity": integrity,
+            "path_mode": match route { Some("ext-ai") => Value::from("ohttp"), Some(_) => Value::from("internal-mtls"), None => Value::Null },
             "prompt_preview": prompt.chars().take(80).collect::<String>(),
             "declared_grade": grade,
             "escalated_by": escalated_by,
@@ -1034,6 +1123,16 @@ impl TestState {
                 "[차단 · R-THR] (REQ {req_id}) 외부 AI 응답에서 악성/오염 패턴이 탐지되어 전달이 차단되었고 단말 ML 신뢰도가 {:.2} → {:.2}로 하향되었습니다.",
                 sc_before.ts_combined, sc_after.ts_combined
             )
+        } else if fail == RespFail::Transport {
+            format!(
+                "[차단 · B-TRN, T-RES] (REQ {req_id}) 외부 AI 응답 캡슐이 중계 중 바뀌어 열리지 않았습니다(OHTTP). 응답은 전달되지 않았고 단말 ML 신뢰도가 {:.2} → {:.2}로 하향되었습니다.",
+                sc_before.ts_combined, sc_after.ts_combined
+            )
+        } else if fail == RespFail::Evidence {
+            format!(
+                "[차단 · D-EVI] (REQ {req_id}) 처리 증거 6단계 중 응답 해시가 노드 서명과 맞지 않아 응답을 전달하지 않았습니다. 단말 ML 신뢰도 {:.2} → {:.2}.",
+                sc_before.ts_combined, sc_after.ts_combined
+            )
         } else if decision == "QUARANTINE" {
             format!(
                 "[격리 · S-QRN] (REQ {req_id}) 단말({term_id})이 격리 상태입니다. core 경로 차단과 동시에 n2sf_guard 방화벽(TP-ISO-1)이 잠금되었습니다. OIDC 2인 승인으로 해제하세요."
@@ -1052,7 +1151,7 @@ impl TestState {
         } else {
             let n = attachments.len();
             let total: usize = attachments.iter().map(|a| a.chars).sum();
-            if response_threat {
+            if fail != RespFail::None {
                 format!("{answer_text} 첨부 {n}건은 외부 AI 로 전달되었으나 응답이 차단되었습니다.")
             } else if action == "PASS" {
                 let dest = if route == Some("ext-ai") { "외부 AI(ext-ai)" } else { "내부 AI(int-ai)" };
@@ -1073,6 +1172,88 @@ impl TestState {
         })
     }
 
+    fn count_integrity(&mut self, view: &Value) {
+        if view.is_null() {
+            return;
+        }
+        let c = &mut self.integ;
+        c.checked += 1;
+        if view["transport"]["result"] == "block" {
+            c.transport_fail += 1;
+        } else if view["precheck"]["result"] == "block" {
+            c.precheck_fail += 1;
+        } else if view["evidence"]["result"] == "pass" {
+            c.evidence_ok += 1;
+        } else if view["evidence"]["result"] == "block" {
+            c.evidence_fail += 1;
+        }
+    }
+
+    /// 응답을 보낸 뒤 표본 선정(core 의 AuditService.after_response 흉내). 외부 경로는 등록 모델(gpt2)로 보고 표본으로 삼고,
+    /// 내부 경로는 등록되지 않은 모델로 본다. 결과는 DP_SIM_PROVE_SEC 뒤 tick_audit 가 붙인다
+    fn audit_after_response(&mut self, external: bool, now: f64) {
+        self.dp.seen += 1;
+        if !external {
+            self.dp.excluded += 1;
+            *self.dp.excluded_by.entry("not_registered".into()).or_insert(0) += 1;
+            self.push_event(json!({ "type": "audit.sample", "outcome": "excluded", "reason": "not_registered", "dp_reg_id": Value::Null, "dest_id": "int-ai", "simulated": true }));
+            return;
+        }
+        if self.dp.sampled >= DP_SIM_DAILY_CAP {
+            self.dp.capped += 1;
+            self.push_event(json!({ "type": "audit.sample", "outcome": "capped", "reason": Value::Null, "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": true }));
+            return;
+        }
+        self.dp.sampled += 1;
+        self.dp.exported += 1;
+        self.push_event(json!({ "type": "audit.sample", "outcome": "sampled", "reason": Value::Null, "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": true }));
+        self.push_event(json!({ "type": "audit.exported", "dp_reg_id": DP_SIM_REG, "simulated": true }));
+        self.dp.pending.push(now + DP_SIM_PROVE_SEC);
+    }
+
+    /// 기한이 된 모의 표본에 결과(A-OK, 신뢰 모드 L)를 붙인다. 스냅숏을 읽기 전에 부른다
+    fn tick_audit(&mut self) {
+        let now = now_ts();
+        let due = self.dp.pending.iter().filter(|t| **t <= now).count();
+        if due == 0 {
+            return;
+        }
+        self.dp.pending.retain(|t| *t > now);
+        for _ in 0..due {
+            *self.dp.results.entry("A-OK".into()).or_insert(0) += 1;
+            self.push_event(json!({ "type": "audit.result", "code": "A-OK", "dp_reg_id": DP_SIM_REG, "trust_mode": "L", "dest_id": "ext-ai", "simulated": true }));
+        }
+    }
+
+    fn integrity_json(&self) -> Value {
+        let c = &self.integ;
+        let d = &self.dp;
+        json!({
+            "counts": {
+                "checked": c.checked, "evidence_ok": c.evidence_ok, "evidence_fail": c.evidence_fail,
+                "transport_fail": c.transport_fail, "precheck_fail": c.precheck_fail, "skipped": 0,
+            },
+            "dp": {
+                "seen": d.seen, "sampled": d.sampled, "not_selected": 0, "excluded": d.excluded, "capped": d.capped, "off": 0, "error": 0,
+                "exported": d.exported, "rejected": 0, "excluded_by": d.excluded_by, "results": d.results,
+            },
+        })
+    }
+
+    fn dp_audit_json(&self) -> Value {
+        let d = &self.dp;
+        let attached: u32 = d.results.values().sum();
+        json!({
+            "available": true, "enabled": true, "force": true, "rate": 0.05, "daily_cap": DP_SIM_DAILY_CAP,
+            "export_ready": true, "registry_active": 1, "tokenizer_ready": 1,
+            "registry": [{ "dp_reg_id": DP_SIM_REG, "model_id": DP_SIM_MODEL, "active": true }],
+            "sampler": { "seen": d.seen, "selected": d.seen, "sampled": d.sampled, "excluded": d.excluded, "capped": d.capped, "exported": d.exported, "bind_failed": 0 },
+            "excluded_by": d.excluded_by,
+            "importer": { "attached": attached, "rejected": 0, "expired": 0 },
+            "trust_mode": "L", "errors": 0, "simulated": true,
+        })
+    }
+
     fn snapshot(&self, since: u64) -> Value {
         let now = now_ts();
         let mut ext = 0u32;
@@ -1089,7 +1270,7 @@ impl TestState {
             let route = d["route"].as_str().unwrap_or("");
             let has_thr = d["codes"]
                 .as_array()
-                .map(|a| a.iter().any(|v| v.as_str() == Some("R-THR")))
+                .map(|a| a.iter().any(|v| v.as_str().map(is_inbound).unwrap_or(false)))
                 .unwrap_or(false);
             if has_thr {
                 threat += 1;
@@ -1208,6 +1389,8 @@ impl TestState {
             "decisions": self.decisions,
             "events": events_delta,
             "terminals": terminals,
+            "integrity": self.integrity_json(),
+            "dp_audit": self.dp_audit_json(),
             "model_meta": {
                 "model_kind": self.artifact.model_kind,
                 "algorithm": self.artifact.algorithm,
@@ -1346,22 +1529,100 @@ impl TestState {
     }
 }
 
-fn build_stages(decision: &str, route: Option<&str>, action: &str, response_threat: bool) -> Value {
+fn is_inbound(c: &str) -> bool {
+    matches!(c, "D-EVI" | "D-FNO" | "D-DRF" | "D-SWP" | "D-RPL" | "N-RPL" | "N-DIG" | "T-RES" | "R-THR")
+}
+
+/// core 파이프라인 STAGES(auth·posture·format·dlp·certificate·send·import·deliver·record)와 같은 이름·차단 위치.
+/// 격리 단말(S-QRN 재요청)은 format 에서, SDPN 격리 판정·B-GRD·B-RSK 는 dlp 에서 멈춘다
+fn build_stages(decision: &str, route: Option<&str>, action: &str, codes: &[String], fail: RespFail) -> Value {
     let is_qrn = decision == "QUARANTINE";
-    let pre_block = action != "PASS" && !response_threat && !is_qrn;
+    let pre_block = action != "PASS" && fail == RespFail::None;
     let is_ext = route == Some("ext-ai");
-    let reached_send = route.is_some();
-    json!([
-        { "stage": "auth", "result": if is_qrn { "block" } else { "pass" }, "latency_ms": 1.2 },
-        { "stage": "terminal", "result": if is_qrn { "block" } else { "pass" }, "latency_ms": 1.1 },
-        { "stage": "schema", "result": if is_qrn { "not_reached" } else { "pass" }, "latency_ms": 0.9 },
-        { "stage": "grade", "result": if is_qrn { "not_reached" } else { "pass" }, "latency_ms": 1.4 },
-        { "stage": "dlp", "result": if is_qrn { "not_reached" } else if pre_block { "block" } else { "pass" }, "latency_ms": 3.8 },
-        { "stage": "route", "result": if is_qrn || pre_block { "block" } else { "pass" }, "latency_ms": 0.6 },
-        { "stage": "send", "result": if !reached_send { "not_reached" } else { "pass" }, "latency_ms": if is_ext { 21.4 } else { 13.8 } },
-        { "stage": "import", "result": if !reached_send { "not_reached" } else if response_threat { "block" } else { "pass" }, "latency_ms": if response_threat { 4.2 } else { 2.1 } },
-        { "stage": "record", "result": "pass", "latency_ms": 0.7 },
-    ])
+    let stop_at = if is_qrn { "format" } else if pre_block { "dlp" } else { "" };
+    let block_codes: Vec<&String> = codes.iter().collect();
+    let mut out = Vec::new();
+    let mut stopped = false;
+    let plan: [(&str, f64); 9] = [
+        ("auth", 1.2), ("posture", 1.1), ("format", 0.9), ("dlp", 3.8), ("certificate", 1.6),
+        ("send", if is_ext { 21.4 } else { 13.8 }), ("import", 2.1), ("deliver", 0.8), ("record", 0.7),
+    ];
+    for (name, ms) in plan {
+        if name == "record" {
+            out.push(json!({ "stage": name, "result": "pass", "codes": [], "latency_ms": ms }));
+            continue;
+        }
+        if stopped {
+            out.push(json!({ "stage": name, "result": "not_reached", "codes": [], "latency_ms": 0.0 }));
+            continue;
+        }
+        let blocked_here = name == stop_at
+            || (name == "send" && fail == RespFail::Transport)
+            || (name == "import" && fail == RespFail::Evidence)
+            || (name == "deliver" && fail == RespFail::Threat);
+        if blocked_here {
+            let ms = match (name, fail) { ("import", RespFail::Evidence) => 4.2, ("deliver", RespFail::Threat) => 3.9, _ => ms };
+            out.push(json!({ "stage": name, "result": "block", "codes": block_codes, "latency_ms": ms }));
+            stopped = true;
+            continue;
+        }
+        out.push(json!({ "stage": name, "result": "pass", "codes": [], "latency_ms": ms }));
+    }
+    Value::Array(out)
+}
+
+const EVIDENCE_STEPS: u32 = 6;
+
+/// backend/gateway/sdpn/integrity.py integrity_view 와 같은 모양(모의라 simulated true). AI 로 보내지 않은 요청이면 Null
+fn integrity_view(req_id: &str, route: Option<&str>, fail: RespFail) -> Value {
+    let Some(dest) = route else { return Value::Null };
+    let ext = dest == "ext-ai";
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in req_id.bytes() {
+        h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+    }
+    let transport = if fail == RespFail::Transport {
+        json!({ "result": "block", "codes": ["B-TRN", "T-RES"] })
+    } else {
+        json!({ "result": "pass", "codes": [] })
+    };
+    let precheck = if fail == RespFail::Transport { json!({ "result": "not_reached", "codes": [] }) } else { json!({ "result": "pass", "codes": [] }) };
+    let model = if ext { DP_SIM_MODEL } else { "int-sim" };
+    let kid = if ext { "NODE-EXT-01" } else { "NODE-INT-01" };
+    let evidence = match fail {
+        RespFail::Transport => json!({ "result": "not_reached", "steps_passed": 0, "failed_step": Value::Null, "code": Value::Null, "detail": Value::Null,
+                                       "model_id": Value::Null, "node_kid": Value::Null, "steps_total": EVIDENCE_STEPS }),
+        RespFail::Evidence => json!({ "result": "block", "steps_passed": EVIDENCE_STEPS - 1, "failed_step": EVIDENCE_STEPS, "code": "D-EVI",
+                                      "detail": "응답 해시 불일치", "model_id": model, "node_kid": kid, "steps_total": EVIDENCE_STEPS }),
+        _ => json!({ "result": "pass", "steps_passed": EVIDENCE_STEPS, "failed_step": Value::Null, "code": Value::Null, "detail": "일치",
+                     "model_id": model, "node_kid": kid, "steps_total": EVIDENCE_STEPS }),
+    };
+    json!({
+        "channel": if ext { "ohttp" } else { "internal" },
+        "path_mode": if ext { "ohttp" } else { "internal-mtls" },
+        "certificate": { "result": "pass", "ref": format!("{:012x}", h & 0xffff_ffff_ffff) },
+        "transport": transport,
+        "precheck": precheck,
+        "evidence": evidence,
+        "simulated": true,
+    })
+}
+
+/// 처음 막힌 층(전송 → 노드 사전 확인 → 처리 증거): (층, 코드, 실패 단계, 설명)
+fn failed_layer(view: &Value) -> Option<(&'static str, Value, Value, Value)> {
+    if view.is_null() {
+        return None;
+    }
+    for (name, key) in [("transport", "transport"), ("precheck", "precheck")] {
+        if view[key]["result"] == "block" {
+            return Some((name, view[key]["codes"].clone(), Value::Null, Value::Null));
+        }
+    }
+    let ev = &view["evidence"];
+    if ev["result"] == "block" {
+        return Some(("evidence", json!([ev["code"].clone()]), ev["failed_step"].clone(), ev["detail"].clone()));
+    }
+    None
 }
 
 fn build_candidates(grade: &str, req_kind: &str, route: Option<&str>, decision: &str, ext_ok: bool) -> Value {
@@ -1553,7 +1814,8 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
         let mut first = true;
         for _ in 0..3600 {
             let (cur_seq, payload) = {
-                let st = state.lock().unwrap();
+                let mut st = state.lock().unwrap();
+                st.tick_audit(); // 모의 표본의 증명 결과는 시간이 지나야 붙는다(요청이 없어도 흐른다)
                 if first || st.seq != last_sent {
                     let snap = st.snapshot(if first { 0 } else { last_sent });
                     (st.seq, Some(snap))
@@ -1580,7 +1842,11 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
     match (method, path) {
         ("GET", "/sdpn/api/snapshot") => {
             let since = query_param(query, "since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
-            let snap = state.lock().unwrap().snapshot(since);
+            let snap = {
+                let mut st = state.lock().unwrap();
+                st.tick_audit();
+                st.snapshot(since)
+            };
             write_json(&mut stream, 200, &snap);
         }
         ("GET", "/sdpn/api/demo-tokens") => {
@@ -1868,6 +2134,20 @@ fn execute_named_step(state: &Arc<Mutex<TestState>>, step: &str) -> Value {
             "외부 AI 응답 오염 탐지(R-THR) 시뮬레이션",
             Some("response_threat"),
         ),
+        "tres" => st.process_request(
+            DEFAULT_TERMINAL,
+            "O",
+            "ext",
+            "중계 구간 응답 캡슐 변조(C04 · T-RES) 시뮬레이션",
+            Some("tamper_response"),
+        ),
+        "evi" => st.process_request(
+            DEFAULT_TERMINAL,
+            "O",
+            "ext",
+            "노드 서명과 다른 응답(C07 · D-EVI) 시뮬레이션",
+            Some("evidence_mismatch"),
+        ),
         "rst" => st.process_request(
             DEFAULT_TERMINAL,
             "O",
@@ -1912,7 +2192,7 @@ fn run_scenario_sequence(state: Arc<Mutex<TestState>>, app: Option<AppHandle>) {
         st.reset("scenario@test-mode");
     }
     let plan: [(&str, &str, u64); 7] = [
-        ("ext", "1단계: O 등급 정상 질의 → 외부 AI (OHTTP + 확인서 PASS)", 900),
+        ("ext", "1단계: O 등급 정상 질의 → 외부 AI (OHTTP · 확인서 · 처리 증거 6/6, 모의)", 900),
         ("sint", "2단계: S 등급 내부 문서 → D-2001 상한 초과로 내부 AI 자동 전환(S-INT)", 1150),
         ("rthr", "3단계: 외부 AI 응답 오염 탐지(R-THR) → 전달 차단 + ML 신뢰도 하향", 1250),
         ("rst", "4단계: TS < θ1(0.70) 도달 → O 등급 외부 차단, 내부 AI(Restrict · S-RST) 전환", 1250),
@@ -2210,5 +2490,95 @@ mod tests {
         assert!(html.contains("id=\"viewer\"") && html.contains("openViewer")); // 첨부 열람 창
         let samples = sample_attachments();
         assert!(samples.iter().all(|s| s["text"].as_str().is_some_and(|t| !t.is_empty()) && s["basis"].as_str().is_some_and(|b| !b.is_empty())));
+    }
+
+    const CORE_STAGES: [&str; 9] = ["auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record"];
+
+    fn stage_names(d: &Value) -> Vec<String> {
+        d["stages"].as_array().unwrap().iter().map(|x| x["stage"].as_str().unwrap().to_string()).collect()
+    }
+    fn stage_of<'a>(d: &'a Value, name: &str) -> &'a Value {
+        d["stages"].as_array().unwrap().iter().find(|x| x["stage"] == name).unwrap()
+    }
+
+    #[test]
+    fn stages_use_core_names_and_stop_where_core_stops() {
+        let mut st = TestState::new(0);
+        let pass = st.process_request(DEFAULT_TERMINAL, "O", "ext", "공개 자료 요약", Some("benign"));
+        assert_eq!(stage_names(&pass["decision"]), CORE_STAGES);
+        assert!(pass["decision"]["stages"].as_array().unwrap().iter().all(|x| x["result"] == "pass"));
+        let grd = st.process_request(DEFAULT_TERMINAL, "C", "ext", "요약", Some("benign"));
+        assert_eq!(stage_of(&grd["decision"], "dlp")["result"], "block");
+        assert_eq!(stage_of(&grd["decision"], "send")["result"], "not_reached");
+        assert!(grd["decision"]["integrity"].is_null()); // 보내지 않은 요청에는 확인할 응답이 없다
+        let thr = st.process_request(DEFAULT_TERMINAL, "O", "ext", "오염", Some("response_threat"));
+        assert_eq!(stage_of(&thr["decision"], "import")["result"], "pass");
+        assert_eq!(stage_of(&thr["decision"], "deliver")["codes"], json!(["R-THR"]));
+        assert_eq!(thr["decision"]["integrity"]["evidence"]["steps_passed"], 6); // 증거는 맞고 내용이 위협
+    }
+
+    #[test]
+    fn simulated_integrity_layers_follow_the_attack() {
+        let mut st = TestState::new(0);
+        st.reset("t");
+        let ok = st.process_request(DEFAULT_TERMINAL, "O", "ext", "요약", Some("benign"));
+        let iv = &ok["decision"]["integrity"];
+        assert_eq!((iv["channel"].as_str(), iv["simulated"].as_bool()), (Some("ohttp"), Some(true)));
+        assert_eq!((iv["evidence"]["result"].as_str(), iv["evidence"]["steps_passed"].as_u64()), (Some("pass"), Some(6)));
+
+        let tres = st.process_request(DEFAULT_TERMINAL, "O", "ext", "중계", Some("tamper_response"));
+        assert_eq!(tres["decision"]["codes"], json!(["B-TRN", "T-RES"]));
+        assert_eq!(stage_of(&tres["decision"], "send")["result"], "block");
+        assert_eq!(stage_of(&tres["decision"], "import")["result"], "not_reached");
+        assert_eq!(tres["decision"]["integrity"]["transport"]["result"], "block");
+        assert_eq!(tres["decision"]["integrity"]["evidence"]["result"], "not_reached");
+
+        st.reset("t");
+        let evi = st.process_request(DEFAULT_TERMINAL, "O", "ext", "노드", Some("evidence_mismatch"));
+        assert_eq!(evi["decision"]["codes"], json!(["D-EVI"]));
+        let ev = &evi["decision"]["integrity"]["evidence"];
+        assert_eq!((ev["failed_step"].as_u64(), ev["steps_passed"].as_u64(), ev["code"].as_str()), (Some(6), Some(5), Some("D-EVI")));
+        let snap = st.snapshot(0);
+        let failed: Vec<&Value> = snap["events"].as_array().unwrap().iter().filter(|e| e["type"] == "integrity.failed").collect();
+        assert_eq!(failed.len(), 1);
+        assert_eq!((failed[0]["layer"].as_str(), failed[0]["failed_step"].as_u64()), (Some("evidence"), Some(6)));
+        assert_eq!(snap["integrity"]["counts"]["evidence_fail"], 1);
+        assert_eq!(snap["kpis"]["threat"], 1); // 무결성 실패도 응답 유입 실패로 센다(SDPN INBOUND_CODES)
+        let done = snap["events"].as_array().unwrap().iter().rev().find(|e| e["type"] == "request.completed").unwrap();
+        assert_eq!(done["integrity"], evi["decision"]["integrity"]);
+    }
+
+    #[test]
+    fn simulated_deepprove_lifecycle_counts_without_request_refs() {
+        let mut st = TestState::new(0);
+        st.reset("t");
+        st.process_request(DEFAULT_TERMINAL, "O", "ext", "요약", Some("benign"));
+        st.process_request(DEFAULT_TERMINAL, "O", "int", "요약", Some("benign"));
+        st.tick_audit();
+        assert_eq!(st.snapshot(0)["integrity"]["dp"]["results"], json!({}));
+        for t in st.dp.pending.iter_mut() {
+            *t = 0.0; // 증명 지연이 지난 것으로
+        }
+        st.tick_audit();
+        let snap = st.snapshot(0);
+        let dp = &snap["integrity"]["dp"];
+        assert_eq!((dp["sampled"].as_u64(), dp["exported"].as_u64(), dp["excluded"].as_u64()), (Some(1), Some(1), Some(1)));
+        assert_eq!(dp["results"], json!({"A-OK": 1}));
+        assert_eq!(dp["excluded_by"], json!({"not_registered": 1}));
+        assert_eq!((snap["dp_audit"]["simulated"].as_bool(), snap["dp_audit"]["trust_mode"].as_str()), (Some(true), Some("L")));
+        let audit: Vec<&Value> = snap["events"].as_array().unwrap().iter().filter(|e| e["type"].as_str().unwrap().starts_with("audit.")).collect();
+        let kinds: Vec<&str> = audit.iter().map(|e| e["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["audit.sample", "audit.exported", "audit.sample", "audit.result"]);
+        assert!(audit.iter().all(|e| e.get("request").is_none() && e.get("terminal").is_none() && e["simulated"] == true));
+        st.reset("t");
+        assert_eq!(st.snapshot(0)["integrity"]["dp"]["seen"], 0);
+    }
+
+    #[test]
+    fn named_integrity_steps_exist() {
+        let st = Arc::new(Mutex::new(TestState::new(0)));
+        assert_eq!(execute_named_step(&st, "tres")["decision"]["codes"], json!(["B-TRN", "T-RES"]));
+        st.lock().unwrap().reset("t");
+        assert_eq!(execute_named_step(&st, "evi")["decision"]["codes"], json!(["D-EVI"]));
     }
 }

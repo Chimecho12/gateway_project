@@ -150,7 +150,7 @@ N2SF_LAB_ONLY=1 .venv/Scripts/python.exe -m lab.tools.policy apply default --sta
 - **데스크톱 앱의 '게이트웨이 구동'을 다시 누르면** 외부 AI 노드가 모의 모델로 돌아간다. `hybrid_demo.sh up` 은 덮어쓰기 파일 없이 `build`·`up` 을 하기 때문이다.
   - 그 뒤에는 3.5 를 다시 한다.
   - 정책 승인은 상태 폴더(`.run/hybrid`)에 남으므로 다시 하지 않아도 된다.
-  - 이 단계를 없애려면 `hybrid_demo.sh` 에 모델 선택(예: `N2SF_NODE_MODEL=gemma3`)을 넣는 개발이 필요하다(보고서 5.1).
+  - `bash scripts/hybrid_demo.sh model gemma3`(또는 `gpt2`)로 3.2~3.5 를 한 번에 하면 고른 모델을 `.run/hybrid/node_model` 에 남기고, 그 뒤의 `up` 이 같은 덮어쓰기 파일로 노드를 띄운다. `model mock` 은 3.7 과 같다. 환경 변수 `N2SF_NODE_MODEL` 로도 고를 수 있다.
 - **입력 길이**: 노드는 Gemma 3 에서 템플릿 적용 프롬프트와 출력을 합해 256토큰, GPT-2 에서 입력 256토큰까지만 쓴다(`backend/common/prompt_builder.py`, DeepProve 용량).
   - 넘으면 **앞부분부터** 자른다.
   - 긴 자료를 붙이면 모델은 자료의 뒷부분만 본다(6.4).

@@ -19,6 +19,7 @@ from . import engine, ml_model
 from .engine import History, Plan
 from .flow_collector import FlowCollector, FlowRecord
 from .fw_bridge import N2sfGuardBridge
+from .integrity import failed_layer
 
 ADMIN_RE = re.compile(r"^[A-Za-z0-9가-힣._:@-]{1,64}$")
 ACTIONS = ("quarantine", "request_resume", "approve_resume", "suspend_ext", "request_ext_resume", "approve_ext_resume", "reset")
@@ -42,6 +43,20 @@ def short(ref: str | None) -> str | None:
     return ref[:12] if isinstance(ref, str) else None
 
 
+def _integrity_counts() -> dict:
+    """요청마다 실시간으로 본 응답 무결성 층의 결과 셈(integrity.integrity_view)."""
+    return {"checked": 0, "evidence_ok": 0, "evidence_fail": 0, "transport_fail": 0, "precheck_fail": 0, "skipped": 0}
+
+
+def _dp_counts() -> dict:
+    """DeepProve 사후 표본 감사의 관제용 셈. 요청 참조값·표본 ID 는 담지 않는다(표본별 열람은 감사자 역할, NFR-DPS-02)."""
+    return {"seen": 0, "sampled": 0, "not_selected": 0, "excluded": 0, "capped": 0, "off": 0, "error": 0, "exported": 0,
+            "rejected": 0, "excluded_by": {}, "results": {}}
+
+
+DP_OUTCOMES = ("sampled", "not_selected", "excluded", "capped", "off", "error")
+
+
 class SdpnState:
     def __init__(
         self,
@@ -62,6 +77,8 @@ class SdpnState:
         self.ext_hold: dict | None = None
         self.ext_resume_request: dict | None = None
         self.kpis = {"total": 0, "ext": 0, "int": 0, "restrict": 0, "block": 0, "hold": 0, "quarantine": 0, "threat": 0}
+        self.integrity = _integrity_counts()
+        self.dp = _dp_counts()
         self.events: deque = deque(maxlen=600)
         self.decisions: deque = deque(maxlen=120)
         self.seq = 0
@@ -82,6 +99,8 @@ class SdpnState:
             for ref, h in (doc.get("histories") or {}).items():
                 self.histories[ref] = History(**h)
             self.kpis.update(doc.get("kpis") or {})
+            self.integrity.update({k: v for k, v in (doc.get("integrity") or {}).items() if k in self.integrity})
+            self.dp.update({k: v for k, v in (doc.get("dp") or {}).items() if k in self.dp})
         except (OSError, ValueError, TypeError):
             pass
 
@@ -94,6 +113,8 @@ class SdpnState:
             "ext_hold": self.ext_hold,
             "ext_resume_request": self.ext_resume_request,
             "kpis": self.kpis,
+            "integrity": self.integrity,
+            "dp": self.dp,
             "histories": {ref: asdict(h) for ref, h in self.histories.items()},
         }
         try:
@@ -215,7 +236,9 @@ class SdpnState:
         stages: list[dict] | None = None,
         latency_ms: float = 0.0,
         peer: tuple[str, int] | None = None,
+        integrity: dict | None = None,
     ) -> None:
+        """integrity: integrity.integrity_view 결과(AI 로 보내지 않은 요청이면 None). 결정 행·완료 이벤트에 그대로 싣는다."""
         if not ref:
             return
         with self.lock:
@@ -291,7 +314,23 @@ class SdpnState:
                     codes=inbound,
                     rules=[t["rule_id"] for t in threats or []],
                     trust_after=after["ts_combined"],
-                    detail="외부 응답 위협 → 같은 단말 ML 신뢰도에 즉시 반영",
+                    detail=("외부 응답 위협 → 같은 단말 ML 신뢰도에 즉시 반영" if "R-THR" in inbound
+                            else "응답 무결성 실패 → 같은 단말 ML 신뢰도에 즉시 반영"),
+                )
+            self._count_integrity(integrity)
+            failed = failed_layer(integrity)
+            if failed is not None:
+                name, layer = failed
+                self._event(
+                    "integrity.failed",
+                    terminal=short(ref),
+                    request=short(request_ref),
+                    layer=name,
+                    codes=list(layer.get("codes") or ([layer["code"]] if layer.get("code") else [])),
+                    failed_step=layer.get("failed_step"),
+                    detail=layer.get("detail"),
+                    route=dest_id,
+                    simulated=bool((integrity or {}).get("simulated")),
                 )
             row = {
                 "ts": round(now, 3),
@@ -323,6 +362,7 @@ class SdpnState:
                 "latency_ms": round(float(latency_ms or sum(float(s.get("latency_ms") or 0.0) for s in (stages or []))), 2),
                 "threats": list(threats or []),
                 "candidates": _candidates(plan, dest_id),
+                "integrity": integrity,
             }
             self.decisions.append(row)
             self._event(
@@ -338,7 +378,62 @@ class SdpnState:
                 trust_after=row["trust_after"],
                 latency_ms=row["latency_ms"],
                 stages=row["stages"],
+                integrity=integrity,
             )
+            self._save()
+
+    def _count_integrity(self, view: dict | None) -> None:
+        if not isinstance(view, dict):
+            return
+        c = self.integrity
+        ev = (view.get("evidence") or {}).get("result")
+        if (view.get("transport") or {}).get("result") == "block":
+            c["transport_fail"] += 1
+        elif (view.get("precheck") or {}).get("result") == "block":
+            c["precheck_fail"] += 1
+        elif ev == "pass":
+            c["evidence_ok"] += 1
+        elif ev == "block":
+            c["evidence_fail"] += 1
+        elif ev == "skipped":
+            c["skipped"] += 1
+        c["checked"] += 1
+
+    # DeepProve 사후 표본 감사 ------------------------------------------------
+    def audit_event(self, kind: str, data: dict) -> None:
+        """backend.audit.service.AuditService 가 알리는 사후 감사 진행(응답을 보낸 뒤, 판정은 바꾸지 않는다).
+
+        kind: sample(표본 선정 결과 outcome·reason) | exported(묶음을 outbox 에) | result(팀 PC 결과 반입 code) | rejected(결과 거부 reason).
+        관제 화면은 인증 없이 읽으므로 요청 참조값·표본 ID·해시는 버리고 상태·사유·코드·등록 ID 만 남긴다
+        (표본별 열람은 control /admin/dp-audit 의 감사자 역할, NFR-DPS-02).
+        """
+        if not isinstance(data, dict):
+            return
+        with self.lock:
+            d = self.dp
+            reg = data.get("dp_reg_id") if isinstance(data.get("dp_reg_id"), str) else None
+            if kind == "sample":
+                outcome = data.get("outcome") if data.get("outcome") in DP_OUTCOMES else "error"
+                reason = data.get("reason") if isinstance(data.get("reason"), str) else None
+                d["seen"] += 1
+                d[outcome] += 1
+                if outcome == "excluded" and reason:
+                    d["excluded_by"][reason] = d["excluded_by"].get(reason, 0) + 1
+                self._event("audit.sample", outcome=outcome, reason=reason, dp_reg_id=reg, dest_id=data.get("dest_id"),
+                            simulated=bool(data.get("simulated")))
+            elif kind == "exported":
+                d["exported"] += 1
+                self._event("audit.exported", dp_reg_id=reg, simulated=bool(data.get("simulated")))
+            elif kind == "result":
+                code = str(data.get("code") or "-")
+                d["results"][code] = d["results"].get(code, 0) + 1
+                self._event("audit.result", code=code, dp_reg_id=reg, trust_mode=data.get("trust_mode") or "L",
+                            dest_id=data.get("dest_id"), simulated=bool(data.get("simulated")))
+            elif kind == "rejected":
+                d["rejected"] += 1
+                self._event("audit.rejected", reason=data.get("reason"), simulated=bool(data.get("simulated")))
+            else:
+                return
             self._save()
 
     # 관리 -----------------------------------------------------------------
@@ -364,6 +459,8 @@ class SdpnState:
                 self.resume_requests.clear()
                 self.ext_hold = self.ext_resume_request = None
                 self.kpis = {k: 0 for k in self.kpis}
+                self.integrity = _integrity_counts()
+                self.dp = _dp_counts()  # 관제 셈만 비운다. 감사 대장·표본(backend.audit)은 그대로
                 self.decisions.clear()
                 self.flow_collector.clear()
                 self.fw_bridge.sync_quarantine(self.quarantined, actor=admin, reason="reset")
@@ -501,6 +598,8 @@ class SdpnState:
                 "theta_1": engine.THETA_1,
                 "theta_2": engine.THETA_2,
                 "kpis": dict(self.kpis),
+                "integrity": {"counts": dict(self.integrity),
+                              "dp": {**self.dp, "excluded_by": dict(self.dp["excluded_by"]), "results": dict(self.dp["results"])}},
                 "ext": {"policy_status": ext_policy_status, "held": self.ext_hold is not None},
                 "governance": self.governance(),
                 "flow_collector": self.flow_collector.status(),

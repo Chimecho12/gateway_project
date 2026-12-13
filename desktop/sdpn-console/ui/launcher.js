@@ -374,6 +374,8 @@
         brsk: ds.filter((d) => (d.codes || []).includes("B-RSK")).length >= 2 ? "fail" : "",
         qrn: hadQ ? "fail" : "",
         rel: (hadQ && !qNow) ? "done" : "",
+        tres: has((d) => (d.codes || []).includes("T-RES")) ? "fail" : "",
+        evi: has((d) => (d.codes || []).includes("D-EVI")) ? "fail" : "",
       };
       document.querySelectorAll("#scSteps li").forEach((li) => {
         li.className = states[li.dataset.sc] || "";
@@ -629,6 +631,7 @@
   $("vmRecRefresh").addEventListener("click", vmLoadRecs);
   $("vmRecDir").addEventListener("click", () => invoke("rec_reveal", { name: null }).catch((e) => vmMsg(`${e}`, "bad")));
   $("vmOpenDash").addEventListener("click", () => invoke("live_open_dashboard").catch((e) => vmMsg(`관제 화면을 열지 못함: ${e}`, "bad")));
+  $("vmOpenDpAudit").addEventListener("click", () => invoke("live_open_dp_audit").catch((e) => vmMsg(`사후 감사 화면을 열지 못함: ${e}`, "bad")));
   $("vmCancel").addEventListener("click", () => {
     if (!window.confirm("실행 중인 명령을 끝낼까요? (정리 명령 attack off 는 그대로 돕니다)")) return;
     invoke("live_cancel_step").catch((e) => vmMsg(`취소 실패: ${e}`, "bad"));

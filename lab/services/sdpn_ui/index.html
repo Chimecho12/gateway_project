@@ -230,8 +230,8 @@
               <div class="t9-step" data-stage="certificate"><span class="t9-num">5</span><b>Cert</b><small>—</small></div>
               <div class="t9-step" data-stage="send"><span class="t9-num">6</span><b>Send</b><small>—</small></div>
               <div class="t9-step" data-stage="import"><span class="t9-num">7</span><b>Import</b><small>—</small></div>
-              <div class="t9-step" data-stage="deliver"><span class="t9-num">8</span><b>R-THR</b><small>—</small></div>
-              <div class="t9-step" data-stage="record"><span class="t9-num">9</span><b>Audit</b><small>—</small></div>
+              <div class="t9-step" data-stage="deliver"><span class="t9-num">8</span><b>Deliver</b><small>—</small></div>
+              <div class="t9-step" data-stage="record"><span class="t9-num">9</span><b>Record</b><small>—</small></div>
             </div>
 
             <!-- 판정 요약 바 -->
@@ -249,6 +249,7 @@
             <div class="dock-tabs" id="dockTabs">
               <button class="dtab active" data-dock="trace" type="button">요청별 추적 · 타임라인</button>
               <button class="dtab" data-dock="netflow" type="button">실시간 NetFlow <span id="nfCountTag" class="cnt">0</span></button>
+              <button class="dtab" data-dock="integrity" type="button">응답 무결성 <span id="intCountTag" class="cnt">0</span></button>
               <button class="dtab" data-dock="chart" type="button">신뢰도 추이 · 배분</button>
               <button class="dtab" data-dock="gov" type="button">n2sf_guard · OIDC 2인 승인 <span id="qCountTag" class="cnt">0</span></button>
             </div>
@@ -264,6 +265,33 @@
                       <thead><tr><th>후보 목적지</th><th>구역</th><th>적격</th><th>제외 사유</th><th>집행</th></tr></thead>
                       <tbody id="candidates"><tr><td colspan="5" class="empty">선택된 요청이 없습니다.</td></tr></tbody>
                     </table>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Dock 1b: 응답 무결성(실시간 층) + DeepProve 사후 표본 감사(집계) -->
+              <div id="dockIntegrity" class="dock-pane hidden">
+                <div class="int-grid">
+                  <div class="int-col">
+                    <div class="gov-subhead"><span>선택 요청 · 실시간 확인</span><span id="intReqTag" class="mono-muted">—</span></div>
+                    <table class="mini-tbl int-tbl">
+                      <thead><tr><th>층</th><th>결과</th><th>코드 · 단계</th></tr></thead>
+                      <tbody id="intLayers"><tr><td colspan="3" class="empty">선택된 요청이 없습니다.</td></tr></tbody>
+                    </table>
+                    <div id="intSteps" class="int-steps"></div>
+                    <div class="kv-row"><span>실시간 확인</span><b id="intCounts">—</b></div>
+                  </div>
+                  <div class="int-col">
+                    <div class="gov-subhead"><span>DeepProve 사후 표본 감사</span><span id="dpState" class="mono-muted">—</span></div>
+                    <div class="kv-row"><span>신뢰 모드</span><b id="dpTrust">L · 기관 자체 증명</b></div>
+                    <div class="kv-row"><span>표본 비율 · 하루 상한</span><b id="dpRate">—</b></div>
+                    <div class="kv-row"><span>활성 등록 모델</span><b id="dpRegistry">—</b></div>
+                    <div class="kv-row"><span>표본 · 내보냄</span><b id="dpSampled">—</b></div>
+                    <div class="kv-row"><span>대상 아님</span><b id="dpExcluded">—</b></div>
+                    <div class="kv-row"><span>증명 결과</span><b id="dpResults">—</b></div>
+                    <div class="kv-row"><span>학습 사용 여부</span><b>범위 밖</b></div>
+                    <div id="dpEvents" class="timeline int-events"></div>
+                    <div class="gov-actions"><a id="dpAuditLink" class="btn-outline" href="/ui/admin/#/dp-audit" target="_blank" rel="noopener">감사자 화면</a></div>
                   </div>
                 </div>
               </div>
@@ -413,7 +441,7 @@
           <div class="kpi-cell"><div class="kpi-top"><span>정책 묶음</span><i class="sdot sdot-blue"></i></div><strong id="gwPolicyVer">—</strong><small id="gwPolicySub">발행 번호 · 범위표</small></div>
           <div class="kpi-cell"><div class="kpi-top"><span>OHTTP · 릴레이</span><i class="sdot sdot-green"></i></div><strong id="gwRelayMode">—</strong><small id="gwOhttpSub">주 릴레이 · 키 핀</small></div>
           <div class="kpi-cell"><div class="kpi-top"><span>등록 단말 (mTLS)</span><i class="sdot sdot-green"></i></div><strong id="gwTermCount">—</strong><small id="gwTermSub">허용 / 격리 / 시한초과</small></div>
-          <div class="kpi-cell"><div class="kpi-top"><span>조작 기록 HMAC 사슬</span><i id="gwAuditDot" class="sdot sdot-green"></i></div><strong id="gwAuditCount">—</strong><small id="gwAuditSub">무결성 검증</small></div>
+          <div class="kpi-cell"><div class="kpi-top"><span>관리자 조작 기록 사슬</span><i id="gwAuditDot" class="sdot sdot-green"></i></div><strong id="gwAuditCount">—</strong><small id="gwAuditSub">—</small></div>
         </div>
 
         <div class="split-2">
