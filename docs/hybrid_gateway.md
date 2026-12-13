@@ -22,7 +22,22 @@ N2SF 등급과 단말 신뢰도를 함께 보고 LLM 질의를 **외부 AI → �
 - 격리된 단말의 요청은 core 가 본문을 읽기 전에 S-QRN 으로 막고, 동시에 단말 방화벽(`n2sf_guard` / `terminal_fw`)에 `isolate(TP-ISO-1)` nftables 프로필을 자동 연동한다.
 - 점수 모델은 `backend/gateway/sdpn/train_model.py` 로 학습·Platt 보정한 **L2-정규화 로지스틱 회귀 학습 모델(`ml-logreg-l2-v1.0`)**이며, 8종 흐름 특징은 **UDP NetFlow/IPFIX 수집기(`flow_collector.py`)**에서 수집한다.
 
-코드 위치: `backend/gateway/sdpn/`(ML 학습·추론기·NetFlow 수집기·n2sf_guard 브리지·엔진·상태·응답 위협 규칙), `backend/gateway/core/pipeline.py`(집행),
+### 1.1 외부 AI 응답의 무결성: 무엇을 언제 확인하는가
+
+외부 AI 로 보낸 요청의 응답에 대해 확인하는 성질은 셋이다. 확인하는 때와 근거가 서로 다르므로 관제 화면도 따로 보여 준다.
+
+| 성질 | 확인하는 장치 | 시점 | 실패하면 | 관제에 보이는 곳 |
+| --- | --- | --- | --- | --- |
+| 경로 무결성: 중계 구간에서 요청·응답이 바뀌지 않았고, 승인된 노드가 승인된 모델로 이 확인서의 요청을 처리했다 | 확인서(게이트웨이 서명) → OHTTP 캡슐(T-REQ·T-RES)·목적지 키 고정(B-KEY) → 노드 사전 확인(N-SIG·N-DIG·N-RPL 등) → 처리 증거 6단계(존재·형식, 승인 키 서명 D-FNO, 승인 모델 D-DRF, 확인서·본문 결속 D-SWP, nonce·시한 D-RPL, 응답 해시 D-EVI) | 요청마다 실시간 | 응답을 업무망에 넘기지 않음. D-FNO·D-DRF 는 ext-ai 자동 정지(PC02). 같은 단말 신뢰도에 반영 | 결정 행·완료 이벤트의 `integrity`, `integrity.failed` 이벤트, 대시보드 '응답 무결성' 탭, 콘솔 '응답 무결성' 카드 |
+| 모델 실행 증명: 등록된 모델이 이 입력으로 이 출력을 계산했다 | DeepProve 사후 표본 감사(`backend/audit`): 표본 봉인 → 묶음 내보내기 → 팀 PC 증명·검증 → 결과 반입(A-OK·A-MDL 등) | 응답을 보낸 뒤, 표본만(기본 5%, 하루 상한) | 판정은 바꾸지 않음. 정지 제안(관리자 결정) | `audit.sample`·`audit.exported`·`audit.result` 이벤트와 셈(요청 참조값 없음), 표본별 결과는 감사자 화면 `/ui/admin/#/dp-audit` |
+| 학습 사용 여부: 응답·질의가 사업자 쪽 학습에 쓰이지 않았다 | 없음 | - | - | '범위 밖'으로 표시 |
+
+- DeepProve 결과의 신뢰 모드는 L(기관 자체 증명)이다. 증명은 실시간 판정이 아니고, 표본으로 고른 응답에만 붙는다.
+- 사후 감사 대상이 되려면 노드가 생성 메타데이터(`n2sf_gen`)를 내고, 등록부 항목이 active 이며 검증 키 해시가 있어야 한다. 모의 모델(`mock-llm-1`)과 팀 PC 등록 전의 GPT-2·Gemma 3 는 '대상 아님'(사유 `no_gen_meta`·`not_registered`)으로 셈만 늘어난다. 관제는 이 사유를 그대로 보여 준다.
+- 표본별 결과(요청 참조값·표본 ID)는 감사자 역할로만 본다(NFR-DPS-02). 인증 없이 읽는 SDPN 관제에는 상태·사유·코드·등록 ID 셈만 싣는다.
+- 테스트 모드(3.1)는 위 셋을 흉내만 낸다. 무결성 층과 사후 감사 흐름(표본 → 내보냄 → 약 4초 뒤 A-OK)은 `simulated` 로 표시되고 실제 증명은 하지 않는다.
+
+코드 위치: `backend/gateway/sdpn/`(ML 학습·추론기·NetFlow 수집기·n2sf_guard 브리지·엔진·상태·응답 위협 규칙·응답 무결성 요약 `integrity.py`), `backend/gateway/core/pipeline.py`(집행),
 `lab/services/sdpn_ui/`(단일 통합 관제 콘솔 — 실시간 애니메이션·ML 계산 투명화·게이트웨이/경로 관제·정량평가·환경 헬스), `lab/services/control_app.py`(OIDC 관리자 JWT 검증·SSE 스트림·통합 API),
 `desktop/sdpn-console/`(단일 통합 데스크톱 콘솔 — 환경 점검·통합 관제·업무 단말 분할 시연).
 
@@ -91,6 +106,9 @@ bash scripts/hybrid_demo.sh up         # 이미지 빌드와 기동. 관제 대�
 bash scripts/hybrid_demo.sh scenario   # 단계별 시나리오
 bash scripts/hybrid_demo.sh ask --text "The main purpose of a firewall is"
 bash scripts/hybrid_demo.sh poison on  # 외부 AI 노드 응답 오염(R-THR 시연), off 로 끔
+bash scripts/hybrid_demo.sh tamper response   # 중계자 응답 캡슐 변조(C04): 다음 외부 요청 BLOCK(B-TRN, T-RES). request(C03)·evidence(C07, D-EVI)·off
+bash scripts/hybrid_demo.sh model gpt2 # 외부 AI 노드를 GPT-2 로(노드 이미지·가중치·정책 승인·노드 교체). up 이 기억한다. mock 으로 되돌림
+bash scripts/hybrid_demo.sh audit status       # DeepProve 사후 표본 감사 설정·셈·사유. audit force on|off 는 표본 강제(core 다시 띄움)
 bash scripts/hybrid_demo.sh down
 ```
 

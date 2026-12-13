@@ -93,9 +93,17 @@ class AuditSampler:
 
     def consider(self, material: AuditMaterial) -> str | None:
         """표본으로 삼았으면 표본 ID. 고르지 않았거나 대상이 아니면 None."""
+        return self.consider_detail(material).get("sample_id")
+
+    def consider_detail(self, material: AuditMaterial) -> dict:
+        """consider 와 같고, 결과를 {"outcome", "reason", "dp_reg_id", "sample_id", "exported"} 로 돌려준다.
+        outcome: off(감사 끔) | not_selected(비율에서 빠짐) | excluded(대상 아님, reason 은 대장 excluded 의 사유) | capped(하루 상한) |
+        sampled(봉인 보관, exported 는 바로 내보냈는지)."""
         self.counts["seen"] += 1
-        if not self.settings.enabled or not self._selected():
-            return None
+        if not self.settings.enabled:
+            return {"outcome": "off"}
+        if not self._selected():
+            return {"outcome": "not_selected"}
         self.counts["selected"] += 1
         payload = material.node_payload
         gen = payload.get(GEN_FIELD) if isinstance(payload, dict) else None
@@ -105,29 +113,29 @@ class AuditSampler:
             self._exclude(material, "no_gen_meta", claimed.dp_reg_id if claimed is not None else None)
             if claimed is not None and self.on_missing_meta is not None:
                 self.on_missing_meta(material.request_ref, material.dest_id, claimed.dp_reg_id)
-            return None
+            return {"outcome": "excluded", "reason": "no_gen_meta", "dp_reg_id": claimed.dp_reg_id if claimed is not None else None}
         entry = self.registry.match(material.model_id, material.model_hash)
         if entry is None:
             self._exclude(material, "not_registered")
-            return None
+            return {"outcome": "excluded", "reason": "not_registered"}
         tokenizer = tokenizer_for(entry, self.tokenizer_dir)
         if tokenizer is None:  # 출력 글 ↔ 출력 토큰 결속을 확인할 수 없는 표본은 고르지 않는다(닫는 쪽, H-1)
             self._exclude(material, "no_tokenizer", entry.dp_reg_id)
-            return None
+            return {"outcome": "excluded", "reason": "no_tokenizer", "dp_reg_id": entry.dp_reg_id}
         messages = material.outbound_body.get("messages") if isinstance(material.outbound_body, dict) else None
         if not isinstance(messages, list) or not reproducible(entry, messages, gen, tokenizer):
             self._exclude(material, "input_not_reproducible", entry.dp_reg_id)
-            return None
+            return {"outcome": "excluded", "reason": "input_not_reproducible", "dp_reg_id": entry.dp_reg_id}
         if window_of(gen) > entry.capacity or len(gen["output_token_ids"]) > int(gen["max_new_tokens"]):
             self._exclude(material, "capacity", entry.dp_reg_id)
-            return None
+            return {"outcome": "excluded", "reason": "capacity", "dp_reg_id": entry.dp_reg_id}
         now = self.clock()
         with self._lock:
             day = datetime.fromtimestamp(now, KST).strftime("%Y%m%d")
             n = self._today_count(day)
             if n >= self.settings.daily_cap:
                 self.counts["capped"] += 1
-                return None
+                return {"outcome": "capped", "dp_reg_id": entry.dp_reg_id}
             sample_id = f"smp-{day}-{n + 1:04d}"
             expires_at = iso(now + self.settings.retention_days * 86400)
             sample = {"sample_id": sample_id, "request_ref": material.request_ref, "dest_id": material.dest_id,
@@ -139,8 +147,8 @@ class AuditSampler:
                                    "dest_id": material.dest_id, "dp_reg_id": entry.dp_reg_id, "expires_at": expires_at,
                                    "window": window_of(gen), "policy_version": material.policy_version})
         self.counts["sampled"] += 1
-        self.export(sample_id)
-        return sample_id
+        exported = self.export(sample_id)
+        return {"outcome": "sampled", "sample_id": sample_id, "dp_reg_id": entry.dp_reg_id, "exported": exported}
 
     def export(self, sample_id: str) -> bool:
         """보관한 표본을 묶음으로 내보낸다(수신자·outbox 가 없으면 기다림). 결속 실패면 A-BND."""

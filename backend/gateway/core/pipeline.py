@@ -55,7 +55,7 @@ from .policy_store import PolicyStore
 from .posture import ALLOWED, UNKNOWN, PostureSource, UnknownPosture, posture_hash
 from .records import VerdictStore
 from .statement import build_statement, notices, statement_digest
-from ..sdpn import SdpnState, scan_response
+from ..sdpn import SdpnState, integrity_view, scan_response
 
 INTERNAL_MODEL = "int-ai"  # SDPN 이 내부로 전환할 때 쓰는 요청 모델 이름(정책 int-ai 목적지의 request_models)
 STAGES =("auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record")
@@ -691,6 +691,8 @@ class GatewayPipeline:
                     stages=record["stages"],
                     latency_ms=total_ms,
                     peer=peer,
+                    # 응답 무결성 층(확인서·전송·노드 사전 확인·처리 증거 6단계). 판정 기록 형식은 그대로 두고 관제에만 싣는다
+                    integrity=integrity_view(record, via_ohttp=bool(decision.destination and decision.destination.via_ohttp)),
                 )
             except Exception:  # 관측 실패는 판정을 바꾸지 않는다
                 pass

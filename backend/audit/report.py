@@ -72,6 +72,7 @@ class ResultImporter:
         self.inbox = Path(inbox) if inbox is not None else None
         self.clock = clock
         self.counts = {"attached": 0, "rejected": 0, "expired": 0, "swept": 0, "purge_failed": 0, "errors": 0}
+        self.notify = None  # (kind, data) → AuditService 가 관제에 알린다(결과 첨부·거부)
 
     # 상태 -------------------------------------------------------------------------------------------------------------
     def states(self) -> dict[str, dict]:
@@ -79,6 +80,8 @@ class ResultImporter:
 
     def _dp(self, **row) -> None:
         self.ledger.append_dp({"ts": round(self.clock(), 3), **{k: v for k, v in row.items() if v is not None}})
+        if row.get("event") == "rejected" and self.notify is not None:
+            self.notify("rejected", {"sample_id": row.get("sample_id"), "reason": row.get("reason")})
 
     # 첨부 -------------------------------------------------------------------------------------------------------------
     def attach(self, *, sample_id: str, request_ref: str, dest_id: str, dp_reg_id: str, code: str, result: dict | None = None,
@@ -99,6 +102,9 @@ class ResultImporter:
         self.ledger.append_audit(row)
         self.counts["attached"] += 1
         self._propose(row, entry)
+        if self.notify is not None:
+            self.notify("result", {"sample_id": sample_id, "request_ref": request_ref, "dest_id": dest_id, "dp_reg_id": dp_reg_id,
+                                   "code": code, "trust_mode": row["trust_mode"]})
         return row
 
     def _open_proposals(self) -> list[dict]:

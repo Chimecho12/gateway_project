@@ -119,13 +119,15 @@
           <b>라이브 공격·방어 시나리오</b>
         </div>
         <ol class="sc-steps" id="scSteps">
-          <li data-sc="ext"><span class="sc-dot"></span><div><b>1. O 등급 질의 → 외부 AI</b><small>OHTTP + 확인서 + 증거대조 (PASS)</small></div></li>
+          <li data-sc="ext"><span class="sc-dot"></span><div><b>1. O 등급 질의 → 외부 AI</b><small>OHTTP · 확인서 · 처리 증거 6/6 (모의)</small></div></li>
           <li data-sc="sint"><span class="sc-dot"></span><div><b>2. S 등급 문서 → 내부 전환</b><small>D-2001 상한 초과 → int-ai (S-INT)</small></div></li>
           <li data-sc="rthr"><span class="sc-dot"></span><div><b>3. 외부 응답 오염 → 위협 탐지</b><small>응답 위협 차단(R-THR) + ML 하향</small></div></li>
           <li data-sc="rst"><span class="sc-dot"></span><div><b>4. TS &lt; θ1 → Restrict 하향</b><small>O 등급 외부 차단, 내부 전환 (S-RST)</small></div></li>
           <li data-sc="brsk"><span class="sc-dot"></span><div><b>5. 프롬프트 주입 ×2 → B-RSK</b><small>결정적 차단 + TS &lt; θ2 도달</small></div></li>
           <li data-sc="qrn"><span class="sc-dot"></span><div><b>6. S-QRN 격리 + n2sf_guard</b><small>core 차단 + nftables TP-ISO-1 잠금</small></div></li>
           <li data-sc="rel"><span class="sc-dot"></span><div><b>7. OIDC 2인 승인 격리 해제</b><small>Admin A 요청 → Admin B 승인 복구</small></div></li>
+          <li data-sc="tres"><span class="sc-dot"></span><div><b>I-1. 응답 캡슐 변조 → 전송 층 차단</b><small>B-TRN · T-RES (모의)</small></div></li>
+          <li data-sc="evi"><span class="sc-dot"></span><div><b>I-2. 서명과 다른 응답 → 처리 증거 차단</b><small>D-EVI · 6단계 중 응답 해시 (모의)</small></div></li>
         </ol>
         <div class="sc-footer">
           <button class="btn primary" data-task="scenario" type="button" style="width:100%">▶ 7단계 시나리오 실행</button>
@@ -152,6 +154,7 @@
         <div class="vm-row">
           <button id="vmProbe" class="btn small" type="button">환경 점검</button>
           <button id="vmOpenDash" class="btn small" type="button" title="관리망 control 의 SDPN 관제 화면(04 카드: 2인 해제)">VM 관제 화면</button>
+          <button id="vmOpenDpAudit" class="btn small" type="button" title="control 관리 화면의 사후 감사(감사자 토큰)">사후 감사 화면</button>
         </div>
       </section>
       <section class="vm-sec">

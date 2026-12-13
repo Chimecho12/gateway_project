@@ -75,6 +75,8 @@ async def lifespan(app: FastAPI):
     global runtime
     config.AUDIT_DIR.mkdir(parents=True, exist_ok=True)
     runtime = build_core(config.STATE_DIR, config.AUDIT_DIR)
+    if (audit := _audit()) is not None and runtime.pipeline.sdpn is not None:
+        audit.subscribe(runtime.pipeline.sdpn.audit_event)  # 사후 감사 진행을 관제 셈·이벤트로(요청 참조값은 SDPN 쪽에서 버림)
     ticker = asyncio.create_task(audit_loop()) if _audit() is not None else None
     try:
         yield
@@ -259,7 +261,10 @@ async def sdpn_snapshot(since: int = 0):
         status = (await asyncio.to_thread(runtime.policy.current)).status_of(config.EXT_DEST)
     except (OSError, ValueError, KeyError, PolicyError):
         status = None
-    return {"enabled": True, **state.snapshot(max(0, int(since)), status)}
+    audit = _audit()
+    # 사후 표본 감사 요약(설정·준비 상태·셈). 열쇠가 없는 옛 상태 폴더면 available False
+    dp = audit.summary() if audit is not None else {"available": False}
+    return {"enabled": True, **state.snapshot(max(0, int(since)), status), "dp_audit": dp}
 
 
 @app.post("/v1/sdpn/gov", dependencies=[Depends(require_delegation)])

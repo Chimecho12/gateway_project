@@ -657,6 +657,14 @@ async fn live_open_dashboard(app: AppHandle) -> Result<(), String> {
     open_window(&app, "vmdashboard", &format!("{}/sdpn/", cfg.control_url), "SDPN 관제(실제 5-VM · 관리망 control)")
 }
 
+/// 표본별 사후 감사(DeepProve) 결과는 감사자 역할로만 본다(NFR-DPS-02): control 관리 화면의 사후 감사 쪽을 연다
+#[tauri::command]
+async fn live_open_dp_audit(app: AppHandle) -> Result<(), String> {
+    let repo = need_repo(&app)?;
+    let cfg = live_vm::load_config(&repo)?;
+    open_window(&app, "vmdpaudit", &format!("{}/ui/admin/#/dp-audit", cfg.control_url), "사후 표본 감사(DeepProve · 감사자)")
+}
+
 #[tauri::command]
 async fn rec_list(app: AppHandle) -> Result<serde_json::Value, String> {
     let a = app.clone();
@@ -708,6 +716,7 @@ fn main() {
             live_cancel_step,
             live_note,
             live_open_dashboard,
+            live_open_dp_audit,
             rec_list,
             rec_load,
             rec_export,

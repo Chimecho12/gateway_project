@@ -2,6 +2,7 @@
 from .engine import MODEL_KIND, THETA_1, THETA_2, History, Plan, decide, flow_features, level_of, observe, score
 from .flow_collector import FlowCollector, FlowExporter, FlowRecord
 from .fw_bridge import N2sfGuardBridge
+from .integrity import integrity_view
 from .ml_model import load_artifact, predict_trust
 from .state import GovError, SdpnState
 from .threat import scan as scan_response
@@ -20,6 +21,7 @@ __all__ = [
     "THETA_2",
     "decide",
     "flow_features",
+    "integrity_view",
     "level_of",
     "load_artifact",
     "observe",

@@ -474,6 +474,17 @@ pub const STEPS: &[StepDef] = &[
     StepDef { id: "E-7", group: "실험", title: "다른 단말(term2)은 영향 없음", expect: "term2 PASS · ALLOW_EXT · TS 1.00, 단말 두 줄", cmds: &[&["sdpn", "ask", "O", "term2"], &["sdpn", "status"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "E-8", group: "실험", title: "2인 해제 뒤 term1 다시 질문", expect: "관제 04 카드 A 요청 → B 승인(관측) 뒤 PASS · ALLOW_EXT", cmds: &[&["sdpn", "ask", "O", "term1"]], finally: &[], gate: Gate::NotQuarantined, confirm: None },
     StepDef { id: "E-9", group: "선택", title: "외부 경로 이상(R01) → ext-ai 자동 정지", expect: "BLOCK(D-DRF)·ext-ai 정지 → 다음 O 질문 내부 처리", cmds: &[&["sdpn", "reset"], &["attack", "R01"], &["sdpn", "ask", "O", "term1"], &["attack", "off"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: Some("E-9 는 ext-ai 를 자동 정지시킵니다(재개는 control 재개 화면에서 2인 승인). 진행할까요?") },
+    // 응답 무결성(실시간): 중계자·노드 쪽 변조를 전송·처리 증거 층이 잡는지. 단계마다 초기화로 시작하고 끝나면 훅을 끈다
+    StepDef { id: "I-1", group: "무결성", title: "중계자 응답 캡슐 변조(C04) → 전송 층 차단", expect: "BLOCK · B-TRN, T-RES · 관측 무결성 실패(전송)", cmds: &[&["sdpn", "reset"], &["attack", "C04"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: None },
+    StepDef { id: "I-2", group: "무결성", title: "중계자 요청 캡슐 변조(C03) → 전송 층 차단", expect: "BLOCK · B-TRN, T-REQ · 관측 무결성 실패(전송)", cmds: &[&["sdpn", "reset"], &["attack", "C03"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: None },
+    StepDef { id: "I-3", group: "무결성", title: "노드가 서명과 다른 응답(C07) → 처리 증거 차단", expect: "BLOCK · D-EVI · 처리 증거 6단계 중 응답 해시에서 실패", cmds: &[&["sdpn", "reset"], &["attack", "C07"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: None },
+    StepDef { id: "I-4", group: "무결성", title: "앞선 응답·nonce 재사용(R02) → 처리 증거 차단", expect: "첫 질문 PASS, 두 번째 BLOCK · D-RPL", cmds: &[&["sdpn", "reset"], &["attack", "R02"], &["sdpn", "ask", "O", "term1"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: None },
+    StepDef { id: "I-5", group: "무결성", title: "미승인 노드 키 서명(R03) → 차단·ext-ai 자동 정지", expect: "BLOCK · D-FNO · ext-ai 정지(재개는 2인 승인)", cmds: &[&["sdpn", "reset"], &["attack", "R03"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: Some("I-5 는 ext-ai 를 자동 정지시킵니다(재개는 control 재개 화면에서 2인 승인). 진행할까요?") },
+    // DeepProve 사후 표본 감사: 판정은 바꾸지 않는다. 증명·검증은 팀 PC(audit pull → 팀 PC → audit push)
+    StepDef { id: "D-1", group: "사후 감사", title: "사후 표본 감사 상태", expect: "gw 감사 묶음·결과 건수, 이 PC 의 to-teampc·from-teampc 건수", cmds: &[&["audit", "status"]], finally: &[], gate: Gate::None, confirm: None },
+    StepDef { id: "D-2", group: "사후 감사", title: "표본 강제 켜고 O 질문 → 표본 선정 관측", expect: "core 다시 띄움 · PASS · 관측 사후 표본(표본 또는 대상 아님+사유)", cmds: &[&["audit", "force", "on"], &["sdpn", "ask", "O", "term1"], &["audit", "status"]], finally: &[&["audit", "force", "off"]], gate: Gate::None, confirm: Some("D-2 는 core 를 두 번 다시 띄웁니다(표본 강제 켬 → 끔). 진행할까요?") },
+    StepDef { id: "D-3", group: "사후 감사", title: "표본 묶음 가져오기(→ 팀 PC 로 옮길 것)", expect: "to-teampc 에 smp-*.bundle.age", cmds: &[&["audit", "pull"]], finally: &[], gate: Gate::None, confirm: None },
+    StepDef { id: "D-4", group: "사후 감사", title: "팀 PC 결과 넣기 → 결과 반입", expect: "from-teampc 결과를 gw 로 · 관측 사후 증명 결과(A-OK 등)", cmds: &[&["audit", "push"], &["audit", "status"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "E-10", group: "마무리", title: "실험 다시 하기(초기화)", expect: "요청 0, 단말 목록 빔", cmds: &[&["attack", "off"], &["sdpn", "reset"], &["sdpn", "status"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "R-1", group: "마무리", title: "서비스 끄기(VM 은 켜 둠)", expect: "attack off, down 종료 코드 0", cmds: &[&["attack", "off"], &["down"]], finally: &[], gate: Gate::None, confirm: Some("다섯 VM 의 서비스를 내립니다. 진행할까요?") },
     // 보조(큐시트 밖): 관리자 토큰 준비·클립보드(값은 찍지 않음)·상태 보기
@@ -758,7 +769,22 @@ fn slim_state(snap: &Value) -> Value {
             "applied_profile": guard.get("applied_profile"), "synced": guard.get("synced"),
         },
         "flow_collector": {"mode": fc.get("mode"), "flows_collected": fc.get("flows_collected"), "active_terminals": fc.get("active_terminals")},
+        // 응답 무결성 셈(실시간 층)과 DeepProve 사후 표본 감사 집계. 요청 참조값·표본 ID 는 원래 없다
+        "integrity": snap.get("integrity"),
+        "dp_audit": slim_dp_audit(snap.get("dp_audit")),
     })
+}
+
+fn slim_dp_audit(dp: Option<&Value>) -> Value {
+    let Some(d) = dp.filter(|d| d.is_object()) else { return Value::Null };
+    let mut out = serde_json::Map::new();
+    for k in ["available", "enabled", "force", "rate", "daily_cap", "export_ready", "registry_active", "tokenizer_ready", "registry",
+              "sampler", "excluded_by", "importer", "trust_mode", "simulated"] {
+        if let Some(v) = d.get(k) {
+            out.insert(k.to_string(), v.clone());
+        }
+    }
+    Value::Object(out)
 }
 
 fn process_snapshot(s: &Session, snap: &Value) {
@@ -1665,7 +1691,7 @@ mod tests {
 
     #[test]
     fn every_step_is_a_known_pc_tool_command() {
-        let known = ["up", "down", "status", "check", "sdpn", "attack", "token", "clip"];
+        let known = ["up", "down", "status", "check", "sdpn", "attack", "token", "clip", "audit"];
         let mut ids = HashSet::new();
         for s in STEPS {
             assert!(ids.insert(s.id), "중복 단계 {}", s.id);
@@ -1678,6 +1704,33 @@ mod tests {
             assert!(step_by_id(e).is_some(), "{e}");
         }
         assert!(step_by_id("E-3").unwrap().finally.iter().any(|c| c == &["attack", "off"]));
+        // 공격 훅을 켜는 단계는 끝나면 반드시 끈다. 표본 강제도 켠 채로 두지 않는다
+        for s in STEPS {
+            if s.cmds.iter().any(|c| c[0] == "attack" && c.len() == 2 && c[1] != "off" && c[1] != "status") {
+                assert!(s.finally.iter().any(|c| c == &["attack", "off"]), "{} 은 attack off 로 끝나야 한다", s.id);
+            }
+            if s.cmds.iter().any(|c| c == &["audit", "force", "on"]) {
+                assert!(s.finally.iter().any(|c| c == &["audit", "force", "off"]), "{}", s.id);
+            }
+        }
+        for e in ["I-1", "I-2", "I-3", "I-4", "D-1", "D-4"] {
+            assert!(step_by_id(e).is_some(), "{e}");
+        }
+    }
+
+    #[test]
+    fn slim_state_keeps_integrity_counts_and_audit_summary_only() {
+        let snap = json!({
+            "enabled": true, "kpis": {"total": 2},
+            "integrity": {"counts": {"checked": 2, "evidence_ok": 1, "evidence_fail": 1}, "dp": {"sampled": 1, "results": {"A-OK": 1}}},
+            "dp_audit": {"available": true, "enabled": true, "rate": 0.05, "registry_active": 0, "registry": [{"dp_reg_id": "dp-gpt2", "active": false}],
+                         "excluded_by": {"not_registered": 3}, "errors": 2, "extra": "버림"},
+        });
+        let st = slim_state(&snap);
+        assert_eq!(st["integrity"]["counts"]["evidence_fail"], 1);
+        assert_eq!(st["dp_audit"]["excluded_by"]["not_registered"], 3);
+        assert!(st["dp_audit"].get("extra").is_none() && st["dp_audit"].get("errors").is_none());
+        assert!(slim_state(&json!({"enabled": true}))["dp_audit"].is_null());
     }
 
     #[test]

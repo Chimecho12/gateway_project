@@ -54,6 +54,22 @@ class AuditService:
         self.samples = samples
         self.exporter = exporter
         self.errors = 0
+        self._listeners: list = []
+        self.importer.notify = self._notify
+
+    # 관제 알림 ---------------------------------------------------------------------------------------------------------
+    def subscribe(self, fn) -> None:
+        """fn(kind, data): 표본 선정(sample)·내보냄(exported)·결과 첨부(result)·결과 거부(rejected)를 듣는다.
+        data 에는 요청 참조값·표본 ID 가 있다. 인증 없는 관제로 넘길 때는 받는 쪽이 버린다(SdpnState.audit_event)."""
+        self._listeners.append(fn)
+
+    def _notify(self, kind: str, data: dict) -> None:
+        for fn in list(self._listeners):
+            try:
+                fn(kind, dict(data))
+            except Exception as exc:  # 관제 알림 실패는 감사·판정을 바꾸지 않는다
+                key = f"error:notify:{type(exc).__name__}"
+                self.sampler.why[key] = self.sampler.why.get(key, 0) + 1
 
     @classmethod
     def build(cls, state: Path, audit_dir: Path | None, ledger, node_keys: dict[str, VerifyKey], env: dict | None = None,
@@ -88,12 +104,28 @@ class AuditService:
         if material is None:
             return None
         try:
-            return self.sampler.consider(material)
+            detail = self.sampler.consider_detail(material)
         except Exception as exc:  # 감사 실패는 실시간 판정을 바꾸지 않는다
             self.errors += 1
             self.sampler.why[f"error:{type(exc).__name__}"] = self.sampler.why.get(f"error:{type(exc).__name__}", 0) + 1
             log.warning("표본 처리 실패(%s)", type(exc).__name__)
-            return None
+            detail = {"outcome": "error"}
+        self._notify("sample", {**detail, "request_ref": material.request_ref, "dest_id": material.dest_id})
+        if detail.get("exported"):
+            self._notify("exported", {"sample_id": detail["sample_id"], "request_ref": material.request_ref, "dest_id": material.dest_id,
+                                      "dp_reg_id": detail.get("dp_reg_id")})
+        return detail.get("sample_id")
+
+    def summary(self) -> dict:
+        """관제(SDPN 스냅숏)용 요약: 설정·준비 상태·셈만. 요청 참조값·표본 ID·사유별 오류 이름은 없다."""
+        st = self.stats()
+        excluded = {k.split(":", 1)[1]: v for k, v in st["why"].items() if k.startswith("excluded:")}
+        return {"available": True, "enabled": st["enabled"], "force": st["force"], "rate": st["rate"], "daily_cap": st["daily_cap"],
+                "export_ready": st["export_ready"], "registry_active": st["registry_active"], "tokenizer_ready": st["tokenizer_ready"],
+                "registry": [{"dp_reg_id": e.dp_reg_id, "model_id": e.model_id, "active": e.active} for e in self.registry.entries.values()],
+                "sampler": {k: st["sampler"].get(k, 0) for k in ("seen", "selected", "sampled", "excluded", "capped", "exported", "bind_failed")},
+                "excluded_by": excluded, "importer": {k: st["importer"].get(k, 0) for k in ("attached", "rejected", "expired")},
+                "trust_mode": "L", "errors": st["errors"]}
 
     def _failed(self, where: str, exc: Exception) -> None:
         self.errors += 1
@@ -116,6 +148,8 @@ class AuditService:
             try:
                 if self.samples.exists(sid) and self.sampler.export(sid):
                     out["exported"] += 1
+                    self._notify("exported", {"sample_id": sid, "request_ref": st.get("request_ref"), "dest_id": st.get("dest_id"),
+                                              "dp_reg_id": st.get("dp_reg_id")})
             except Exception as exc:
                 self._failed("export", exc)
         try:
