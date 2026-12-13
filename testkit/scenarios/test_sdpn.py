@@ -188,3 +188,56 @@ def test_control_sdpn_gov_requires_oidc_admin_and_serves_assets(tmp_path, monkey
     assert client.get("/sdpn/assets/topology-backdrop.jpg").status_code == 200
     assert client.get("/sdpn/api/auth-info", headers={"Authorization": f"Bearer {admin_tok}"}).json()["authenticated"] is True
     assert client.get("/sdpn/api/system-health").status_code == 200
+
+
+def test_standalone_test_mode_runtime_and_http():
+    """Docker 없이 다른 PC 에서도 동작하는 독립 테스트 모드(ML·NetFlow·n2sf_guard·2인 OIDC·HTTP) 검증."""
+    import threading
+    import httpx
+    from backend.common import http as safe_http
+    from lab.tools import test_mode
+
+    srv, rt = test_mode.create_server("127.0.0.1", 0, seed=True)
+    port = srv.server_address[1]
+    base = f"http://127.0.0.1:{port}"
+    th = threading.Thread(target=srv.serve_forever, daemon=True)
+    th.start()
+    try:
+        with httpx.Client(timeout=5.0) as cl:
+            # 1) 통합 콘솔 HTML & 업무 단말 시뮬레이터 & 초기 기준선 스냅샷 확인
+            assert safe_http.request(cl, "GET", f"{base}/sdpn/").status_code == 200
+            assert safe_http.request(cl, "GET", f"{base}/termui/").status_code == 200
+            snap0 = safe_http.request(cl, "GET", f"{base}/sdpn/api/snapshot?since=0").json()
+            assert snap0["enabled"] is True and snap0["test_mode"] is True
+            assert snap0["model_kind"] == "ml-logreg-l2-v1.0"
+            assert snap0["flow_collector"]["flows_collected"] >= 1
+
+            # 2) 7단계 공격·방어 흐름 실행 -> 격리 및 n2sf_guard isolate(TP-ISO-1) 확인
+            for step in ("sint", "rthr", "rst", "brsk", "brsk", "qrn"):
+                r = safe_http.request(cl, "POST", f"{base}/test/step", json={"step": step})
+                assert r.status_code == 200
+            snap_q = safe_http.request(cl, "GET", f"{base}/sdpn/api/snapshot?since=0").json()
+            assert len(snap_q["governance"]["quarantined"]) == 1
+            assert snap_q["governance"]["n2sf_guard"]["wanted_profile"] == "isolate"
+            assert snap_q["decisions"][-1]["calculation_after"]["combined_model"]["terms"]
+
+            # 3) OIDC 2인 승인 검증: Admin A 요청 -> Admin A 자가 승인 거부(403) -> Admin B 승인(200) -> base 복구
+            toks = safe_http.request(cl, "GET", f"{base}/sdpn/api/demo-tokens").json()["tokens"]
+            h_a = {"Authorization": f"Bearer {toks['admin-author']}"}
+            h_b = {"Authorization": f"Bearer {toks['admin']}"}
+            q_tid = snap_q["governance"]["quarantined"][0]["terminal"]
+            assert safe_http.request(cl, "POST", f"{base}/sdpn/api/gov", headers=h_a, json={"action": "request_resume", "terminal": q_tid}).status_code == 200
+            assert safe_http.request(cl, "POST", f"{base}/sdpn/api/gov", headers=h_a, json={"action": "approve_resume", "terminal": q_tid}).status_code == 403
+            assert safe_http.request(cl, "POST", f"{base}/sdpn/api/gov", headers=h_b, json={"action": "approve_resume", "terminal": q_tid}).status_code == 200
+            snap_ok = safe_http.request(cl, "GET", f"{base}/sdpn/api/snapshot?since=0").json()
+            assert snap_ok["governance"]["quarantined"] == []
+            assert snap_ok["governance"]["n2sf_guard"]["wanted_profile"] == "base"
+
+            # 4) 게이트웨이 통합 Admin API & 헬스 정상 응답
+            assert safe_http.request(cl, "GET", f"{base}/admin/policy", headers=h_b).status_code == 200
+            assert safe_http.request(cl, "GET", f"{base}/sdpn/api/system-health").json()["test_mode"] is True
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        rt.close()
+

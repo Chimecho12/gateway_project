@@ -15,11 +15,13 @@
         "width": 1480,
         "height": 940,
         "minWidth": 1024,
-        "minHeight": 700
+        "minHeight": 700,
+        "decorations": false,
+        "shadow": true
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:8087; object-src 'none'; base-uri 'none'; frame-src http://127.0.0.1:8087 http://127.0.0.1:8090"
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src ipc: http://ipc.localhost http://127.0.0.1:8087 http://127.0.0.1:18087 http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-src http://127.0.0.1:8087 http://127.0.0.1:8090 http://127.0.0.1:18087 http://127.0.0.1:*"
     }
   },
   "bundle": {

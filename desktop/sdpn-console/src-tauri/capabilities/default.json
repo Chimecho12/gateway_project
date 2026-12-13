@@ -3,5 +3,12 @@
   "identifier": "launcher",
   "description": "환경 점검 창만 앱 명령·이벤트를 쓴다. 관제 대시보드 창(원격 127.0.0.1)은 IPC 권한이 없다.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:window:allow-start-dragging",
+    "core:window:allow-minimize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-close",
+    "core:window:allow-is-maximized"
+  ]
 }

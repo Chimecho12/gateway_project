@@ -4,6 +4,8 @@
 // 앱은 게이트웨이 판정에 관여하지 않는다(점검·구동·창 열기만). 토큰·비밀번호 값은 읽거나 출력하지 않는다.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod test_mode;
+
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
@@ -530,6 +532,57 @@ fn login_hint(app: AppHandle) -> Option<String> {
     find_repo(&app).map(|r| r.join(r".run\hybrid\state\iam\keycloak.env").display().to_string())
 }
 
+#[tauri::command]
+fn win_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if window.is_maximized().unwrap_or(false) {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn win_is_maximized(window: tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+fn win_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn start_test_mode() -> Result<serde_json::Value, String> {
+    test_mode::start()
+}
+
+#[tauri::command]
+fn stop_test_mode() -> serde_json::Value {
+    test_mode::stop()
+}
+
+#[tauri::command]
+fn get_test_mode() -> serde_json::Value {
+    test_mode::status()
+}
+
+#[tauri::command]
+fn run_test_scenario(app: AppHandle) -> Result<(), String> {
+    test_mode::run_scenario(app)
+}
+
+#[tauri::command]
+fn run_test_step(step: String) -> Result<serde_json::Value, String> {
+    test_mode::run_step(&step)
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -539,7 +592,16 @@ fn main() {
             run_task,
             open_dashboard,
             open_terminal_ui,
-            login_hint
+            login_hint,
+            win_minimize,
+            win_toggle_maximize,
+            win_is_maximized,
+            win_close,
+            start_test_mode,
+            stop_test_mode,
+            get_test_mode,
+            run_test_scenario,
+            run_test_step
         ])
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못함");
