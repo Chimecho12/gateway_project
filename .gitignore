@@ -33,3 +33,7 @@ bench-llm*
 dp-outbox/
 dp-inbox/
 dp-samples/
+
+# 관제 데스크톱 앱 빌드 결과
+desktop/sdpn-console/src-tauri/target/
+desktop/sdpn-console/src-tauri/gen/

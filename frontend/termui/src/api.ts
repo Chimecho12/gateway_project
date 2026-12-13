@@ -69,6 +69,18 @@ export interface Answer {
   evidence_check: string | null;
   label: ResponseLabel | null;
   template: string | null;
+  sdpn?: SdpnView | null;
+  routed_dest?: string | null;
+}
+
+// SDPN 하이브리드 라우팅 결정(등급 + 단말 신뢰도 → 외부·내부·Restrict·격리). 원문 없음
+export interface SdpnView {
+  decision: string;
+  reason_ko: string;
+  route: "ext" | "int" | null;
+  code: string | null;
+  trust: number | null;
+  level: "high" | "mid" | "low" | null;
 }
 
 export interface Question {

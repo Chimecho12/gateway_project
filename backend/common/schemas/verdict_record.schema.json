@@ -80,7 +80,9 @@
         "dlp": {"type": "object"},
         "import": {"type": "object"},
         "error": {"type": "string"},
-        "reason": {"type": "string"}
+        "reason": {"type": "string"},
+        "sdpn": {"type": "object", "description": "SDPN 동적 할당(등급·단말 신뢰도·결정·사유 코드, 원문 없음)"},
+        "response_threat": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["rule_id", "category"], "properties": {"rule_id": {"type": "string"}, "category": {"type": "string"}}}}
       }
     },
     "ref_kid": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,32}$", "description": "request_ref·user_ref·terminal_ref 를 만든 기관 HMAC 키 ID(GOV-PRV-01). 키를 바꾼 뒤에는 이 키 ID 의 옛 키로 대조한다"},

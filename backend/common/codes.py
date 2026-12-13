@@ -84,6 +84,13 @@ CODES: dict[str, CodeInfo] = {
         _c("N-OK", "실습", "PASS", "노드 사전 확인 통과", "-", "-", False),
         _c("T-NET", "실습", "BLOCK", "중계 구간 연결 실패 또는 응답 없음", CONTROL_TBD, "가용성", False),
         _c("R-LIM", "실습", "BLOCK", "응답 형식·크기 위반(반입 거부)", CONTROL_TBD, "CDS 반입 흐름 검증", False),
+        # SDPN 하이브리드 라우팅(중간평가 설계: 등급 + 단말 신뢰도 → 외부·내부·Restrict·격리, 부록 6 미수록)
+        _c("S-INT", "SDPN", "RECORD", "S 등급 질의를 내부 AI(int-ai)로 배정(외부 요청을 내부로)", CONTROL_TBD, "SDPN 동적 할당: S + TS≥θ1", False),
+        _c("S-RST", "SDPN", "RECORD", "Restrict: 신뢰도 θ1 미만 또는 외부 정지로 내부 AI 로 전환·집중 감시", CONTROL_TBD, "SDPN 동적 할당: θ2≤TS<θ1", False),
+        _c("S-QRN", "SDPN", "BLOCK", "격리: 신뢰도 θ2 미만 + 위험 행위 확인, 단말의 AI 경로 전부 차단(두 관리자 승인으로 해제)", CONTROL_TBD,
+           "SDPN 동적 할당: TS<θ2 ∧ q(u)=1", False),
+        _c("R-THR", "반입", "BLOCK", "외부 응답에서 위협 행위 탐지(지시 주입·악성 명령·자격 증명 요구·외부 전송 유도)", CONTROL_TBD,
+           "반입 내용 검사, 같은 단말 신뢰도에 반영", False),
     ]
 }
 

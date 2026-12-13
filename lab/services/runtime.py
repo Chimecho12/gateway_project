@@ -34,6 +34,7 @@ from backend.gateway.core.pipeline import GatewayPipeline
 from backend.gateway.core.policy_store import PolicyStore
 from backend.gateway.core.posture import RegistryPosture
 from backend.gateway.core.records import RECHECK_SECONDS, VerdictStore
+from backend.gateway.sdpn import SdpnState
 from lab import config
 from lab.store import load_ring, load_signing_key, read_json
 
@@ -180,6 +181,7 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None,
                                     terminal_policy=terminal_policy_watcher(state)),
             device_required=config.DEVICE_MTLS,
+            sdpn=SdpnState(Path(config.RUNTIME_DIR) / "sdpn-state.json" if config.RUNTIME_DIR else None) if config.SDPN_ENABLED else None,
         )
         devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None
         audit = AuditService.build(state, audit_dir if audit_dir is not None else config.AUDIT_DIR, store, pipeline.importer.node_keys)

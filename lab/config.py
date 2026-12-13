@@ -93,6 +93,8 @@ TOKEN_FILE = os.environ.get("N2SF_TOKEN_FILE", "")  # {역할: 토큰} JSON 파�
 # 재전송 장부(텔레메트리 서명, 반입·노드 nonce, core→egress 봉투, control 위임)를 두는 쓰기 폴더(R2-L1).
 # 비우면 재시작 울타리: 기동 전에 발급·전송한 값은 받지 않는다.
 RUNTIME_DIR = os.environ.get("N2SF_RUNTIME_DIR", "")
+# SDPN 하이브리드 라우팅(등급 + 단말 신뢰도 → 외부·내부·Restrict·격리). 0 이면 예전처럼 요청한 목적지만 쓴다
+SDPN_ENABLED = os.environ.get("N2SF_SDPN", "1") != "0"
 
 
 def policy_status_path(fallback_state: Path | None) -> Path | None:

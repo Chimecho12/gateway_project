@@ -55,8 +55,10 @@ from .policy_store import PolicyStore
 from .posture import ALLOWED, UNKNOWN, PostureSource, UnknownPosture, posture_hash
 from .records import VerdictStore
 from .statement import build_statement, notices, statement_digest
+from ..sdpn import SdpnState, scan_response
 
-STAGES = ("auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record")
+INTERNAL_MODEL = "int-ai"  # SDPN 이 내부로 전환할 때 쓰는 요청 모델 이름(정책 int-ai 목적지의 request_models)
+STAGES =("auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record")
 PATH_MODES = ("plain", "ohttp-only", "ohttp")  # ① 평문 중계, ② OHTTP 단독(실험), ③ OHTTP + 게이트웨이(기본)
 DEFAULT_PATH = "ohttp"
 MAX_RESPONSE_CHARS = 20000
@@ -206,7 +208,9 @@ class GatewayPipeline:
         block_on_coverage_mismatch: bool = True,
         inbound_scan: InboundScanSlot | None = None,
         device_required: bool = False,
+        sdpn: SdpnState | None = None,
     ) -> None:
+        self.sdpn = sdpn  # SDPN 하이브리드 라우팅(None 이면 예전처럼 요청한 목적지만)
         self.catalog = catalog
         self.registry = registry
         self.sessions = sessions
@@ -303,6 +307,9 @@ class GatewayPipeline:
 
         # 3 형식
         run.start("format")
+        if self.sdpn is not None and self.sdpn.is_quarantined(ctx.terminal_ref):  # SDPN 격리 단말: 본문을 보지 않고 모든 AI 경로 차단
+            return self._stop(run, ctx, "block", ["S-QRN"], "SDPN 격리 단말(두 관리자 승인 전까지 AI 경로 없음)",
+                              policy_version=policy_now.policy_version)
         path_mode = meta.transport or DEFAULT_PATH
         if path_mode not in PATH_MODES:
             return self._stop(run, ctx, "block", ["B-SCH"], "경로 헤더 값 오류", audit={"reason": "경로 헤더 값 오류"})
@@ -335,49 +342,56 @@ class GatewayPipeline:
                 return self._stop(run, ctx, "block", ["D-COV"], audit=audit)
             outbound = {"model": req.model, "messages": rendered, **req.params}
         dest, policy, refuse = self.policy.resolve(req.model)
+        requested_dest, ext_down = dest, False
+        if refuse and self.sdpn is not None and dest is not None and dest.via_ohttp:
+            # 외부 목적지가 정지(PC02 등)면 SDPN 이 내부 AI 로 업무를 잇는다(Restrict, S-RST). 내부도 못 쓰면 그대로 B-APV
+            alt, _, alt_refuse = self.policy.resolve(INTERNAL_MODEL)
+            if alt is not None and not alt_refuse:
+                dest, refuse, ext_down = alt, None, True
+                if outbound is not None:
+                    outbound["model"] = INTERNAL_MODEL
         audit["destination"] = dest.dest_id if dest else None
         if refuse:
             return self._stop(run, ctx, "block", [refuse], "승인 목록 밖 또는 정지된 목적지", audit=audit, destination=dest, policy_version=policy.policy_version)
         assert dest is not None
         run.done("pass")
 
-        # 4 내용 판정(dlp-svc)
+        # 4 내용 판정(dlp-svc) + SDPN 동적 할당(N2SF 등급 + 단말 신뢰도 → 외부·내부·Restrict·격리)
         run.start("dlp")
-        dlp_request = {
-            "contract_version": DLP_CONTRACT,
-            "request_ref": ctx.request_ref,
-            "scope_version": policy.scope_version,
-            "destination": {"dest_id": dest.dest_id, "grade_ceiling": str(dest.grade_ceiling)},
-            "session_floor": str(reading.session_floor),
-            "claimed_grade": manifest["claimed_grade"],
-            "components": [c.to_dlp() for c in reading.components],
-        }
-        before = hash_obj(outbound) if outbound is not None else None  # 본문 해시 대조(FR-CHK-04)
-        common: dict = {"destination": dest, "policy_version": policy.policy_version, "scope_version": policy.scope_version, "path_mode": path_mode}
-        try:
-            dlp = self.dlp.judge(dlp_request)
-        except DlpUnavailable as exc:
-            audit["dlp"] = {"error": exc.reason}
-            return self._stop(run, ctx, "error", ["B-ERR"], f"dlp-svc {exc.reason}", audit=audit, **common)
-        after = hash_obj(outbound) if outbound is not None else None
-        try:
-            dlp_codes = map_dlp(dlp["verdict"], dlp["reasons"], [c["flags"] for c in dlp["components"]])
-        except ValueError:
-            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 응답이 사전과 맞지 않음", audit=audit, **common)
-        if before != after or (dlp["verdict"] == "PASS" and outbound is None):
-            return self._stop(run, ctx, "error", ["B-ERR"], "본문 해시 불일치 또는 미확보 구성요소 통과", audit=audit, **common)
-        statement = build_statement(reading, dlp)
-        self._audit_dlp(audit, dlp, statement)
-        aggregate = Grade.parse(dlp["aggregate_grade"])
-        if aggregate < reading.session_floor:  # dlp-svc 요청 등급은 세션 하한을 포함해야 한다(R1). 어긋나면 계산하지 않고 막는다
-            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 요청 등급이 세션 하한보다 낮음", audit=audit, **common)
-        if dlp["verdict"] == "PASS" and aggregate > dest.grade_ceiling:  # 모순 응답(R2-M3): 등급은 계산하지 않고 정책 상한과 비교만
-            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 모순 응답: PASS 인데 요청 등급이 목적지 상한 초과", audit=audit, **common)
-        common.update(aggregate_grade=aggregate, statement=statement, defaults_used=list(dlp["defaults_used"]), audit=audit)
+        got = self._judge(run, ctx, policy, dest, reading, manifest, outbound, audit, path_mode)
+        if isinstance(got, Decision):
+            return got
+        dlp, dlp_codes, statement, aggregate, common = got
+        sdpn_codes: list[str] = []
+        sdpn_note = None
+        if self.sdpn is not None and ctx.terminal_ref:
+            int_dest, _, int_refuse = self.policy.resolve(INTERNAL_MODEL)
+            int_ok = int_dest is not None and not int_refuse
+            plan = self.sdpn.plan(ctx.terminal_ref, request_ref=ctx.request_ref, grade=str(aggregate),
+                                  requested="ext" if (requested_dest is not None and requested_dest.via_ohttp) else "int",
+                                  dlp_verdict=dlp["verdict"], dlp_reasons=list(dlp["reasons"]), ext_available=not ext_down, int_available=int_ok)
+            audit["sdpn"] = plan.view()
+            sdpn_note = f"SDPN {plan.decision}: {audit['sdpn']['reason_ko']} (TS {plan.trust:.2f})"
+            if plan.decision == "QUARANTINE":
+                return self._stop(run, ctx, "block", ["S-QRN"], sdpn_note, **common)
+            if plan.route == "int" and dest.via_ohttp and int_ok:  # 외부 요청을 내부 AI 로(S-INT·S-RST): 내부 목적지 기준으로 다시 판정
+                assert int_dest is not None
+                dest = int_dest
+                audit["destination"] = dest.dest_id
+                if outbound is not None:
+                    outbound["model"] = INTERNAL_MODEL
+                got = self._judge(run, ctx, policy, dest, reading, manifest, outbound, audit, path_mode)
+                if isinstance(got, Decision):
+                    return got
+                dlp, dlp_codes, statement, aggregate, common = got
+            if plan.code in ("S-INT", "S-RST"):
+                sdpn_codes = [plan.code]
         if dlp["verdict"] != "PASS":
             shown = [] if "UNLABELED" in dlp["reasons"] else notices(statement, only_above=dest.grade_ceiling)
-            return self._stop(run, ctx, dlp["verdict"].lower(), dlp_codes, ",".join(dlp["reasons"]), notices=shown, **common)
-        run.done("pass", dlp_codes)
+            return self._stop(run, ctx, dlp["verdict"].lower(), dlp_codes, ",".join(dlp["reasons"]) + (f"; {sdpn_note}" if sdpn_note else ""),
+                              notices=shown, **common)
+        dlp_codes = dlp_codes + sdpn_codes
+        run.done("pass", dlp_codes, sdpn_note)
         codes = list(dlp_codes)
 
         # 5 확인서
@@ -447,6 +461,43 @@ class GatewayPipeline:
         run.done("pass", note="; ".join(notes) or None)
         return Decision("PASS", codes + ["PASS"], outbound_body=outbound, certificate=issued, stages=run.fill(), ctx=ctx,
                         experimental=dest.via_ohttp and (path_mode == "plain" or profile == "current"), cert_profile=profile, **common)
+
+    def _judge(self, run: _Run, ctx: RequestContext, policy, dest: Destination, reading: Reading, manifest: dict,
+               outbound: dict | None, audit: dict, path_mode: str):
+        """dlp-svc 한 번(목적지 기준). 실패면 Decision(차단), 아니면 (dlp, 코드, 진술, 등급, common). PASS 가 아니어도 돌려준다
+        (SDPN 이 등급 상한 초과만인 S 를 내부로 다시 판정할 수 있게. 막는 결정은 호출자가 한다)."""
+        dlp_request = {
+            "contract_version": DLP_CONTRACT,
+            "request_ref": ctx.request_ref,
+            "scope_version": policy.scope_version,
+            "destination": {"dest_id": dest.dest_id, "grade_ceiling": str(dest.grade_ceiling)},
+            "session_floor": str(reading.session_floor),
+            "claimed_grade": manifest["claimed_grade"],
+            "components": [c.to_dlp() for c in reading.components],
+        }
+        before = hash_obj(outbound) if outbound is not None else None  # 본문 해시 대조(FR-CHK-04)
+        common: dict = {"destination": dest, "policy_version": policy.policy_version, "scope_version": policy.scope_version, "path_mode": path_mode}
+        try:
+            dlp = self.dlp.judge(dlp_request)
+        except DlpUnavailable as exc:
+            audit["dlp"] = {"error": exc.reason}
+            return self._stop(run, ctx, "error", ["B-ERR"], f"dlp-svc {exc.reason}", audit=audit, **common)
+        after = hash_obj(outbound) if outbound is not None else None
+        try:
+            dlp_codes = map_dlp(dlp["verdict"], dlp["reasons"], [c["flags"] for c in dlp["components"]])
+        except ValueError:
+            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 응답이 사전과 맞지 않음", audit=audit, **common)
+        if before != after or (dlp["verdict"] == "PASS" and outbound is None):
+            return self._stop(run, ctx, "error", ["B-ERR"], "본문 해시 불일치 또는 미확보 구성요소 통과", audit=audit, **common)
+        statement = build_statement(reading, dlp)
+        self._audit_dlp(audit, dlp, statement)
+        aggregate = Grade.parse(dlp["aggregate_grade"])
+        if aggregate < reading.session_floor:  # dlp-svc 요청 등급은 세션 하한을 포함해야 한다(R1). 어긋나면 계산하지 않고 막는다
+            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 요청 등급이 세션 하한보다 낮음", audit=audit, **common)
+        if dlp["verdict"] == "PASS" and aggregate > dest.grade_ceiling:  # 모순 응답(R2-M3): 등급은 계산하지 않고 정책 상한과 비교만
+            return self._stop(run, ctx, "error", ["B-ERR"], "dlp 모순 응답: PASS 인데 요청 등급이 목적지 상한 초과", audit=audit, **common)
+        common.update(aggregate_grade=aggregate, statement=statement, defaults_used=list(dlp["defaults_used"]), audit=audit)
+        return dlp, dlp_codes, statement, aggregate, common
 
     @staticmethod
     def _current_certificate_refusal(roles, policy_allows: bool, path_mode: str) -> str | None:
@@ -563,7 +614,15 @@ class GatewayPipeline:
                     except (KeyError, IndexError, TypeError):
                         text = None
                     note = None
-                    if issued is None:
+                    if isinstance(text, str):
+                        decision.audit["resp_bytes"] = len(text.encode("utf-8"))
+                    # 외부 응답 내용 위협(R-THR): 증거 대조를 통과했어도 공격 행위가 섞였으면 전달하지 않고 단말 신뢰도에 반영
+                    threats = scan_response(text) if (self.sdpn is not None and dest.via_ohttp and isinstance(text, str)) else []
+                    if threats:
+                        codes = ["R-THR"]
+                        decision.audit["response_threat"] = threats
+                        note = "외부 응답 위협 탐지: " + ", ".join(sorted({t["rule_id"] for t in threats}))
+                    elif issued is None:
                         if not isinstance(text, str) or len(text) > MAX_RESPONSE_CHARS:
                             codes = ["R-LIM"]
                         note = "실험 경로: 응답 원장 미기록"
@@ -603,6 +662,14 @@ class GatewayPipeline:
         record["stages"].append(StageResult("record", "pass", [], (time.perf_counter() - t) * 1000).record())
         self.store.append(record)
         self._emit(decision, record, resp_kind, relay_id)
+        if self.sdpn is not None:  # 결과(반입 실패·응답 위협 포함)를 같은 단말 신뢰도에 쌓는다
+            try:
+                self.sdpn.observe(record["terminal_ref"], request_ref=record["request_ref"], plan=decision.audit.get("sdpn"), action=action,
+                                  codes=list(codes), grade=record["aggregate_grade"], dest_id=record["dest_id"], path_mode=record["path_mode"],
+                                  req_bytes=len(canonical_json(decision.outbound_body)) if decision.outbound_body else 0,
+                                  resp_bytes=int(decision.audit.get("resp_bytes") or 0), threats=decision.audit.get("response_threat"))
+            except Exception:  # 관측 실패는 판정을 바꾸지 않는다
+                pass
         return record
 
     def _inbound_scan(self, request_ref: str | None, text: object) -> dict:
@@ -623,7 +690,8 @@ class GatewayPipeline:
     def build_record(self, decision: Decision, action: str, codes: list[str], stages: list[StageResult], evidence_hash: str | None = None) -> dict:
         ctx = decision.ctx
         label = decision.response_label if action == "PASS" else None
-        detail_keys = ("manifest_hash", "session_floor", "components", "label_mismatches", "upgrades", "unresolved", "coverage", "evidence", "dlp", "import", "error", "reason")
+        detail_keys = ("manifest_hash", "session_floor", "components", "label_mismatches", "upgrades", "unresolved", "coverage", "evidence", "dlp", "import", "error",
+                       "reason", "sdpn", "response_threat")
         return {
             "record_version": RECORD_VERSION,
             "ts": round(time.time(), 3),

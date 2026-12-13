@@ -33,6 +33,9 @@ def main() -> None:
     print(f"코드 : {', '.join(reply.codes)}")
     for e in reply.explain:
         print(f"  {e['code']}: {e['meaning']}")
+    if reply.sdpn:  # SDPN 하이브리드 배정(등급·단말 신뢰도)
+        s = reply.sdpn
+        print(f"SDPN : {s.get('decision')} · 처리 목적지 {reply.routed_dest or s.get('route') or '-'} · 단말 신뢰도 {s.get('trust')}")
     for n in reply.notices:
         print(f"근거 : {n}")
     if reply.content:

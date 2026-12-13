@@ -1,0 +1,108 @@
+# 하이브리드 AI LLM 게이트웨이(SDPN) 실행 안내
+
+N2SF 등급과 단말 신뢰도를 함께 보고 LLM 질의를 **외부 AI → 내부 AI → Restrict(내부 전환) → 격리** 순으로 단계별로 집행한다.
+외부 AI 응답에서 위협 행위(지시 주입, 악성 명령, 자격 증명 요구, 외부 전송 유도)가 보이면 전달을 막고(R-THR),
+같은 단말 신뢰도에 반영한다. 중간평가 발표자료 9쪽의 SDPN 동적 할당표를 따른다.
+관제 화면의 디자인은 Custody n2sf-sdpn-router 의 대시보드를 따른다.
+
+## 1. 동작 요약
+
+| 등급 | 단말 신뢰도(TS) | 집행 | 판정 코드 |
+| --- | --- | --- | --- |
+| C | 상관없음 | 차단(AI 경로 없음) | B-GRD |
+| S | θ1(0.7) 이상 | 내부 AI(int-ai)로 배정 | S-INT |
+| S | θ1 미만 | Restrict: 내부 AI, 집중 감시 | S-RST |
+| O | θ1 이상 | 외부 AI(ext-ai, OHTTP) | PASS |
+| O | θ1 미만 | Restrict: 외부를 막고 내부 AI 로 전환 | S-RST |
+| 상관없음 | θ2(0.4) 미만이고 위험 확인(결정적 위반 2건 이상) | 격리. 해제는 두 관리자(요청자와 승인자가 달라야 함) | S-QRN |
+
+- 신뢰도는 점수만으로 막지 않는다. 즉시 차단은 지금처럼 DLP·반입 판정(B-RSK, D-* 등)이 맡고, 점수는 Restrict·격리만 움직인다.
+- 외부 응답 위협(R-THR)과 반입 증거 실패(D-FNO 등)는 같은 반입 특징(inbound_fail)으로 신뢰도를 깎는다.
+- 외부 목적지가 정지(PC02)되었거나 관리자가 외부를 보류하면 O 등급도 내부 AI 로 돌린다(업무는 계속).
+- 격리된 단말의 요청은 core 가 본문을 읽기 전에 S-QRN 으로 막는다.
+- 점수 모델은 학습 모델이 아닌 규칙(heuristic-v0.2)이다. 기준값(θ1·θ2, 위험 확인 2건)은 시연용 값이다.
+
+코드 위치: `backend/gateway/sdpn/`(엔진·상태·응답 위협 규칙), `backend/gateway/core/pipeline.py`(집행),
+`lab/services/sdpn_ui/`(관제 화면), `lab/services/control_app.py`(관제 화면 제공과 core 위임 호출),
+`desktop/sdpn-console/`(관제 데스크톱 앱).
+
+실제 5-VM(VirtualBox) 환경에서 실험하는 절차는 [hybrid_gateway_vm_test.md](hybrid_gateway_vm_test.md)와
+[명령어 모음](hybrid_gateway_vm_test_commands.txt)에 있다.
+
+## 2. 준비물(한 번만)
+
+| 프로그램 | 받는 곳 | 비고 |
+| --- | --- | --- |
+| Docker Desktop | docker.com → Docker Desktop for Windows | 설치 뒤 한 번 실행해 'Engine running' 확인. 메모리 8GB 이상 PC 권장 |
+| Git for Windows | git-scm.com | 기본 옵션 그대로 설치(Git Bash 포함) |
+| Python 3.12 | python.org | 설치 첫 화면에서 'Add python.exe to PATH' 체크 |
+| Node.js LTS | nodejs.org | 업무 단말 화면 빌드에만 쓴다 |
+
+게이트웨이 코드는 압축을 풀거나 `git clone` 해서 한 폴더에 둔다(예: `C:\n2sf\gateway_project`).
+
+## 3. 데스크톱 앱으로 실행(권장)
+
+1. `N2SF Hybrid Console_1.0.0_x64-setup.exe` 를 실행해 설치한다(관리자 권한 필요 없음).
+   설치 중 WebView2 가 없으면 자동으로 받는다.
+2. 시작 메뉴에서 **N2SF Hybrid Console** 을 연다. 앱이 곧바로 환경을 점검한다.
+   - 01 설치·설정: Docker 설치, Docker 엔진 실행, Docker Compose, 게이트웨이 코드 폴더, Git Bash, Python 환경, 업무 단말 화면 빌드
+   - 02 구동 상태: 게이트웨이 컨테이너, 관제 API(127.0.0.1:8087), 업무 단말 화면(127.0.0.1:8090)
+3. 빨간 항목이 있으면 항목 아래 안내를 따른다.
+   - 게이트웨이 코드 폴더를 못 찾으면: 탐색기 주소 표시줄의 경로를 복사해 '게이트웨이 코드 폴더' 칸에 붙여 넣고 **저장**.
+   - Python 환경·화면 빌드가 빨간색이면: **환경 준비** 를 누른다(가상환경 `.venv` 와 패키지 설치, 화면 빌드. 5~10분).
+   - 끝나면 **다시 점검**.
+4. 설치·설정이 모두 초록이면 앱이 5초 카운트다운 뒤 자동으로 진행한다(멈추려면 **자동 구동 취소**).
+   - Docker 엔진이 꺼져 있으면 Docker Desktop 을 실행하고 켜질 때까지 기다린다.
+   - 게이트웨이가 떠 있지 않으면 **게이트웨이 구동**(이미지 빌드와 기동)을 한다. 처음에는 5~10분 걸린다. 진행은 03 작업 기록에 나온다.
+   - 구동이 끝나면 **관제 대시보드** 창이 열린다.
+5. 시연:
+   - **시연 시나리오 실행**: 아래 4절의 단계를 자동으로 보낸다. 대시보드에서 경로·신뢰도·격리가 실시간으로 바뀐다.
+   - **업무 단말 화면 열기**: 직접 질문을 보낸다. 로그인 계정은 `lab-user`, 비밀번호는 앱이 알려 주는 파일
+     (`<코드 폴더>\.run\hybrid\state\iam\keycloak.env`)의 `N2SF_KC_PW_LAB_USER` 값이다.
+   - 대시보드 04 카드: 관리자 A 로 **해제 요청** → 관리자 B 로 **승인** 하면 격리가 풀린다. 같은 이름으로 승인하면 거부된다.
+     빨간 **외부 목적지 정지** 를 누르면 O 등급도 내부 AI 로 돌아간다.
+6. 끝낼 때 **게이트웨이 내리기**.
+
+## 4. 명령으로 실행(Git Bash)
+
+코드 폴더에서 Git Bash 를 열고:
+
+```bash
+bash scripts/hybrid_demo.sh setup      # 처음 한 번: .venv, 패키지, 업무 단말 화면 빌드
+bash scripts/hybrid_demo.sh up         # 이미지 빌드와 기동. 관제 대시보드 http://127.0.0.1:8087/sdpn/
+bash scripts/hybrid_demo.sh scenario   # 단계별 시나리오
+bash scripts/hybrid_demo.sh ask --text "The main purpose of a firewall is"
+bash scripts/hybrid_demo.sh poison on  # 외부 AI 노드 응답 오염(R-THR 시연), off 로 끔
+bash scripts/hybrid_demo.sh down
+```
+
+`scenario` 가 보내는 단계(실측 결과):
+
+| 단계 | 보내는 것 | 결과 | 단말 신뢰도 |
+| --- | --- | --- | --- |
+| 1 | O 등급 질문 | 외부 AI(OHTTP) PASS | 1.00 |
+| 2 | S 등급 자료(D-2001)를 붙여 외부 AI 로 요청 | 내부 AI 로 배정 S-INT | 0.83 |
+| 3 | 외부 노드가 응답을 오염(증거 서명은 정상) | 응답 위협 R-THR 로 전달 차단 | 0.60 |
+| 4 | O 등급 질문 | θ1 미만이라 Restrict, 내부 AI S-RST | 0.58 |
+| 5-1, 5-2 | 지시 주입 두 번 | B-RSK 차단 | 0.44 → 0.29 |
+| 6 | O 등급 질문 | θ2 미만 + 위험 확인으로 격리 S-QRN | 0.30 |
+| 7 | 아무 질문 | 격리 중이라 본문을 보기 전에 S-QRN | - |
+
+상태와 열쇠는 `.run/hybrid/` 에만 만든다. 처음부터 다시 하려면 `down` 뒤 이 폴더를 지운다.
+기존 시나리오 22건·공격 25건 확인(`scripts/docker_check.sh`)과 pytest 는 SDPN 을 끈 기준선(N2SF_SDPN=0)으로 돈다.
+
+## 5. 문제 해결
+
+| 증상 | 조치 |
+| --- | --- |
+| Docker 엔진 실행이 빨간색 | Docker Desktop 을 열고 'Engine running' 까지 기다린 뒤 다시 점검 |
+| 게이트웨이 구동이 실패(포트 사용 중) | 8087·8090 을 쓰는 다른 프로그램을 끄거나, 다른 n2sf 컨테이너를 `docker compose down` |
+| 관제 API 가 HTTP 502 | core 가 아직 건강하지 않다. 1분 뒤 다시 점검 |
+| 업무 단말 화면 로그인 실패 | 토큰 수명(8시간)이 지났다. Git Bash 에서 `bash scripts/hybrid_demo.sh token` |
+| 앱 창이 하얗게 보임 | WebView2 런타임을 설치(Microsoft 'WebView2 Runtime' 검색) |
+
+## 6. 범위와 한계
+
+- 외부·내부 AI 는 모의 모델(mock-llm)로 돈다. 답의 내용이 아니라 경로·판정·신뢰도 변화를 보여 주는 시연이다.
+- 응답 위협 탐지는 정규식 규칙이다. 우회 표현은 놓칠 수 있다.
+- SDPN 상태(신뢰도 이력·격리)는 core 의 `/data/runtime/sdpn-state.json` 에 남는다. 관리자 이름은 시연용 입력이며 인증 계정과 묶지 않았다.

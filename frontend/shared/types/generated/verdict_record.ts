@@ -73,6 +73,16 @@ export type VerdictRecord = {
     };
     error?: string;
     reason?: string;
+    /**
+     * SDPN 동적 할당(등급·단말 신뢰도·결정·사유 코드, 원문 없음)
+     */
+    sdpn?: {
+      [k: string]: unknown | undefined;
+    };
+    response_threat?: {
+      rule_id: string;
+      category: string;
+    }[];
   };
   /**
    * request_ref·user_ref·terminal_ref 를 만든 기관 HMAC 키 ID(GOV-PRV-01). 키를 바꾼 뒤에는 이 키 ID 의 옛 키로 대조한다
