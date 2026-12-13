@@ -18,7 +18,8 @@ import os
 from functools import lru_cache
 from pathlib import Path
 
-from backend.node.serving.engine import HF_BACKENDS, Engine, load_engine
+from backend.common.model_choice import configured_models
+from backend.node.serving.engine import HF_BACKENDS, PINS, Engine, load_engine
 
 MODELS = Path(__file__).resolve().parents[1] / "models"
 BACKEND = os.environ.get("N2SF_MODEL_BACKEND", "mock")
@@ -33,6 +34,14 @@ SERVING_URL = os.environ.get("N2SF_NODE_SERVING_URL", "")
 def primary() -> Engine:
     return load_engine(BACKEND, weights=WEIGHTS_PATH, model_dir=Path(MODEL_DIR) if MODEL_DIR else None,
                        pin_name=BACKEND if BACKEND in HF_BACKENDS else "gpt2", serving_url=SERVING_URL or None, fallback_weights=WEIGHTS_PATH)
+
+
+def additional_engines() -> tuple[Engine, ...]:
+    """관리자가 구성한 외부 모델만 기동 시 한 번 검증한다. 선택한 모델을 모의 응답으로 대체하지 않는다."""
+    ids = configured_models()
+    root = Path(MODEL_DIR).parent if MODEL_DIR else MODELS / "hf"
+    return tuple(load_engine(name, model_dir=root / PINS[name].dir_name, pin_name=name)
+                 for name in HF_BACKENDS if PINS[name].id in ids and PINS[name].id != primary().model_id)
 
 
 @lru_cache(maxsize=1)

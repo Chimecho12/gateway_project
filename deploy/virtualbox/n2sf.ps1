@@ -41,7 +41,7 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   wait <suspended|active> [목적지]   목적지 상태가 바뀔 때까지 기다림(최대 60초)
   resume [목적지]   자동 정지된 목적지를 관리자 A 요청 → 관리자 B 승인으로 재개(화면이 기본, 이것은 예비)
   reset             공격 끄기, 경로 ② 끄기, 정지 상태면 안내
-  model <status|test|gpt2|gemma3|mock>   node 모델 보기, 문서 유무별 시간 재기, 열쇠를 바꾸지 않고 GPT-2 ↔ Gemma 3 ↔ 모의 모델 바꾸기
+  model <status|test|gpt2|gemma3|both|mock>   노드 모델 확인·전환. both를 선택하면 업무 단말에서 질문별로 모델을 고릅니다.
   clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
                     클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
@@ -1483,7 +1483,7 @@ function Cmd-Model {
   #   gpt2·gemma3 로는 정책 먼저(두 공개 모델 해시를 함께 승인) → node → 정책(새 모델만), mock 으로는 node 먼저 → 정책.
   # 판정 의미는 같다. 승인 목록에 없는 모델(R01 바꿔치기)은 어느 쪽이든 D-DRF 다
   $what = "status"; if ($Rest.Count -gt 0) { $what = $Rest[0].ToLower() }
-  if (@("status", "test", "gpt2", "gemma3", "mock") -notcontains $what) { Die "사용: model <status|test|gpt2|gemma3|mock>" 2 }
+  if (@("status", "test", "gpt2", "gemma3", "both", "mock") -notcontains $what) { Die "사용: model <status|test|gpt2|gemma3|both|mock>" 2 }
   if ($what -eq "status") { Show-ModelState | Out-Null; return 0 }
   if ($what -eq "test") {
     # 문서 유무별 단말 요청의 왕복 시간을 PC 에서 잰다. SSH·컨테이너 실행 시간도 포함한다.
@@ -1515,12 +1515,16 @@ function Cmd-Model {
     Ok "${limit}초 미만: 지금 모델로 시연해도 된다"
     return 0
   }
-  if ($what -eq "gemma3") { Say "Gemma 3 가중치 묶음은 팀 밖으로 넘기지 않는다." }
+  if ($what -in @("gemma3", "both")) { Say "Gemma 3 가중치 묶음은 팀 밖으로 넘기지 않는다." }
   Need-Docker; Need-PcState
   if (-not (Need-LabOnly "model $what")) { return 3 }  # mock 은 node 를 먼저 바꾸므로 바꾸기 전에 멈춘다(W4 A-H2)
+  if ($what -eq "both") {
+    $rc = Invoke-Vm "term1" "$VmSh terminal-models both --check"
+    if ($rc -ne 0) { Die "term1의 업무 단말 화면과 배포 버전을 확인하세요." 3 }
+  }
   $rc = Invoke-Vm "node" "$VmSh model $what --check"
   if ($rc -ne 0) { Die "node 모델을 $what 로 바꿀 수 없다(위 안내)" 3 }
-  $label = @{ "gpt2" = "GPT-2 124M"; "gemma3" = "Gemma 3 270M-it"; "mock" = "모의 모델" }[$what]
+  $label = @{ "gpt2" = "GPT-2 124M"; "gemma3" = "Gemma 3 270M-it"; "both" = "GPT-2 및 Gemma 3"; "mock" = "모의 모델" }[$what]
   if ($what -ne "mock") {
     Step "1/3 정책: GPT-2·Gemma 3 해시를 함께 승인 모델에 두고 PC 에서 서명 → gw(바꾸는 동안 지금 모델도 승인)"
     $rc = Send-Policy @() "gpt2,gemma3"; if ($rc -ne 0) { Die "정책을 보내지 못했다(node 는 그대로다)" }
@@ -1530,9 +1534,13 @@ function Cmd-Model {
       Warn "정책이 두 모델 승인 상태다. model status 로 확인하고 model $what 을 다시 실행한다"
       Die "node 를 바꾸지 못했다(logs node 로 본다)"
     }
-    Step "3/3 정책: 승인 모델을 $label 만 남겨 PC 에서 서명 → gw"
-    $rc = Send-Policy @() $what
-    if ($rc -ne 0) { Warn "정책이 두 모델 승인 상태로 남았을 수 있다. model status 로 확인하고 model $what 을 다시 실행한다" }
+    if ($what -eq "both") {
+      Step "3/3 두 모델의 승인을 유지하고 업무 단말에서 모델 선택을 켭니다."
+    } else {
+      Step "3/3 정책: 승인 모델을 $label 만 남겨 PC 에서 서명 → gw"
+      $rc = Send-Policy @() $what
+      if ($rc -ne 0) { Warn "정책이 두 모델 승인 상태로 남았을 수 있다. model status 로 확인하고 model $what 을 다시 실행한다" }
+    }
   } else {
     Step "1/2 node 를 모의 모델로 다시 띄운다(모의 모델은 원래 승인 목록에 있다)"
     $rc = Invoke-Vm "node" "$VmSh model mock"
@@ -1541,9 +1549,13 @@ function Cmd-Model {
     $rc = Send-Policy @() "mock"
   }
   if ($rc -ne 0) { Die "모델 바꾸기 실패(model status 로 확인한 뒤 model $what 을 다시 실행한다)" }
+  $choice = if ($what -eq "both") { "both" } else { "single" }
+  # 업무 단말 UI는 term1에만 배포된다. term2는 단말 에이전트만 실행한다.
+  $rc = Invoke-Vm "term1" "$VmSh terminal-models $choice"
+  if ($rc -ne 0) { Die "term1 모델 목록을 갱신하지 못했습니다. 연결 상태를 확인한 후 model $what 을 다시 실행하세요." }
   Step "확인"
   Show-ModelState | Out-Null
-  Say "열쇠·이미지는 그대로다. 단말 화면 결과의 '모델 응답 · <모델>' 도 $label 로 바뀐다. 다른 모델: model gpt2 | model gemma3 | model mock"
+  Say "현재 모델은 $label 입니다. 업무 단말에 다시 로그인한 후 외부 AI로 질문을 보내세요."
   return 0
 }
 

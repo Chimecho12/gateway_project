@@ -344,6 +344,8 @@ class GatewayPipeline:
             outbound = {"model": req.model, "messages": rendered, **req.params}
         dest, policy, refuse = self.policy.resolve(req.model)
         requested_dest, ext_down = dest, False
+        if "external_model" in req.params and (path_mode != DEFAULT_PATH or not dest or not dest.via_ohttp):
+            return self._stop(run, ctx, "block", ["B-SCH"], "외부 AI 기본 경로에서만 모델을 선택할 수 있습니다.", audit=audit)
         if refuse and self.sdpn is not None and dest is not None and dest.via_ohttp:
             # 외부 목적지가 정지(PC02 등)면 SDPN 이 내부 AI 로 업무를 잇는다(Restrict, S-RST). 내부도 못 쓰면 그대로 B-APV
             alt, _, alt_refuse = self.policy.resolve(INTERNAL_MODEL)
@@ -351,6 +353,7 @@ class GatewayPipeline:
                 dest, refuse, ext_down = alt, None, True
                 if outbound is not None:
                     outbound["model"] = INTERNAL_MODEL
+                    outbound.pop("external_model", None)
         audit["destination"] = dest.dest_id if dest else None
         if refuse:
             return self._stop(run, ctx, "block", [refuse], "승인 목록 밖 또는 정지된 목적지", audit=audit, destination=dest, policy_version=policy.policy_version)
@@ -381,6 +384,7 @@ class GatewayPipeline:
                 audit["destination"] = dest.dest_id
                 if outbound is not None:
                     outbound["model"] = INTERNAL_MODEL
+                    outbound.pop("external_model", None)
                 got = self._judge(run, ctx, policy, dest, reading, manifest, outbound, audit, path_mode)
                 if isinstance(got, Decision):
                     return got
@@ -398,6 +402,9 @@ class GatewayPipeline:
         # 5 확인서
         run.start("certificate")
         assert outbound is not None and reading.template is not None
+        selected = outbound.get("external_model")
+        if selected and not any(m.model_id == selected for m in dest.approved_models):
+            return self._stop(run, ctx, "block", codes + ["B-APV"], "선택한 모델이 승인 목록에 없습니다.", **common)
         common["key_pin"] = policy.key_pin(dest.dest_id) if dest.via_ohttp else None
         if not dest.via_ohttp:
             common["path_mode"] = "internal"
@@ -597,6 +604,7 @@ class GatewayPipeline:
                         assert issued is not None
                         sent = SentContext.from_certificate(
                             sent_cert, read_opening=lambda: self.store.commitment_opening(issued.cert_hash), internal_dest_id=dest.dest_id,
+                            expected_model=decision.outbound_body.get("external_model"),
                         )
                         import_result = await asyncio.to_thread(self.importer.judge, sent, dest, payload)
                         evidence_hash = import_result.evidence_hash

@@ -61,6 +61,8 @@ class FakeTerminal:
         return {"n2sf": {"template_id": "TPL-QA-DOC-01" if docs else "TPL-FREE-01"}}
 
     def send(self, body, transport="ohttp"):
+        if "external_model" in body:
+            FakeTerminal.calls[-1]["external_model"] = body["external_model"]
         FakeTerminal.calls[-1]["transport"] = transport
         if FakeTerminal.error is not None:
             raise FakeTerminal.error
@@ -134,6 +136,43 @@ def ready(client, token_file, **tokens):
 def ask(client, **over):
     body = {"text": "교육 일정을 정리해 주세요.", "docs": [], "declare": "O", "model": "ext-ai", "transport": "ohttp", **over}
     return client.post("/api/ask", json=body)
+
+
+def test_preview_is_session_scoped_and_never_sends(tu):
+    client, token_file = tu
+    payload = {"doc_id": "D-1001"}
+    assert client.post("/api/document", json=payload).status_code == 401
+    ready(client, token_file)
+    r = client.post("/api/document", json=payload)
+    assert r.status_code == 200 and r.json()["text"] == "합성 자료"
+    assert "no-store" in r.headers["cache-control"]
+    assert r.json()["grade"] == "O"
+    assert "합성 자료" not in client.get("/api/info").text
+    for invalid in ("D-1001.txt", "D-9999", "../catalog", ["D-1001"], None):
+        r = client.post("/api/document", json={"doc_id": invalid})
+        assert r.status_code in (400, 404) and "합성 자료" not in r.text
+    client.post("/api/logout", json={})
+    assert client.post("/api/document", json=payload).status_code == 401
+    assert not FakeTerminal.calls
+
+
+@pytest.mark.parametrize("selected", ["gemma-3-270m-it", "gpt2"])
+def test_external_choice_does_not_change_destination(tu, selected, monkeypatch):
+    client, token_file = tu
+    monkeypatch.setenv("N2SF_EXTERNAL_MODELS", "gemma3,gpt2")
+    ready(client, token_file)
+    assert set(client.get("/api/info").json()["external_models"]) == {"gpt2", "gemma-3-270m-it"}
+    assert ask(client, external_model=selected).status_code == 200
+    assert FakeTerminal.calls[-1]["model"] == "ext-ai"
+    assert FakeTerminal.calls[-1]["external_model"] == selected
+    assert ask(client).status_code == 200 and "external_model" not in FakeTerminal.calls[-1]
+    for kwargs in ({"model": "int-ai"}, {"transport": "ohttp-only"}):
+        assert ask(client, external_model=selected, **kwargs).status_code == 400
+    for invalid in ("distilgpt2", "", ["gpt2"], None):
+        assert ask(client, external_model=invalid).status_code == 400
+    monkeypatch.delenv("N2SF_EXTERNAL_MODELS")
+    assert ask(client, external_model=selected).status_code == 400
+    assert len(FakeTerminal.calls) == 2
 
 
 # TU01 ------------------------------------------------------------------------------------------------
@@ -601,3 +640,63 @@ def test_tu10b_label_view_only_known_grades():
     assert termui.label_view(None) is None and termui.label_view({"grade": "X"}) is None
     v = termui.label_view({"grade": "C", "basis": "inherit_request", "turn_ref": "a" * 64, "floor_after": "C", "extra": "무시"})
     assert v == {"grade": "C", "basis": "inherit_request", "floor_after": "C", "turn_ref": "a" * 12 + "…"}
+
+
+@pytest.mark.skipif(os.getenv("N2SF_TEST_BOTH") != "1", reason="requires both pinned HF models")
+def test_both_external_engines_signed_roundtrip(tu, monkeypatch):
+    """Use a temporary signed policy and ASGI transports, with real login, catalog and inference."""
+    from types import SimpleNamespace
+
+    from backend.node.runtime import NodeRuntime
+    from backend.node.serving.engine import PINS
+    from lab.services import core_app
+    from lab.services.model import additional_engines, primary
+    from lab.terminal import client as terminal_client
+    from testkit import fixtures
+    from testkit.scenarios.test_node_hooks import RuntimeSender
+
+    pins = {PINS[name].id: PINS[name].weights_sha256 for name in ("gpt2", "gemma3")}
+    source = fixtures.policy_source
+
+    def policy(**options):
+        value = source(**options)
+        for dest in value["destinations"]:
+            dest["request_models"] = [dest["dest_id"]]
+        return value
+
+    monkeypatch.setattr(fixtures, "policy_source", policy)
+    world = fixtures.build_world(extra_models=tuple(pins.items()))
+    client, token_file = tu
+    document = config.STATE_DIR / "documents" / "D-1001.txt"
+    document.write_text(world.documents["D-1001"], encoding="utf-8")
+    sender = RuntimeSender(world)
+    sender.rt = NodeRuntime(key=world.node_keys["NODE-EXT-01"], precheck=world.node_ext, engine=primary(),
+                            extra_engines=additional_engines(), swap_engine=lambda: sender.rt.engine, clock=lambda: world.clock[0])
+    assert {k: m.model_hash for k, m in sender.rt.engines.items()} == pins
+    monkeypatch.setattr(core_app, "runtime", SimpleNamespace(pipeline=world.pipeline.core, devices=None))
+    monkeypatch.setattr(core_app, "send", sender)
+    monkeypatch.setattr(termui, "Terminal", terminal_client.Terminal)
+    monkeypatch.setattr(terminal_client, "load_catalog", lambda state: world.catalog)
+    monkeypatch.setattr(terminal_client, "load_signing_key", lambda path: world.user_keys["user-001"])
+    gateway = TestClient(core_app.app)
+
+    def chat(headers, **kwargs):
+        headers["x-n2sf-terminal-id"] = fixtures.TEST_TERMINAL_ID
+        return gateway.post("/v1/chat/completions", headers=headers, **kwargs)
+
+    monkeypatch.setattr(terminal_client.device, "chat", chat)
+    assert client.post("/api/document", json={"doc_id": "D-1001"}).status_code == 401
+    ready(client, token_file, user=world.token())
+    assert set(client.get("/api/info").json()["external_models"]) == set(pins)
+    assert client.post("/api/document", json={"doc_id": "D-1001"}).json()["text"] == world.documents["D-1001"]
+    for model in ("gpt2", "gemma-3-270m-it", "gpt2"):
+        started = time.monotonic()
+        response = ask(client, docs=["D-1001"], external_model=model, template="TPL-SUMMARY-01",
+                       slots={"length": "3문장", "lang": "한국어로"})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["action"] == "PASS", result.get("codes")
+        assert result["answer"] and result["model_id"] == model and result["evidence_check"] == "일치"
+        print(f"{model} verified in {time.monotonic() - started:.2f}s")
+    assert client.post("/api/logout", json={}).is_success
+    assert client.post("/api/document", json={"doc_id": "D-1001"}).status_code == 401

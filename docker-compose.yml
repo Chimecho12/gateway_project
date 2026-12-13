@@ -139,6 +139,7 @@ services:
       N2SF_TOKEN_FILE: /run/n2sf-ui/token.json
       N2SF_UI_GID: "${N2SF_UI_GID:-}"
       N2SF_UI_DIR: /ui
+      N2SF_EXTERNAL_MODELS: "${N2SF_EXTERNAL_MODELS:-}"
       N2SF_UI_ALLOWED_HOSTS: "${N2SF_UI_ALLOWED_HOSTS:-}"
       N2SF_LOGIN_URL: "${N2SF_LOGIN_URL:-}"  # 비우면 시험 발급자 모드(토큰 파일 + 대조값 login/accounts.json). Keycloak 모드는 렐름 token 끝점
     volumes:

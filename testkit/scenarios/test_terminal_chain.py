@@ -29,6 +29,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+import yaml
 from fastapi.testclient import TestClient
 
 from backend.common import tls as pki
@@ -486,12 +487,21 @@ def test_w4_b_h1_core_without_device_certificates_starts_only_in_an_explicit_lab
     monkeypatch.delenv(config.LAB_ONLY_ENV)
     with pytest.raises(OSError):  # 기본(인증서 필수)은 시험 조립 값과 무관하다
         runtime.build_core(tmp_path / "state")
-    # compose·VM 묶음·VM 스크립트는 두 값을 넣지 않는다(운영 조립에서 인증서 요구가 꺼질 길이 없다)
+    # 단말 인증서를 끄는 값은 어디에도 허용하지 않는다. control만 시연용 관리자 인증에 실습 플래그를 쓴다.
     root = Path(__file__).resolve().parents[2]
     files = [*root.glob("docker-compose*.yml"), *root.glob("deploy/**/*.yml"), *root.glob("deploy/**/*.env"),
              *root.glob("deploy/vm/**/*.sh"), root / "lab" / "tools" / "vm_state.py"]
     assert len(files) > 10
     for path in files:
         text = path.read_text(encoding="utf-8")
-        assert "N2SF_DEVICE_MTLS" not in text and config.LAB_ONLY_ENV not in text, path
+        assert "N2SF_DEVICE_MTLS" not in text, path
+        if path == root / "docker-compose.yml":
+            services = yaml.safe_load(text)["services"]
+            assert services["control"]["environment"][config.LAB_ONLY_ENV] == "${N2SF_LAB_ONLY:-0}"
+            assert text.count(config.LAB_ONLY_ENV) == 2  # control의 키 한 번과 기본값 0인 참조 한 번
+            for name, service in services.items():
+                if name != "control":
+                    assert config.LAB_ONLY_ENV not in str(service), name
+        else:
+            assert config.LAB_ONLY_ENV not in text, path
     assert "N2SF_DEVICE_MTLS" not in (root / "lab" / "tools" / "vm_bundle.py").read_text(encoding="utf-8")  # VM 묶음 .env 를 만드는 도구
