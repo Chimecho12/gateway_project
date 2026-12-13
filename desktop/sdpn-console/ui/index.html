@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Custody · N2SF 하이브리드 AI 게이트웨이 · 환경 점검</title>
+  <link rel="stylesheet" href="launcher.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <span class="brandmark" aria-hidden="true">C</span>
+      <div>
+        <strong>CUSTODY</strong>
+        <small>N2SF · HYBRID GATEWAY CONSOLE</small>
+      </div>
+    </div>
+    <div class="title">
+      <p class="eyebrow">N2SF / HYBRID AI LLM GATEWAY</p>
+      <h1>실행 전 환경 점검</h1>
+      <p class="sub">이 PC 에 Docker·Git Bash·Python 과 게이트웨이 코드가 갖춰져 있으면 게이트웨이를 자동으로 구동하고 관제 대시보드를 엽니다.</p>
+    </div>
+    <button id="recheck" class="btn ghost" type="button">다시 점검</button>
+  </header>
+
+  <section id="banner" class="banner info" role="status" aria-live="polite">
+    <span id="bannerText">환경을 점검하는 중…</span>
+    <button id="cancelAuto" class="btn small" type="button" hidden>자동 구동 취소</button>
+  </section>
+
+  <main class="grid">
+    <section class="card">
+      <div class="card-head"><span class="num">01</span><h2>설치·설정</h2><span id="envBadge" class="chip">점검 중</span></div>
+      <ul id="envList" class="checks"></ul>
+      <div class="repo">
+        <label for="repoInput">게이트웨이 코드 폴더</label>
+        <div class="repo-row">
+          <input id="repoInput" type="text" spellcheck="false" placeholder="예: C:\n2sf\gateway_project" />
+          <button id="saveRepo" class="btn" type="button">저장</button>
+        </div>
+        <p class="hint">docker-compose.yml 과 scripts\hybrid_demo.sh 가 있는 폴더입니다. 탐색기 주소 표시줄의 경로를 복사해 붙여 넣으세요.</p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><span class="num">02</span><h2>구동 상태</h2><span id="stackBadge" class="chip">점검 중</span></div>
+      <ul id="stackList" class="checks"></ul>
+      <div class="actions">
+        <button class="btn primary" data-task="up" type="button">게이트웨이 구동</button>
+        <button class="btn" id="openDash" type="button">관제 대시보드 열기</button>
+        <button class="btn" id="openTerm" type="button">업무 단말 화면 열기</button>
+        <button class="btn" data-task="scenario" type="button">시연 시나리오 실행</button>
+        <button class="btn" data-task="setup" type="button">환경 준비</button>
+        <button class="btn danger" data-task="down" type="button">게이트웨이 내리기</button>
+      </div>
+      <p id="loginHint" class="hint"></p>
+    </section>
+
+    <section class="card wide">
+      <div class="card-head"><span class="num">03</span><h2>작업 기록</h2><span id="taskBadge" class="chip">대기</span></div>
+      <pre id="log" class="log" aria-live="off"></pre>
+    </section>
+  </main>
+  <script src="launcher.js"></script>
+</body>
+</html>

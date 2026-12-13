@@ -1,0 +1,17 @@
+[package]
+name = "n2sf-hybrid-console"
+version = "1.0.0"
+description = "N2SF hybrid AI gateway console: environment check, start, dashboard"
+edition = "2021"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+strip = true
+codegen-units = 16

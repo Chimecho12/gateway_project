@@ -1,0 +1,15 @@
+{
+  "name": "n2sf-hybrid-console",
+  "private": true,
+  "version": "1.0.0",
+  "description": "N2SF 하이브리드 AI 게이트웨이 관제 데스크톱 앱(환경 점검 → 자동 구동 → 관제 대시보드)",
+  "scripts": {
+    "tauri": "tauri",
+    "icon": "tauri icon app-icon.svg",
+    "build": "tauri build",
+    "dev": "tauri dev"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.11.4"
+  }
+}
