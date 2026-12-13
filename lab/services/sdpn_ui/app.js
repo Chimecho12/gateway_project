@@ -9,7 +9,8 @@
   // Tauri 일체형 프레임리스 창 임베드 시 중복 상단바 자동 제거 + 시안 C 3-Pane 워크벤치 지원
   const params = new URLSearchParams(location.search);
   if (params.get("embedded") === "1") document.body.classList.add("embedded");
-  if (params.get("workbench") === "1") document.body.classList.add("workbench");
+  const workbench = params.get("workbench") === "1";
+  if (workbench) document.body.classList.add("workbench");
 
   const S = {
     snap: null,
@@ -297,6 +298,7 @@
 
   // ---- 선택 요청 상세 + Explainable ML 인스펙터 -----------------------------------------
   function renderSelected(d) {
+    renderIntegrity(d);
     if (!d) return;
     const dec = decisionOf(d);
     const meta = DECISION[dec] || DECISION.BLOCK;
@@ -346,7 +348,6 @@
     renderCandidates(d);
     renderMathInspector(d);
     renderTimeline(d);
-    renderIntegrity(d);
   }
 
   // ---- 응답 무결성: 요청마다 실시간 층(확인서·전송·노드 사전 확인·처리 증거 6단계) ---------------
@@ -359,7 +360,9 @@
     const iv = d && d.integrity;
     $("intReqTag").textContent = d ? `${d.request || "-"}${iv && iv.simulated ? " · 모의" : ""}` : "—";
     if (!iv) {
-      $("intLayers").innerHTML = `<tr><td colspan="3" class="empty">${d ? "AI 로 보내지 않은 요청" : "선택된 요청이 없습니다."}</td></tr>`;
+      const message = !d ? "선택된 요청이 없습니다." : d.integrity === undefined
+        ? "무결성 관측 미지원 · 게이트웨이 버전을 확인하세요." : "AI로 보내지 않은 요청";
+      $("intLayers").innerHTML = `<tr><td colspan="3" class="empty">${message}</td></tr>`;
       $("intSteps").innerHTML = "";
       return;
     }
@@ -385,21 +388,21 @@
     const dp = (s.integrity || {}).dp || {};
     const sum = s.dp_audit || {};
     const failed = (counts.transport_fail || 0) + (counts.precheck_fail || 0) + (counts.evidence_fail || 0);
-    $("intCountTag").textContent = counts.checked || 0;
-    $("intCounts").textContent = `${counts.checked || 0}건 · 통과 ${counts.evidence_ok || 0} · 실패 ${failed}`;
+    $("intCountTag").textContent = counts.checked ?? "—";
+    $("intCounts").textContent = !s.integrity ? "무결성 관측 미지원" : `${counts.checked || 0}건 · 통과 ${counts.evidence_ok || 0} · 실패 ${failed}`;
     $("intCounts").className = failed ? "bad" : "";
-    const state = !sum.available ? "감사 열쇠 없음" : !sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : "켜짐";
-    $("dpAuditLink").classList.toggle("hidden", Boolean(s.test_mode));  // 테스트 모드 서버에는 관리 화면이 없다
+    const state = !s.dp_audit ? "사후 감사 관측 미지원" : !sum.available ? "감사 열쇠 없음" : !sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : "켜짐";
+    $("dpAuditLink").classList.toggle("hidden", Boolean(s.test_mode) || !s.dp_audit);
     $("dpState").textContent = `${state}${sum.simulated ? " · 모의" : ""}`;
     $("dpRate").textContent = sum.available ? `${fmt((sum.rate || 0) * 100, 1)}% · ${sum.daily_cap ?? "-"}건` : "—";
     const reg = sum.registry || [];
     $("dpRegistry").textContent = sum.available ? `${sum.registry_active ?? 0}/${reg.length}${reg.length ? " · " + reg.map((r) => r.dp_reg_id + (r.active ? "" : "(대기)")).join(", ") : ""}` : "—";
     $("dpRegistry").className = sum.available && !sum.registry_active ? "bad" : "";
-    $("dpSampled").textContent = `${dp.sampled || 0} · ${dp.exported || 0}`;
+    $("dpSampled").textContent = s.integrity?.dp ? `${dp.sampled || 0} · ${dp.exported || 0}` : "—";
     const ex = Object.entries(dp.excluded_by || {});
-    $("dpExcluded").textContent = `${dp.excluded || 0}${ex.length ? " · " + ex.map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ") : ""}`;
+    $("dpExcluded").textContent = s.integrity?.dp ? `${dp.excluded || 0}${ex.length ? " · " + ex.map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ") : ""}` : "—";
     const res = Object.entries(dp.results || {});
-    $("dpResults").textContent = res.length ? res.map(([k, n]) => `${k} ${n}`).join(" · ") : "없음";
+    $("dpResults").textContent = !s.integrity?.dp ? "—" : res.length ? res.map(([k, n]) => `${k} ${n}`).join(" · ") : "없음";
     $("dpResults").className = res.some(([k]) => k !== "A-OK") ? "bad" : res.length ? "ok" : "";
     const recent = S.events.filter((e) => e.type.startsWith("audit.")).slice(-6).reverse();
     $("dpEvents").innerHTML = recent.length ? recent.map((e) => {
@@ -792,12 +795,20 @@
   }
 
   function switchDock(dock) {
+    // 분할 시연에서는 기존 NetFlow와 단말 방화벽·OIDC를 한 묶음으로 유지한다.
+    if (workbench && dock === "gov") dock = "netflow";
     S.activeDock = dock;
-    document.querySelectorAll(".dtab").forEach((b) => b.classList.toggle("active", b.dataset.dock === dock));
+    document.querySelectorAll(".dtab").forEach((b) => {
+      const active = b.dataset.dock === dock;
+      b.classList.toggle("active", active);
+      b.setAttribute("aria-pressed", String(active));
+    });
     for (const d of ["trace", "integrity", "netflow", "chart", "gov"]) {
       const id = "dock" + d.charAt(0).toUpperCase() + d.slice(1);
-      $(id).classList.toggle("hidden", d !== dock);
+      const visible = d === dock || (workbench && dock === "netflow" && d === "gov");
+      $(id).classList.toggle("hidden", !visible);
     }
+    if (workbench) document.querySelector(".dock-body").scrollTop = 0;
   }
 
   window.addEventListener("message", (ev) => {
@@ -870,6 +881,7 @@
   });
 
   const initialHash = (location.hash || "").replace("#", "");
+  if (workbench) switchDock("netflow");
   if (["live", "gateway", "eval", "terms", "env"].includes(initialHash)) switchTab(initialHash);
 
   loadDemoTokens(true);
