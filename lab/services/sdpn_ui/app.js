@@ -318,9 +318,9 @@
     $("grade").textContent = d.grade ? `${d.grade} 등급` : "등급 미확인";
     $("inspectorFoot").innerHTML = `Decision: <b>${esc(dec)}</b>${d.rule_row ? ` (${esc(d.rule_row)})` : ""} · ${esc((d.codes || []).join(", ") || d.action)}`;
 
-    $("svgTerminalId").textContent = `단말 ${d.terminal || "-"}`;
+    $("svgTerminalId").textContent = d.terminal || "—";
     $("svgGradeBadge").textContent = d.grade ? `${d.grade} 등급 · ${(d.codes || [])[0] || d.action}` : d.action;
-    $("svgTrustVal").textContent = `TS ${fmt(d.trust_after)} · ML`;
+    $("svgTrustVal").textContent = `TS ${fmt(d.trust_after)}`;
     $("svgRuleTag").textContent = d.rule_row ? `규칙 ${d.rule_row}` : dec;
 
     const stageMap = {};

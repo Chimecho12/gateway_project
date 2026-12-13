@@ -43,7 +43,7 @@ node·node_int 둘 다 lab/services/node_app.py → lab/services/model.py → ba
 - 응답 본문은 경로별 고정 문구다.
   - 내장 Rust 판: `desktop/sdpn-console/src-tauri/src/test_mode.rs` 의 `TestState::process_request_full` 안 `answer_text`. 예: "[외부 AI · OHTTP 통과] … 안전하게 처리되었습니다."
   - Python 판: `lab/tools/test_mode.py` 의 `TestModeRuntime.submit` 안 `answer`. 판정 이유 문장을 그대로 쓴다.
-- 토폴로지의 `External AI`·`Internal AI` 노드, NetFlow 의 `203.0.113.44:443`·`10.24.0.18:8084` 는 시연용으로 만든 값이다.
+- 토폴로지의 `외부 AI 서비스`·`사내 LLM` 노드, NetFlow 의 `203.0.113.44:443`·`10.24.0.18:8084` 는 시연용으로 만든 값이다.
 
 이번 PR 에서 업무 단말 첫 안내문에 "테스트 모드의 응답은 게이트웨이 판정 결과이며 실제 LLM(외부·내부 AI)을 호출하지 않습니다."를 넣어, 화면이 실제 연동처럼 읽히지 않게 했다.
 
@@ -134,7 +134,7 @@ node·node_int 둘 다 lab/services/node_app.py → lab/services/model.py → ba
 
 - 실제 업무 단말(`lab/terminal/termui.py`)은 이미 반입 검증을 통과한 응답의 `model_id` 를 받는다(`model_display: True`).
 - 남은 일:
-  - 분할 시연 토폴로지의 External AI·Internal AI 노드에 노드 `/healthz` 의 `model_id`(예: `gemma-3-270m-it`, `ollama:gemma3:1b`)를 표시한다.
+  - 분할 시연 토폴로지의 외부 AI 서비스·사내 LLM 노드에 노드 `/healthz` 의 `model_id`(예: `gemma-3-270m-it`, `ollama:gemma3:1b`)를 표시한다.
   - 응답 말풍선에 "응답 모델: …"을 붙인다.
 - 테스트 모드에서도 실제 모델을 쓰려면 다음처럼 한다.
   - 로컬 Ollama(127.0.0.1:11434)가 있으면 int-ai 경로의 답을 Ollama 로 받는다. 없으면 지금처럼 모의 문구로 돌아간다.
