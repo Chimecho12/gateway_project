@@ -35,7 +35,7 @@ body {
 }
 body.embedded .app-topbar { display: none; }
 
-/* 시안 C: 3-Pane 워크벤치 배치 (?workbench=1 — 상단 토폴로지 / 하단 좌: ML 수식 · 우: NetFlow & OIDC) */
+/* 시안 C: 3-Pane 워크벤치 배치 (?workbench=1 — 상단 토폴로지 / 하단 좌: ML 수식 · 우: 응답 무결성 · NetFlow · OIDC) */
 body.workbench .rail,
 body.workbench .kpi-strip,
 body.workbench .dock-tabs { display: none !important; }
@@ -85,11 +85,13 @@ body.workbench .dock-body {
   flex-direction: column;
   gap: 12px;
 }
+body.workbench #dockIntegrity { display: block !important; flex: none; }
 body.workbench #dockNetflow { display: flex !important; flex-direction: column; flex: 1 1 0; min-height: 150px; }
 body.workbench #dockGov { display: block !important; flex: none; }
 body.workbench #dockTrace,
-body.workbench #dockIntegrity,
 body.workbench #dockChart { display: none !important; }
+body.workbench .int-grid { gap: 12px; }
+body.workbench .int-events { max-height: 96px; }
 body.workbench .gov-grid { grid-template-columns: 1fr; gap: 10px; }
 body.workbench .tbl-scroll { max-height: 125px; }
 body.workbench #dockNetflow .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
