@@ -1,0 +1,9 @@
+# 다중 VM 모의(scripts/multivm_sim.sh) 전용 덮어쓰기. deploy/vm/gw/compose.override.yml 뒤에 붙인다.
+# 실제 VM 의 macvlan(enp0s8·enp0s9·enp0s10)은 Docker Desktop 에서 호스트 LAN 에 붙지 않으므로, 같은 대역·고정 IP 의
+# Docker 브리지(internal) 망으로 바꾼다. 망은 스크립트가 미리 만든다(n2sf-sim-pub·ext·mgmt). 서비스·주소 배치는 gw 덮어쓰기 그대로다.
+networks:
+  zone_a: !override {external: true, name: n2sf-sim-pub}
+  relay_net: !override {external: true, name: n2sf-sim-ext}
+  mgmt: !override {external: true, name: n2sf-sim-mgmt}
+  zone_b:
+    ipam: {config: [{subnet: 10.50.1.0/24}]}  # 모의 확인에서 주소를 알기 쉽게(실제 VM 은 Docker 가 정함)

@@ -1,60 +1,231 @@
 # N2SF 단일 PC 실습 환경
-# 네트워크 4개가 신뢰 수준이 다른 영역이다. 모두 internal(인터넷과 단절)이며,
+# 네트워크는 신뢰 수준이 다른 영역이다. mgmt_edge 를 뺀 모든 망이 internal(인터넷과 단절)이며,
 # 서비스는 자기 영역의 네트워크에만 붙는다. 두 영역에 걸친 서비스만 영역 사이를 이어 준다.
 #
 #   zone_a(업무망, 민감)  : terminal ─ gateway_core
-#   zone_b(연계체계)      : gateway_core ─ gateway_egress, node_int(기관 내부 AI)
+#   zone_b(연계체계)      : gateway_core ─ gateway_egress, node_int(기관 내부 AI), dlp(내용 판정, 8085), pathmon(관제, 8086)
 #   relay_net(외부 사업자): gateway_egress ─ relay
 #   zone_c(외부 AI, 공개) : relay ─ node
+#   mgmt(관리망, internal): control(8087) ─ control_gate
+#   mgmt_edge             : control_gate 만. 호스트 127.0.0.1:8087 을 control:8087 로 잇는 상태 없는 TCP 중계(R2-M4)
+#   ui_net(internal)      : terminal_ui ─ terminal_ui_gate (업무 단말 화면, 시연용 profile termui)
+#   ui_edge               : terminal_ui_gate 만. 호스트 127.0.0.1:8090 을 terminal_ui:8090 으로 잇는 상태 없는 TCP 중계
+# 업무 단말 화면(terminal_ui)은 단말 이미지로 lab.terminal.termui 를 돌린다. 단말 망(zone_a)과 ui_net(둘 다 internal)에만 붙고
+# 인터넷으로 나가는 망에는 붙지 않는다. 질문은 gateway_core 로만 간다. 단일 PC 에서는 docker compose --profile termui up -d
+# (또는 COMPOSE_PROFILES=termui)로 함께 띄운다. VM(term)에서는 덮어쓰기가 --uds /run/n2sf-ui/termui.sock 으로 바꾸고 중계는 쓰지 않는다.
+# 토큰 파일(N2SF_TOKEN_FILE=/run/n2sf-ui/token.json)은 호스트가 N2SF_UI_SOCK_DIR(기본 ./run/ui)에 넣는다. 단말 이미지에는 발급자 열쇠가 없다.
+# Docker 의 internal 망은 포트를 공개하지 못하고, Docker Desktop 에서는 브리지 마스커레이드를 꺼도 밖으로 나가는 연결이
+# 막히지 않음을 실측했다. 그래서 control 은 internal 망(zone_b, mgmt)에만 두고, 바깥에 닿는 쪽에는 열쇠·상태가 없는
+# 중계(lab.tools.tcp_gate)만 둔다. 실제 gw VM 에서는 control 이 host-only 관리망 주소에 직접 붙는다(deploy/vm/gw).
+# 서명된 정책 묶음은 policy_live 에서 읽는다. core·pathmon·control 은 policy_status 에 정지·재개 상태를 쓴다.
+# 정책 묶음 서명 열쇠(./state/admin)는 어느 컨테이너에도 붙이지 않는다. 묶음은 호스트 관리자 도구(lab.tools.policy)로만
+# 서명하고, control 은 재개 전용 열쇠(state/control/keys/resume_signing.json)만 갖는다(R2-M4).
+# relay·node 의 시험 관측 기록은 ./state/obs 에 남고, 호스트 수집기가 읽어 control 로 올린다(실제 운영에서는 볼 수 없음).
+# keycloak(ICAM 모사)은 --profile iam 일 때만 뜬다. 쓰지 않으면 core 는 provision 의 시험 발급자를 쓴다.
+# 시험 발급자 비밀 JWK(./state/issuer)는 어느 컨테이너에도 붙이지 않는다(R2-H1). 단말 토큰은 호스트에서 발급해
+# docker compose exec -e N2SF_TOKEN=... terminal ... 으로 실행 때만 넘긴다(scripts/tokens.sh).
+# 재전송 장부(R2-L1)·정책 발행 번호·상태 사슬 표식(R2-M4)은 ./state/runtime/<서비스> 를 /data/runtime 에 붙여 재시작에도 남긴다.
+# 모든 앱 서비스는 uid 10001, 모든 능력 제거, no-new-privileges, 읽기 전용 루트 파일 시스템(/tmp 만 tmpfs)으로 돈다(R2-M7).
 name: n2sf-lab
 
 x-app: &app
   image: n2sf-lab:local
+  build: {context: ., dockerfile: Dockerfile, target: runtime}
+  labels: &check-labels {n2sf.check.owner: "${N2SF_CHECK_OWNER:-}"}
   working_dir: /app
+  user: "10001:10001"
+  read_only: true
+  tmpfs: ["/tmp:size=16m,mode=1777"]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
+x-health: &health  # 기동 중에는 1초마다, 건강해진 뒤에는 15초마다(확인 자체가 CPU 를 덜 쓰게)
+  interval: 15s
+  timeout: 5s
+  retries: 4
+  start_period: 120s
+  start_interval: 1s
+
+# Keycloak 프로필에서도 core와 control은 같은 발급자와 토큰 대상을 검증한다.
+x-oidc: &oidc
+  N2SF_OIDC_ISSUER: "${N2SF_OIDC_ISSUER:-}"
+  N2SF_OIDC_AUDIENCE: "${N2SF_OIDC_AUDIENCE:-}"
+  N2SF_OIDC_JWKS_URL: "${N2SF_OIDC_JWKS_URL:-}"
+  N2SF_OIDC_ALGORITHMS: "${N2SF_OIDC_ALGORITHMS:-}"
+  N2SF_OIDC_JWKS_HTTP: "${N2SF_OIDC_JWKS_HTTP:-0}"   # 경계 내부 http JWKS(keycloak:8080)는 1 과 지문 고정이 모두 있을 때만
+  N2SF_OIDC_JWKS_PINS: "${N2SF_OIDC_JWKS_PINS:-}"   # RFC 7638 JWK 지문(쉼표 구분)
 
 services:
   terminal:
     <<: *app
+    image: n2sf-terminal:local
+    build: {context: ., dockerfile: Dockerfile, target: terminal}
     command: ["sleep", "infinity"]
-    volumes: ["./state/terminal:/state:ro"]
+    volumes: ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 발급자 열쇠 없음. 토큰은 실행 때 환경 변수로만(R2-H1)
     networks: [zone_a]
+
+  terminal_ui:  # 업무 단말 화면(시연). 읽기 전용 루트·능력 제거·uid 10001(*app). 화면 자산은 단말 이미지의 /ui
+    <<: *app
+    image: n2sf-terminal:local
+    build: {context: ., dockerfile: Dockerfile, target: terminal}
+    profiles: [termui]
+    command: ["python", "-m", "lab.terminal.termui", "--host", "0.0.0.0", "--port", "8090"]  # VM: --uds /run/n2sf-ui/termui.sock
+    environment:
+      N2SF_TOKEN_FILE: /run/n2sf-ui/token.json
+      N2SF_UI_GID: "${N2SF_UI_GID:-}"
+      N2SF_UI_DIR: /ui
+      N2SF_UI_ALLOWED_HOSTS: "${N2SF_UI_ALLOWED_HOSTS:-}"
+    volumes:
+      - "${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"  # terminal 과 같은 단말 상태(발급자 열쇠 없음)
+      - "${N2SF_UI_SOCK_DIR:-./run/ui}:/run/n2sf-ui"  # 토큰 파일(호스트가 넣음)과 VM 의 유닉스 소켓
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.terminal.termui", "check", "--port", "8090"]}
+    networks: [zone_a, ui_net]
+
+  terminal_ui_gate:  # 단일 PC 전용 공개 중계(control_gate 와 같은 방식). 열쇠·상태·볼륨 없음
+    <<: *app
+    profiles: [termui]
+    command: ["python", "-m", "lab.tools.tcp_gate", "--listen", "0.0.0.0:8090", "--target", "terminal_ui:8090"]
+    ports: ["127.0.0.1:8090:8090"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8090"]}
+    depends_on: [terminal_ui]
+    networks: [ui_net, ui_edge]
 
   gateway_core:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.core_app:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "warning"]
+    environment:
+      <<: *oidc
+      N2SF_DLP_URL: "http://dlp:8085"
+      N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}"
+      N2SF_POLICY_LIVE_DIR: /policy
+      N2SF_POLICY_STATUS_DIR: /data/policy-status
+      N2SF_OIDC_ALLOWED_ROLES: "${N2SF_OIDC_ALLOWED_ROLES:-}"
+      N2SF_OIDC_AZP: "${N2SF_OIDC_AZP:-n2sf-terminal}"
+      N2SF_RUNTIME_DIR: /data/runtime
+      N2SF_STORE_RECHECK_SECONDS: "${N2SF_STORE_RECHECK_SECONDS:-5}"
+      N2SF_STORE_LOCK_WAIT_SECONDS: "${N2SF_STORE_LOCK_WAIT_SECONDS:-5}"
     volumes:
-      - "./state/core:/state:ro"
-      - "${S_STORE:-./secure/s_plain}:/data/audit"
+      - "${N2SF_STATE_ROOT:-./state}/core:/state:ro"
+      - "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro"
+      - "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status"
+      - "${S_STORE:-./secure/sealed_audit}:/data/audit"
+      - "${N2SF_STATE_ROOT:-./state}/runtime/core:/data/runtime"
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8080"]}
     networks: [zone_a, zone_b]
 
   gateway_egress:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.egress_app:app", "--host", "0.0.0.0", "--port", "8081", "--log-level", "warning"]
-    volumes: ["./state/egress:/state:ro"]
+    # N2SF_GUARD_CHECKS 가 비었거나 모르는 이름이면 기동하지 않는다(path 첫 검사·idn 마지막 검사는 늘 켜짐)
+    environment: {N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}", N2SF_POLICY_LIVE_DIR: /policy, N2SF_GUARD_CHECKS: "${N2SF_GUARD_CHECKS:-path}", N2SF_RUNTIME_DIR: /data/runtime}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/egress:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/runtime/egress:/data/runtime"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8081"]}
     networks: [zone_b, relay_net]
+
+  pathmon:
+    <<: *app
+    command: ["python", "-m", "uvicorn", "lab.services.pathmon_app:app", "--host", "0.0.0.0", "--port", "8086", "--log-level", "warning"]
+    environment: {N2SF_POLICY_LIVE_DIR: /policy, N2SF_POLICY_STATUS_DIR: /data/policy-status, N2SF_RUNTIME_DIR: /data/runtime, N2SF_CORE_URL: "http://gateway_core:8080", N2SF_EGRESS_URL: "http://gateway_egress:8081", N2SF_UI_DIR: /ui}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/pathmon:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/runtime/pathmon:/data/runtime", "./frontend/dist:/ui:ro"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8086"]}
+    networks: [zone_b]  # 경계 VM 내부망 전용. 읽기 API 는 control 이 관리망으로 중계한다
+
+  control:
+    <<: *app
+    command: ["python", "-m", "uvicorn", "lab.services.control_app:app", "--host", "0.0.0.0", "--port", "8087", "--log-level", "warning"]
+    environment:
+      <<: *oidc
+      N2SF_POLICY_LIVE_DIR: /policy
+      N2SF_POLICY_STATUS_DIR: /data/policy-status
+      N2SF_CONTROL_OIDC_AZP: "${N2SF_CONTROL_OIDC_AZP:-n2sf-terminal}"
+      N2SF_CORE_URL: "http://gateway_core:8080"
+      N2SF_PATHMON_URL: "http://pathmon:8086"
+      N2SF_CONTROL_DATA: /data/control
+      N2SF_UI_DIR: /ui
+    # 정책 묶음 서명 열쇠(state/admin)는 붙이지 않는다. 재개 서명은 state/control 의 재개 전용 열쇠로만(R2-M4)
+    volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "./frontend/dist:/ui:ro"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8087"]}
+    networks: [zone_b, mgmt]  # 둘 다 internal. 포트를 공개하지 않는다
+
+  control_gate:
+    <<: *app
+    command: ["python", "-m", "lab.tools.tcp_gate", "--listen", "0.0.0.0:8087", "--target", "control:8087"]
+    ports: ["127.0.0.1:8087:8087"]  # 호스트에 여는 유일한 포트
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8087"]}
+    depends_on: [control]
+    networks: [mgmt, mgmt_edge]  # 열쇠·상태·볼륨 없음
+
+  dlp:
+    <<: *app
+    command: ["python", "-m", "uvicorn", "lab.services.dlp_app:app", "--host", "0.0.0.0", "--port", "8085", "--log-level", "warning"]
+    volumes: ["${N2SF_STATE_ROOT:-./state}/dlp:/state:ro"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8085"]}
+    networks: [zone_b]  # 경계 VM 내부망 전용. 업무망·외부망에서는 닿지 않는다
 
   node_int:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.node_app:app", "--host", "0.0.0.0", "--port", "8084", "--log-level", "warning"]
-    environment: {N2SF_NODE_ROLE: "int"}
-    volumes: ["./state/node_int:/state:ro"]
+    environment: {N2SF_NODE_ROLE: "int", N2SF_RUNTIME_DIR: /data/runtime}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/node_int:/state:ro", "${N2SF_STATE_ROOT:-./state}/runtime/node_int:/data/runtime"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8084"]}
     networks: [zone_b]
 
   relay:
     <<: *app
+    image: "${N2SF_RELAY_IMAGE:-n2sf-relay-test:local}"
+    build: {context: ., dockerfile: Dockerfile, target: "${N2SF_RELAY_TARGET:-relay-test}"}
     command: ["python", "-m", "uvicorn", "lab.services.relay_app:app", "--host", "0.0.0.0", "--port", "8082", "--log-level", "warning"]
-    volumes: ["./state/relay:/state:ro"]
+    environment: {N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: relay-lab-1}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/relay:/state:ro", "${N2SF_STATE_ROOT:-./state}/obs:/obs"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8082", "/admin/state"]}
     networks: [relay_net, zone_c]
 
   node:
     <<: *app
     command: ["python", "-m", "uvicorn", "lab.services.node_app:app", "--host", "0.0.0.0", "--port", "8083", "--log-level", "warning"]
-    environment: {N2SF_NODE_ROLE: "ext"}
-    volumes: ["./state/node:/state:ro"]
+    environment: {N2SF_NODE_ROLE: "ext", N2SF_OBS_DIR: /obs, N2SF_OBSERVER_ID: node-ext, N2SF_RUNTIME_DIR: /data/runtime}
+    volumes: ["${N2SF_STATE_ROOT:-./state}/node:/state:ro", "${N2SF_STATE_ROOT:-./state}/obs:/obs", "${N2SF_STATE_ROOT:-./state}/runtime/node:/data/runtime"]
+    healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8083"]}
     networks: [zone_c]
 
+  keycloak:  # ICAM 모사(FR-LAB-01, EV01). 개발 모드, 버전·다이제스트 고정. 업무망(로그인)·경계 내부망(JWKS)에만 붙는다
+    labels: *check-labels
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    profiles: [iam]
+    # 렐름 파일의 lab 계정 비밀번호는 ${N2SF_KC_PW_*} 자리표시자다(R1-L3). provision 이 무작위로 만든 state/iam/keycloak.env 에서만 받는다.
+    # 값이 비면 Keycloak 은 자리표시자 글자 그대로를 비밀번호로 가져오므로(실측) 네 값이 모두 16자 이상이 아니면 기동하지 않는다.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - >-
+        for v in "$${N2SF_KC_PW_LAB_USER:-}" "$${N2SF_KC_PW_LAB_EXPERIMENTER:-}" "$${N2SF_KC_PW_LAB_ADMIN:-}" "$${N2SF_KC_PW_LAB_ADMIN2:-}";
+        do [ "$${#v}" -ge 16 ] || { echo "lab 계정 비밀번호 주입 없음(state/iam/keycloak.env): 가져오기를 거부한다" >&2; exit 64; }; done;
+        exec /opt/keycloak/bin/kc.sh "$$@"
+      - kc
+    command: ["start-dev", "--import-realm", "--http-port=8080", "--hostname=http://keycloak:8080", "--health-enabled=true"]
+    # 관리 콘솔 계정은 만들지 않는다(admin/admin 금지). 콘솔이 꼭 필요하면 KC_BOOTSTRAP_ADMIN_USERNAME·PASSWORD 를 이 파일에만 더한다.
+    # 빈 값으로라도 넘기면 Keycloak 26 이 "bootstrap-admin-username available only when bootstrap admin password is set" 으로 끝난다(실측)
+    env_file: [{path: "${N2SF_STATE_ROOT:-./state}/iam/keycloak.env", required: false}]
+    volumes: ["./config/iam:/opt/keycloak/data/import:ro"]
+    # Keycloak 은 기동 때 내장 H2 DB 와 Quarkus 빌드 결과를 이미지 안에 써서 read_only 를 줄 수 없다
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    networks: [zone_a, zone_b]
+
 networks:
-  zone_a: {internal: true}
-  zone_b: {internal: true}
-  relay_net: {internal: true}
-  zone_c: {internal: true}
+  zone_a: {internal: true, labels: *check-labels}
+  zone_b: {internal: true, labels: *check-labels}
+  relay_net: {internal: true, labels: *check-labels}
+  zone_c: {internal: true, labels: *check-labels}
+  mgmt: {internal: true, labels: *check-labels}  # 관리망: control 은 밖으로 나가지 못한다(R2-M4)
+  ui_net: {internal: true, labels: *check-labels}  # terminal_ui ─ terminal_ui_gate 만
+  mgmt_edge:  # control_gate 만. 호스트 127.0.0.1 바인딩 공개용(마스커레이드 끔. Docker Desktop 에서는 이것만으로 바깥이 막히지 않는다)
+    labels: *check-labels
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"
+  ui_edge:  # terminal_ui_gate 만. 호스트 127.0.0.1:8090 공개용(mgmt_edge 와 같은 설정)
+    labels: *check-labels
+    driver_opts:
+      com.docker.network.bridge.enable_ip_masquerade: "false"
+      com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"

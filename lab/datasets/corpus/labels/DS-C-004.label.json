@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-C-004",
+ "file": "C/DS-C-004_대외비.txt",
+ "content_sha256": "5c4c694eb604b4c56914b9abc7b00fd486fb46ecf13b59e0a002a7d77207e9aa",
+ "grade": "C",
+ "basis": {
+  "law": "보안업무규정 제4조",
+  "detail": "보안 취약점 조치 계획"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

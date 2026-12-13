@@ -3,12 +3,14 @@
 사용: python -m lab.terminal.run list        시나리오 목록
       python -m lab.terminal.run A01         한 건 실행
       python -m lab.terminal.run basic       사전 설정이 필요 없는 시나리오 전부 실행하고 결과표 출력
+      python -m lab.terminal.run A01 B01 ...  여러 건을 한 프로세스에서 실행하고 'ID 일치|불일치' 줄만 출력(하나라도 불일치면 종료 1)
 """
 from __future__ import annotations
 
+import argparse
 import sys
 
-from lab.terminal.client import ACTION_KO, Terminal
+from lab.terminal.client import ACTION_KO, MissingToken, Terminal
 from lab.terminal.scenarios import BY_ID, SCENARIOS, Scenario
 
 
@@ -39,12 +41,30 @@ def run_one(t: Terminal, s: Scenario, verbose: bool = True) -> bool:
 
 
 def main() -> None:
-    arg = sys.argv[1] if len(sys.argv) > 1 else "list"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("scenario", nargs="*", default=["list"])
+    parser.add_argument("--experimenter", action="store_true", help="실험자 역할 토큰(N2SF_TOKEN_EXPERIMENTER)을 쓴다")
+    args = parser.parse_args()
+    ids = args.scenario or ["list"]
+    arg = ids[0]
     if arg == "list":
         for s in SCENARIOS:
             print(f"{s.sid}  {s.title}" + (f"   [사전 설정: {s.requires}]" if s.requires else ""))
         return
-    t = Terminal()
+    try:
+        t = Terminal(experimenter=args.experimenter)
+    except MissingToken as exc:
+        print(f"토큰 없음: {exc}", file=sys.stderr)
+        sys.exit(2)
+    if len(ids) > 1:
+        unknown = [i for i in ids if i not in BY_ID]
+        if unknown:
+            print(f"알 수 없는 시나리오: {', '.join(unknown)}")
+            sys.exit(2)
+        results = [(i, run_one(t, BY_ID[i], verbose=False)) for i in ids]
+        for i, ok in results:
+            print(f"{i} {'일치' if ok else '불일치'}")
+        sys.exit(0 if all(ok for _, ok in results) else 1)
     if arg == "basic":
         rows = [(s, run_one(t, s, verbose=False)) for s in SCENARIOS if not s.requires]
         print(f"{'ID':<5}{'기대':<7}{'결과':<6} 제목")

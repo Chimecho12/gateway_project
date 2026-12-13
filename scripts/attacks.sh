@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# 반입 공격(R01~R04, FR-TST-02)과 경로 관제(PC01·PC02, FR-TST-07) 시나리오. 22건 회귀(scripts/suite.sh)와 따로 돈다.
+# 노드 훅은 노드 쪽 실험자 콘솔(lab.tools.ctl)로만, 정책 판은 정책 서명 키를 가진 관리자 도구(lab.tools.policy)로만 바꾼다.
+# 사용: bash scripts/attacks.sh local    (scripts/local_up.sh 환경)
+#       bash scripts/attacks.sh docker   (Docker Compose. 요청은 terminal 컨테이너 안에서 보내고, control 은 호스트 127.0.0.1:8087)
+# 토큰(사용자·실험자·관리자·같은 계정 관리자)은 호스트에서 발급해 실행 때만 넘긴다(scripts/tokens.sh, R2-H1).
+# 호스트 명령은 PYTHON(기본 python3), 컨테이너 안 명령은 늘 python3 이다(R2-L4).
+# 환경 변수(선택): N2SF_STATE_ROOT, N2SF_POLICY_LIVE_DIR, N2SF_ATTACK_RESULTS(결과 JSONL, 기본 .run/attacks/results.jsonl), N2SF_DC_TERM·N2SF_DC_NODE
+set -uo pipefail
+cd "$(dirname "$0")/.."
+MODE="${1:-local}"
+export PYTHONIOENCODING=utf-8  # 호스트(Windows) Python 이 파이프에 콘솔 코드 페이지(cp949)로 쓰면 결과 줄의 "일치" 를 못 읽는다
+PY="${PYTHON:-python3}"
+ST="${N2SF_STATE_ROOT:-state}"
+export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
+. scripts/tokens.sh
+issue_tokens || exit 2
+export N2SF_CORE_URL="${N2SF_CORE_URL:-http://127.0.0.1:8080}" N2SF_CONTROL_URL="${N2SF_CONTROL_URL:-http://127.0.0.1:8087}"
+export N2SF_STATE="$(pwd)/$ST/terminal"
+export N2SF_ATTACK_RESULTS="${N2SF_ATTACK_RESULTS:-.run/attacks/results.jsonl}"
+mkdir -p "$(dirname "$N2SF_ATTACK_RESULTS")"
+# 서비스의 컨테이너 ID(compose 명령으로 한 번만 찾고, 실행은 docker exec 로. compose exec 보다 호출마다 몇 초 빠르다)
+cid() { local id; id=$($2 ps -q "$1" 2>/dev/null | head -1); [ -n "$id" ] || { echo "컨테이너 없음: $1 ($2)" >&2; return 1; }; echo "$id"; }
+DC="${N2SF_DC:-docker compose}"
+if [ "$MODE" = "docker" ]; then
+  TID=$(cid terminal "${N2SF_DC_TERM:-$DC}") && NID=$(cid node "${N2SF_DC_NODE:-$DC}") || exit 2
+  N="docker exec $NID"; XPY=python3
+  # 단말 쪽 전송은 terminal 컨테이너 안에서(읽기 전용이라 결과 줄은 표준 출력으로 받아 호스트 파일에 덧붙인다)
+  tsend() {
+    local out rc
+    out="$(docker exec $(term_env_args) -e N2SF_ATTACK_RESULTS=- "$TID" python3 -m lab.terminal.attack "$@")"; rc=$?
+    printf '%s\n' "$out" | grep -v '^N2SF-RESULT ' || true
+    printf '%s\n' "$out" | sed -n 's/^N2SF-RESULT //p' >> "$N2SF_ATTACK_RESULTS"
+    return $rc
+  }
+  pc01() { tsend pc01 --phase send && "$PY" -m lab.terminal.attack pc01 --phase check; }
+else
+  N=""; XPY="$PY"
+  tsend() { "$PY" -m lab.terminal.attack "$@"; }
+  pc01() { "$PY" -m lab.terminal.attack pc01; }
+fi
+PASS=0; FAIL=0; ROWS=""
+row() { if [ "$2" -eq 0 ]; then PASS=$((PASS+1)); ROWS="$ROWS\n$1  일치"; else FAIL=$((FAIL+1)); ROWS="$ROWS\n$1  불일치"; fi; }
+node_mode() { $N "$XPY" -m lab.tools.ctl node mode "$1" >/dev/null; }
+step() {
+  local name="$1"; shift
+  case "$1" in
+    send) tsend "$@" ;;
+    pc01) pc01 ;;
+    *) "$PY" -m lab.terminal.attack "$@" ;;  # wait·resume: 호스트에서 control(관리망)로
+  esac
+  row "$name" $?
+}
+policy() { "$PY" -m lab.tools.policy apply "$@" --state "$ST" --live "${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"; }
+
+node_mode normal
+node_mode model_swap;      step R01 send R01; node_mode normal
+step R01-정지 wait ext-ai suspended; step R01-재개 resume ext-ai
+node_mode stale_replay;    step R02 send R02
+node_mode replay_verbatim; step R02b send R02b; node_mode normal
+node_mode foreign_key;     step R03 send R03; node_mode normal
+step R03-정지 wait ext-ai suspended; step R03-재개 resume ext-ai
+node_mode skip_precheck;   step R04 send R04; node_mode normal
+policy ohttp_required;     step PC01 pc01; policy default
+node_mode model_swap;      step PC02-1 send R01; node_mode normal
+step PC02-2 wait ext-ai suspended
+step PC02-3 send APV
+step PC02-4 resume ext-ai
+step PC02-5 send OK
+echo -e "시나리오  결과$ROWS"
+echo "합계: $PASS 일치, $FAIL 불일치"
+[ "$FAIL" -eq 0 ]

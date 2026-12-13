@@ -1,0 +1,1 @@
+{"model_id": "mock-llm-1", "kind": "mock", "note": "모의 모델의 가중치 파일 역할. 이 파일의 SHA-256 이 정책 묶음 approved_models.file_sha256 과 같아야 한다.", "template": "[모의 응답] 요청 {chars}자, 자료 {docs}건을 받았습니다. 요청 첫 줄: {first_line}", "first_line_max": 40}

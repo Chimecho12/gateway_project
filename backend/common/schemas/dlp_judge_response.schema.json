@@ -1,0 +1,100 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:dlp:judge-response:1.1",
+  "title": "dlp-svc 판정 응답(DR-SCH-02, contract 1.1)",
+  "description": "판정만 담고 본문을 돌려주지 않는다. 일치한 원문·탐지된 값은 어디에도 넣지 않는다. findings_digest 는 dlp 의 기관 HMAC 하위 키로 만든 값이다. 게이트웨이는 flags 와 reasons 를 판정 코드 사전의 고정 표로만 코드로 옮긴다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "request_ref", "verdict", "reason", "reasons", "aggregate_grade", "components", "findings", "rules", "upgrades", "findings_digest", "defaults_used", "scope_version", "engines", "latency_ms"],
+  "properties": {
+    "contract_version": {"const": "1.1"},
+    "request_ref": {"$ref": "#/$defs/hex64"},
+    "verdict": {"enum": ["PASS", "HOLD", "BLOCK"]},
+    "reason": {"enum": ["NONE", "UNLABELED", "GRADE_OVER_CEILING", "ADVISORY", "RISK"]},
+    "reasons": {"type": "array", "items": {"enum": ["UNLABELED", "GRADE_OVER_CEILING", "ADVISORY", "RISK"]}, "uniqueItems": true},
+    "aggregate_grade": {"$ref": "#/$defs/grade"},
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cid", "grade", "label_grade", "claimed_grade", "basis_kind", "flags", "rule_ids"],
+        "properties": {
+          "cid": {"type": "string", "pattern": "^c[0-9]{1,3}$"},
+          "grade": {"anyOf": [{"$ref": "#/$defs/grade"}, {"type": "null"}]},
+          "label_grade": {"anyOf": [{"$ref": "#/$defs/grade"}, {"type": "null"}]},
+          "claimed_grade": {"$ref": "#/$defs/grade"},
+          "basis_kind": {"enum": ["slot_type", "registry", "ledger", "author", "unresolved", "unlabeled"]},
+          "flags": {"type": "array", "uniqueItems": true, "items": {"enum": ["LABEL_BELOW", "FINGERPRINT_RAISED", "RULE_RAISED", "RULE_ABOVE_LABEL", "REGISTRY_RECLASSIFY", "DEFAULT_GRADE", "OTHER_SESSION"]}},
+          "rule_ids": {"type": "array", "items": {"$ref": "#/$defs/rule_id"}}
+        }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "description": "탐지 건별 요약. 규칙 ID·등급·강도만 있고 일치 원문은 없다.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cid", "rule_id", "strength", "grade", "ho"],
+        "properties": {
+          "cid": {"type": "string", "pattern": "^c[0-9]{1,3}$"},
+          "rule_id": {"$ref": "#/$defs/rule_id"},
+          "strength": {"enum": ["decisive", "advisory", "block"]},
+          "grade": {"anyOf": [{"$ref": "#/$defs/grade"}, {"type": "null"}]},
+          "ho": {"type": ["integer", "null"]}
+        }
+      }
+    },
+    "rules": {
+      "type": "object",
+      "description": "findings 에 나온 규칙의 이름과 법적 연결 사슬(규칙 정의, 원문 아님)",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "tier", "item", "legal_chain"],
+        "properties": {
+          "title": {"type": "string"},
+          "tier": {"type": "string"},
+          "item": {"type": "string"},
+          "legal_chain": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    },
+    "upgrades": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cid", "from", "to", "doc_ids"],
+        "properties": {
+          "cid": {"type": "string"},
+          "from": {"$ref": "#/$defs/grade"},
+          "to": {"$ref": "#/$defs/grade"},
+          "doc_ids": {"type": "array", "items": {"type": "string", "pattern": "^D-[0-9]{4,8}$"}}
+        }
+      }
+    },
+    "findings_digest": {"$ref": "#/$defs/hex64"},
+    "defaults_used": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z_]+@[a-z_]+$"}},
+    "scope_version": {"type": "string"},
+    "engines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine_id", "baseline", "fingerprint", "risk", "presidio"],
+      "properties": {
+        "engine_id": {"type": "string"},
+        "baseline": {"type": "string"},
+        "fingerprint": {"type": "string"},
+        "risk": {"type": "string"},
+        "presidio": {"type": "string", "description": "설치된 판 번호 또는 absent(없으면 기준집 PII 패턴이 같은 칸을 맡는다)"}
+      }
+    },
+    "latency_ms": {"type": "number", "minimum": 0}
+  },
+  "$defs": {
+    "grade": {"enum": ["O", "S", "C"]},
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "rule_id": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]{1,40}$"}
+  }
+}

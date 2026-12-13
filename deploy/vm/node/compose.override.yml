@@ -1,0 +1,22 @@
+# node: 외부 AI 구간(n2sf-cloud, enp0s8)에만 붙는 외부 AI 노드.
+# 공격 훅(R01~R04)은 이 VM 안의 실험자 콘솔(lab.tools.ctl)로만 바꾼다. 시험 관측 기록은 ./state/obs.
+networks:
+  zone_c: !override
+    driver: macvlan
+    driver_opts: {parent: enp0s8}
+    ipam: {config: [{subnet: 10.30.1.0/24, gateway: 10.30.1.1}]}
+
+services:
+  node:
+    networks: !override
+      zone_c: {ipv4_address: 10.30.1.30}
+  terminal: {profiles: [not-on-this-vm]}
+  gateway_core: {profiles: [not-on-this-vm]}
+  gateway_egress: {profiles: [not-on-this-vm]}
+  dlp: {profiles: [not-on-this-vm]}
+  node_int: {profiles: [not-on-this-vm]}
+  pathmon: {profiles: [not-on-this-vm]}
+  control: {profiles: [not-on-this-vm]}
+  relay: {profiles: [not-on-this-vm]}
+  control_gate: {profiles: [not-on-this-vm]}
+  keycloak: {profiles: !override [not-on-this-vm]}

@@ -1,0 +1,185 @@
+{
+  "generated_at": 1796373379.499,
+  "fixed_at": "2026-12-04T14:24+09:00",
+  "criteria_edition": 2,
+  "previous_fixed_at": "2026-12-04",
+  "requests_per_path": 3,
+  "paths": [
+    {
+      "path": "plain",
+      "label": "① 평문 중계",
+      "policy_version": "p-2026-12-04-lab-1-plain",
+      "relay": {
+        "records": 3,
+        "plaintext_visible": 3,
+        "content_types": [
+          "application/json"
+        ],
+        "bytes": [
+          1282,
+          1282,
+          1282
+        ]
+      },
+      "node": {
+        "records": 3,
+        "inst_fields_present": 0,
+        "inst_fields": [],
+        "connection_fields": [],
+        "inst_fields_prev_present": 3,
+        "inst_fields_prev": [
+          "certificate.boundary_kid"
+        ],
+        "src_addrs": [
+          "127.0.0.1"
+        ]
+      },
+      "replies": [
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        }
+      ],
+      "expect": "중계자가 평문을 봄(릴레이 평문 보임 ≥ 1)",
+      "observed": "릴레이 평문 보임 3/3건",
+      "verdict": "met",
+      "note": "경로 ①은 비교용 실험 정책(transport.mode = plain_allowed)에서만 나간다.",
+      "previous": {
+        "edition": 1,
+        "fixed_at": "2026-12-04",
+        "verdict": "met"
+      }
+    },
+    {
+      "path": "ohttp-only",
+      "label": "② OHTTP 단독",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "relay": {
+        "records": 3,
+        "plaintext_visible": 0,
+        "content_types": [
+          "message/ohttp-req"
+        ],
+        "bytes": [
+          859,
+          859,
+          859
+        ]
+      },
+      "node": {
+        "records": 3,
+        "inst_fields_present": 0,
+        "inst_fields": [],
+        "connection_fields": [],
+        "inst_fields_prev_present": 0,
+        "inst_fields_prev": [],
+        "src_addrs": [
+          "127.0.0.1"
+        ]
+      },
+      "replies": [
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        }
+      ],
+      "expect": "릴레이는 암호문(평문 보임 0), 노드의 기관 식별 필드 0",
+      "observed": "릴레이 평문 보임 0/3건, 노드 기관 식별 필드 있음 0/3건(연결 계층 0종)",
+      "verdict": "met",
+      "note": null,
+      "previous": {
+        "edition": 1,
+        "fixed_at": "2026-12-04",
+        "verdict": "met"
+      }
+    },
+    {
+      "path": "ohttp",
+      "label": "③ OHTTP + 게이트웨이",
+      "policy_version": "p-2026-12-04-lab-1-plain",
+      "relay": {
+        "records": 3,
+        "plaintext_visible": 0,
+        "content_types": [
+          "message/ohttp-req"
+        ],
+        "bytes": [
+          1579,
+          1579,
+          1579
+        ]
+      },
+      "node": {
+        "records": 3,
+        "inst_fields_present": 0,
+        "inst_fields": [],
+        "connection_fields": [],
+        "inst_fields_prev_present": 3,
+        "inst_fields_prev": [
+          "certificate.boundary_kid",
+          "header.n2sf-certificate"
+        ],
+        "src_addrs": [
+          "127.0.0.1"
+        ]
+      },
+      "replies": [
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        },
+        {
+          "action": "PASS",
+          "codes": [
+            "PASS"
+          ]
+        }
+      ],
+      "expect": "릴레이는 암호문(평문 보임 0), 노드의 기관 식별 필드 0",
+      "observed": "릴레이 평문 보임 0/3건, 노드 기관 식별 필드 있음 0/3건(연결 계층 0종)",
+      "verdict": "met",
+      "note": "이전 기준(1판)만 센 필드: certificate.boundary_kid, header.n2sf-certificate(2판은 모든 기관이 같은 값인 공용 경계 키 ID 와 운반 헤더 자체를 세지 않는다).",
+      "previous": {
+        "edition": 1,
+        "fixed_at": "2026-12-04",
+        "verdict": "not_met"
+      }
+    }
+  ]
+}

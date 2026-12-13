@@ -1,0 +1,83 @@
+{
+  "auto_actions": [
+    {
+      "action_id": 1,
+      "rule_id": "PC02",
+      "kind": "suspend_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-DRF",
+      "policy_version": "p-2026-12-04-lab-1",
+      "ts": 1796336593.9191754,
+      "applied": false,
+      "applied_by": "core",
+      "result": "core 가 정지 상태를 기록함"
+    },
+    {
+      "action_id": 2,
+      "rule_id": "PC02",
+      "kind": "suspend_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-FNO",
+      "policy_version": "p-2026-12-04-lab-1",
+      "ts": 1796336622.0528102,
+      "applied": true,
+      "result": "정지 기록(core 는 다음 요청부터 B-APV)"
+    },
+    {
+      "action_id": 3,
+      "rule_id": "PC01",
+      "kind": "block",
+      "dest_id": "ext-ai",
+      "reason_code": "B-PTH",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-req",
+      "ts": 1796336638.095945,
+      "applied": true,
+      "result": "이미 차단됨(core·egress), 이벤트와 정책 버전을 기록"
+    },
+    {
+      "action_id": 4,
+      "rule_id": "PC02",
+      "kind": "suspend_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-DRF",
+      "policy_version": "p-2026-12-04-lab-1",
+      "ts": 1796336646.35448,
+      "applied": true,
+      "result": "정지 기록(core 는 다음 요청부터 B-APV)"
+    },
+    {
+      "action_id": 5,
+      "rule_id": "PC02",
+      "kind": "suspend_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-DRF",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.485512,
+      "applied": true,
+      "result": "정지 기록(core 는 다음 요청부터 B-APV)"
+    },
+    {
+      "action_id": 6,
+      "rule_id": "PC02",
+      "kind": "suspend_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-FNO",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336699.5219185,
+      "applied": true,
+      "result": "정지 기록(core 는 다음 요청부터 B-APV)"
+    }
+  ],
+  "proposals": [
+    {
+      "proposal_id": 1,
+      "rule_id": "PC02",
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "reason_code": "D-DRF",
+      "ts": 1796336593.9191754,
+      "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
+      "applied": false
+    }
+  ]
+}

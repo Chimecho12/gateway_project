@@ -1,0 +1,282 @@
+{
+  "proposals": [
+    {
+      "proposal_id": 1,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "approved",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": "aae550e0912e4f4d",
+      "policy_version": "p-2026-12-04-lab-1",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336599.382,
+      "decided_at": 1796336600.84,
+      "signature_key_id": "POL-ADMIN-01",
+      "status_seq": 2
+    },
+    {
+      "proposal_id": 2,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "approved",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": "aae550e0912e4f4d",
+      "policy_version": "p-2026-12-04-lab-1",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336627.416,
+      "decided_at": 1796336628.763,
+      "signature_key_id": "POL-ADMIN-01",
+      "status_seq": 4
+    },
+    {
+      "proposal_id": 3,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "approved",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": "aae550e0912e4f4d",
+      "policy_version": "p-2026-12-04-lab-1",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336652.85,
+      "decided_at": 1796336654.185,
+      "signature_key_id": "POL-ADMIN-01",
+      "status_seq": 6
+    },
+    {
+      "proposal_id": 4,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "approved",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": "aae550e0912e4f4d",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336675.309,
+      "decided_at": 1796336676.671,
+      "signature_key_id": "POL-ADMIN-01",
+      "status_seq": 8
+    },
+    {
+      "proposal_id": 5,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "approved",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": "aae550e0912e4f4d",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336704.134,
+      "decided_at": 1796336705.509,
+      "signature_key_id": "POL-ADMIN-01",
+      "status_seq": 10
+    },
+    {
+      "proposal_id": 99,
+      "kind": "resume_destination",
+      "dest_id": "ext-ai",
+      "status": "pending",
+      "author_ref": "4bb761d9a83acb71",
+      "approver_ref": null,
+      "policy_version": "p-2026-12-04-lab-1",
+      "reason": "노드 정상화 확인",
+      "created_at": 1796336800.0,
+      "decided_at": null,
+      "signature_key_id": null,
+      "status_seq": null
+    }
+  ],
+  "history": [
+    {
+      "seq": 4,
+      "ts": 1796336627.416,
+      "kind": "request_resume",
+      "proposal_id": 2,
+      "proposal": {
+        "proposal_id": 2,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "pending",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": null,
+        "policy_version": "p-2026-12-04-lab-1",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336627.416,
+        "decided_at": null,
+        "signature_key_id": null,
+        "status_seq": null
+      }
+    },
+    {
+      "seq": 5,
+      "ts": 1796336628.307,
+      "kind": "approve_rejected",
+      "proposal_id": 2,
+      "actor_ref": "4bb761d9a83acb71",
+      "reason": "GOV-POL-01"
+    },
+    {
+      "seq": 6,
+      "ts": 1796336628.763,
+      "kind": "approve",
+      "proposal_id": 2,
+      "proposal": {
+        "proposal_id": 2,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "approved",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": "aae550e0912e4f4d",
+        "policy_version": "p-2026-12-04-lab-1",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336627.416,
+        "decided_at": 1796336628.763,
+        "signature_key_id": "POL-ADMIN-01",
+        "status_seq": 4
+      }
+    },
+    {
+      "seq": 7,
+      "ts": 1796336652.85,
+      "kind": "request_resume",
+      "proposal_id": 3,
+      "proposal": {
+        "proposal_id": 3,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "pending",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": null,
+        "policy_version": "p-2026-12-04-lab-1",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336652.85,
+        "decided_at": null,
+        "signature_key_id": null,
+        "status_seq": null
+      }
+    },
+    {
+      "seq": 8,
+      "ts": 1796336653.727,
+      "kind": "approve_rejected",
+      "proposal_id": 3,
+      "actor_ref": "4bb761d9a83acb71",
+      "reason": "GOV-POL-01"
+    },
+    {
+      "seq": 9,
+      "ts": 1796336654.185,
+      "kind": "approve",
+      "proposal_id": 3,
+      "proposal": {
+        "proposal_id": 3,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "approved",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": "aae550e0912e4f4d",
+        "policy_version": "p-2026-12-04-lab-1",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336652.85,
+        "decided_at": 1796336654.185,
+        "signature_key_id": "POL-ADMIN-01",
+        "status_seq": 6
+      }
+    },
+    {
+      "seq": 10,
+      "ts": 1796336675.309,
+      "kind": "request_resume",
+      "proposal_id": 4,
+      "proposal": {
+        "proposal_id": 4,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "pending",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": null,
+        "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336675.309,
+        "decided_at": null,
+        "signature_key_id": null,
+        "status_seq": null
+      }
+    },
+    {
+      "seq": 11,
+      "ts": 1796336676.233,
+      "kind": "approve_rejected",
+      "proposal_id": 4,
+      "actor_ref": "4bb761d9a83acb71",
+      "reason": "GOV-POL-01"
+    },
+    {
+      "seq": 12,
+      "ts": 1796336676.671,
+      "kind": "approve",
+      "proposal_id": 4,
+      "proposal": {
+        "proposal_id": 4,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "approved",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": "aae550e0912e4f4d",
+        "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336675.309,
+        "decided_at": 1796336676.671,
+        "signature_key_id": "POL-ADMIN-01",
+        "status_seq": 8
+      }
+    },
+    {
+      "seq": 13,
+      "ts": 1796336704.134,
+      "kind": "request_resume",
+      "proposal_id": 5,
+      "proposal": {
+        "proposal_id": 5,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "pending",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": null,
+        "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336704.134,
+        "decided_at": null,
+        "signature_key_id": null,
+        "status_seq": null
+      }
+    },
+    {
+      "seq": 14,
+      "ts": 1796336705.076,
+      "kind": "approve_rejected",
+      "proposal_id": 5,
+      "actor_ref": "4bb761d9a83acb71",
+      "reason": "GOV-POL-01"
+    },
+    {
+      "seq": 15,
+      "ts": 1796336705.509,
+      "kind": "approve",
+      "proposal_id": 5,
+      "proposal": {
+        "proposal_id": 5,
+        "kind": "resume_destination",
+        "dest_id": "ext-ai",
+        "status": "approved",
+        "author_ref": "4bb761d9a83acb71",
+        "approver_ref": "aae550e0912e4f4d",
+        "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+        "reason": "노드 정상화 확인",
+        "created_at": 1796336704.134,
+        "decided_at": 1796336705.509,
+        "signature_key_id": "POL-ADMIN-01",
+        "status_seq": 10
+      }
+    }
+  ]
+}

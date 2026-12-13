@@ -6,6 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     "cryptography>=42",
     "jsonschema>=4.20",
+    "PyJWT>=2.15.1",
+    "PyYAML>=6",
 ]
 
 [project.optional-dependencies]
@@ -14,3 +16,4 @@ test = ["pytest>=8"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["testkit/scenarios"]
+markers = ["heavy: 선택 의존성(transformers·torch)과 내려받은 가중치가 있어야 도는 시험(EV04 등). 없으면 건너뛴다."]

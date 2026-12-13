@@ -1,0 +1,8 @@
+# /etc/netplan/60-n2sf.yaml (chmod 600). 내부망 어댑터 2~4 를 운영체제 주소 없이 켠다.
+# 주소는 macvlan 컨테이너만 가진다. 없는 어댑터는 optional 이라 무시된다.
+network:
+  version: 2
+  ethernets:
+    enp0s8: {dhcp4: false, dhcp6: false, link-local: [], optional: true}
+    enp0s9: {dhcp4: false, dhcp6: false, link-local: [], optional: true}
+    enp0s10: {dhcp4: false, dhcp6: false, link-local: [], optional: true}

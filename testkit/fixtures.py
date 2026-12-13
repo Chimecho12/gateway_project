@@ -1,30 +1,52 @@
 """시험 환경 조립.
 
-카탈로그 관리자·분류자·기준집 관리자·게이트웨이·사용자 키를 만들고,
+카탈로그 관리자·분류자·기준집 관리자·기관 확인서·정책·노드 증거·사용자 키와 시험 발급자 키를 만들고,
 합성 자료로 등급 등록부를 채우고, O 확정 코퍼스로 등급 근거 기준집을 컴파일한다.
+게이트웨이 core 와 dlp-svc 판정기를 같은 프로세스에서 엮는다(dlp 는 InProcessDlpClient 로 넘긴다).
 자료는 모두 합성이며 실제 기관 문서가 아니다.
 """
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from pathlib import Path
 
 from backend.catalog.store import CatalogStore
-from backend.common.canonical import derive_key
+from backend.common.canonical import derive_key, sha256_hex
 from backend.common.grade import Grade
+from backend.common.oidc import EXPERIMENTER_ROLE
+from backend.common.policy import PolicyBundle, load_bundle, sign_bundle
+from backend.common.refs import InstitutionRefs
+from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing, SigningKey, sign_object
-from backend.gateway.certificate.builder import CertificateIssuer
-from backend.gateway.evidence.baseline import Baseline, compile_baseline, load_baseline, load_source
-from backend.gateway.evidence.engine import EvidenceEngine
-from backend.gateway.grading.resolver import GradeResolver
-from backend.gateway.inspection.engine import InspectionEngine
-from backend.gateway.inspection.rules import risky_prompt_inspector
-from backend.gateway.labels.registry import RegistryStore
-from backend.gateway.labels.sentence_index import SentenceIndex
-from backend.gateway.labels.session import ResponseLedger, SessionStore
-from backend.gateway.pipeline import GatewayPipeline
-from backend.gateway.policy.egress import Destination, EgressPolicy
+from backend.common.text import normalize_content
+from backend.dlp.engines.baseline.baseline import Baseline, compile_baseline, load_baseline, load_source
+from backend.dlp.engines.baseline.engine import EvidenceEngine
+from backend.dlp.engines.baseline.fingerprint import SentenceIndex
+from backend.dlp.engines.risk.engine import InspectionEngine
+from backend.dlp.engines.risk.rules import risky_prompt_inspector
+from backend.dlp.judge import DlpJudge
+from backend.dlp.scope import load_scope
+from backend.gateway.core.auth import OidcConfig, TokenVerifier
+from backend.gateway.core.certificate import CertificateIssuer
+from backend.gateway.core.dlp_client import DlpClient, InProcessDlpClient
+from backend.gateway.core.import_judge import ImportJudge, NonceLedger
+from backend.gateway.core.labels.registry import RegistryStore
+from backend.gateway.core.labels.session import ResponseLedger, SessionStore
+from backend.gateway.core.pipeline import Decision, GatewayPipeline, RequestMeta
+from backend.gateway.core.policy_store import PolicyStore
+from backend.gateway.core.records import VerdictStore
 from backend.node.precheck import NodePrecheck
+from backend.node.weights import weights_sha256
+from lab.config import SHARED_BOUNDARY_KID
+from lab.tools import issuer as test_issuer
+
+ROOT = Path(__file__).resolve().parents[1]
+MOCK_MODEL_ID = "mock-llm-1"
+MOCK_MODEL_HASH = weights_sha256(ROOT / "lab" / "models" / "mock-llm-1.weights.json")
+TEST_KEY_CONFIG_SHA256 = sha256_hex(b"test-ohttp-key-config")
+TEST_TERMINAL_ID = "TERM-T-001"
+SCOPE_VERSION = load_scope().version
 
 COMMON_PHRASE = "본 문서는 시민안전과에서 작성하였으며 관련 법령에 따라 관리된다."
 
@@ -81,6 +103,31 @@ PUBLIC_TEXTS: list[str] = [
 ]
 
 
+class TestPipeline:
+    """시험용 감싸개: meta 를 주지 않으면 유효한 시험 토큰(n2sf-user)과 단말 ID 를 붙여 core 에 넘긴다."""
+
+    __test__ = False
+
+    def __init__(self, core: GatewayPipeline, token) -> None:
+        self.core = core
+        self._token = token
+
+    def meta(self, transport: str | None = None, **token_kw) -> RequestMeta:
+        return RequestMeta(authorization=f"Bearer {self._token(**token_kw)}", terminal_id=TEST_TERMINAL_ID, transport=transport)
+
+    def experimental_meta(self, transport: str) -> RequestMeta:
+        return self.meta(transport, roles=("n2sf-user", EXPERIMENTER_ROLE))
+
+    def evaluate(self, body: dict | bytes, meta: RequestMeta | None = None) -> Decision:
+        return self.core.evaluate(body, meta or self.meta())
+
+    async def handle(self, body: dict | bytes, sender, meta: RequestMeta | None = None):
+        return await self.core.handle(body, meta or self.meta(), sender)
+
+    def commit_response(self, decision: Decision, response_text: object):
+        return self.core.commit_response(decision, response_text)
+
+
 @dataclass
 class World:
     catalog: CatalogStore
@@ -90,14 +137,57 @@ class World:
     baseline_doc: dict
     sessions: SessionStore
     ledger: ResponseLedger
-    policy: EgressPolicy
-    pipeline: GatewayPipeline
+    policy: PolicyStore
+    pipeline: TestPipeline
     gateway_ring: KeyRing
     baseline_ring: KeyRing
     user_keys: dict[str, SigningKey]
     documents: dict[str, str]
     node_ext: NodePrecheck
     clock: list[float]
+    dlp: DlpJudge | None = None
+    node_keys: dict[str, SigningKey] = field(default_factory=dict)
+    policy_key: SigningKey | None = None
+    resume_key: SigningKey | None = None  # 재개 전용 열쇠(POL-RESUME-01, R2-M4)
+    issuer_jwk: dict = field(default_factory=dict)
+    refs: InstitutionRefs | None = None
+    store: VerdictStore | None = None
+    node_int: NodePrecheck | None = None
+    boundary_ring: KeyRing | None = None
+
+    def token(self, sub: str = "user-001", roles: tuple[str, ...] = ("n2sf-user",), ttl: int = 300, **kw) -> str:
+        extra = {"n2sf_tid": TEST_TERMINAL_ID, **kw.pop("extra", {})}
+        return test_issuer.mint(self.issuer_jwk, sub, roles, ttl=ttl, extra=extra, **kw)
+
+
+def policy_source(*, ohttp_only: bool = False, model_hash: str = MOCK_MODEL_HASH, mode: str = "plain_allowed", current_certificate: bool = False) -> dict:
+    model = [{"model_id": MOCK_MODEL_ID, "file_sha256": model_hash, "deepprove_commitment": None}]
+    return {
+        "typ": "n2sf-policy-bundle",
+        "bundle_version": "4",
+        "issue": 1,
+        "policy_version": "p-2026-12-04-test-1",
+        "scope_version": SCOPE_VERSION,
+        "transport": {
+            "mode": mode,
+            "relays": [{"relay_id": "relay-test-1", "operator": "중계 사업자(시험)", "role": "ohttp_relay"}],
+            "key_pins": [{"dest_id": "ext-ai", "key_id": 1, "config_sha256": TEST_KEY_CONFIG_SHA256}],
+            "padding": {"enabled": False, "bucket_bytes": 0},
+            "unencapsulated_response": "discard",
+        },
+        "destinations": [
+            {
+                "dest_id": "ext-ai", "operator": "외부 상용 AI 모사(시험)", "grade_ceiling": "O", "status": "active", "route": "ohttp",
+                "request_models": ["ext-gpt2"], "approved_node_kids": ["NODE-EXT-01"], "approved_models": model,
+            },
+            {
+                "dest_id": "int-ai", "operator": "기관 내부 S등급 AI(가정)", "grade_ceiling": "S", "status": "active", "route": "internal",
+                "request_models": ["int-llm"], "approved_node_kids": ["NODE-INT-01"], "approved_models": model,
+            },
+        ],
+        "auto_rules": {"suspend_on": ["D-FNO", "D-DRF"]},
+        "experiments": {"ohttp_only": ohttp_only, "current_certificate": current_certificate},
+    }
 
 
 def sign_catalog(admin: SigningKey) -> tuple[list[dict], list[dict]]:
@@ -129,15 +219,32 @@ def open_corpus(docs: dict[str, dict]) -> list[str]:
     return [d["content"] for d in docs.values() if d["grade"] == "O"] + PUBLIC_TEXTS
 
 
-def build_world(extra_documents: dict[str, dict] | None = None) -> World:
+def build_world(
+    extra_documents: dict[str, dict] | None = None,
+    *,
+    ohttp_only: bool = False,
+    current_certificate: bool = False,
+    dlp: DlpClient | None = None,
+    audit_dir: Path | None = None,
+    status_path: Path | None = None,
+    telemetry=None,
+) -> World:
     """extra_documents는 등록부에만 넣고 O 확정 코퍼스에는 넣지 않는다(오분류 자료 시험용)."""
     admin = SigningKey.generate("CAT-ADMIN-01")
     classifier = SigningKey.generate("CLS-001")
     baseline_admin = SigningKey.generate("GEB-ADMIN-01")
-    gateway_key = SigningKey.generate("GW-01")
+    inst_cert = SigningKey.generate("INST-CERT-01")
+    boundary = SigningKey.generate(SHARED_BOUNDARY_KID)  # 공용 경계 키(FR-CRT-06)
+    policy_key = SigningKey.generate("POL-ADMIN-01")
+    resume_key = SigningKey.generate("POL-RESUME-01")
+    node_keys = {kid: SigningKey.generate(kid) for kid in ("NODE-EXT-01", "NODE-INT-01")}
     users = {uid: SigningKey.generate(uid) for uid in ("user-001", "user-002")}
-    inst_key = os.urandom(32)
+    hmac_master = os.urandom(32)
+    issuer_jwk, issuer_jwks = test_issuer.generate()
     clock = [1_800_000_000.0]
+
+    def now() -> float:
+        return clock[0]
 
     templates, slot_types = sign_catalog(admin)
     catalog = CatalogStore.from_signed(templates, slot_types, KeyRing([admin.verify_key()]))
@@ -145,40 +252,58 @@ def build_world(extra_documents: dict[str, dict] | None = None) -> World:
     all_docs = {**DOCUMENTS, **(extra_documents or {})}
     contents = {doc_id: d["content"] for doc_id, d in all_docs.items()}
     registry = RegistryStore.build(sign_registry(classifier, all_docs), contents, KeyRing([classifier.verify_key()]))
-    index = SentenceIndex.build(registry, key=derive_key(inst_key, "sentence-index"))
 
+    # dlp-svc 판정기(기관 HMAC 에서 나눈 하위 키만 받는다)
+    index = SentenceIndex.build(
+        ((doc_id, Grade.parse(d["grade"]), normalize_content(d["content"])) for doc_id, d in all_docs.items()),
+        derive_key(hmac_master, "sentence-index"),
+    )
     baseline_ring = KeyRing([baseline_admin.verify_key()])
     baseline_doc = compile_baseline(load_source(), open_corpus(DOCUMENTS), "GEB-2026-11-29", baseline_admin)
     baseline = load_baseline(baseline_doc, baseline_ring)
-    evidence = EvidenceEngine(baseline, key=derive_key(inst_key, "evidence"))
+    judge = DlpJudge(
+        baseline=baseline,
+        fingerprint=index,
+        evidence=EvidenceEngine(baseline, key=derive_key(hmac_master, "evidence")),
+        risk=InspectionEngine([risky_prompt_inspector()], key=derive_key(hmac_master, "inspection")),
+        scope=load_scope(),
+        findings_key=derive_key(hmac_master, "dlp-findings"),
+    )
 
-    sessions = SessionStore(derive_key(inst_key, "session"))
+    # 게이트웨이 core
+    refs = InstitutionRefs(hmac_master)
+    sessions = SessionStore(refs.key("session"))
     ledger = ResponseLedger()
     user_ring = KeyRing([k.verify_key() for k in users.values()])
-    policy = EgressPolicy(
-        [
-            Destination("ext-ai", Grade.O, frozenset({"ext-gpt2"}), "NODE-EXT-01", True, "외부 상용 AI 모사(OHTTP 경유)"),
-            Destination("int-ai", Grade.S, frozenset({"int-llm"}), "NODE-INT-01", False, "기관 내부 S등급 AI(가정)"),
-        ],
-        version="POL-2026-11-29",
-    )
-    inspection = InspectionEngine([risky_prompt_inspector()], key=derive_key(inst_key, "inspection"))
-    issuer = CertificateIssuer(gateway_key, derive_key(inst_key, "body-salt"), ttl_seconds=120, clock=lambda: clock[0])
-    resolver = GradeResolver(catalog, registry, index, sessions, ledger, user_ring)
-    pipeline = GatewayPipeline(
+    policy_ring = KeyRing([policy_key.verify_key()])
+    bundle: PolicyBundle = load_bundle(sign_bundle(policy_key, policy_source(ohttp_only=ohttp_only, current_certificate=current_certificate)), policy_ring)
+    policy = PolicyStore(bundle, KeyRing([resume_key.verify_key()]), status_path)  # 상태 재개는 재개 전용 링으로만
+    store = VerdictStore(audit_dir, StoreKey.generate() if audit_dir is not None else None)  # 디스크는 저장 시 암호화(R1-M13)
+    verifier = TokenVerifier(OidcConfig(issuer=test_issuer.ISSUER, audience=test_issuer.AUDIENCE, algorithms=(test_issuer.ALGORITHM,), jwks=issuer_jwks))
+    core = GatewayPipeline(
         catalog=catalog,
         registry=registry,
-        resolver=resolver,
-        evidence=evidence,
         sessions=sessions,
         ledger=ledger,
+        user_keys=user_ring,
         policy=policy,
-        inspection=inspection,
-        issuer=issuer,
+        dlp=dlp or InProcessDlpClient(judge.judge),
+        issuer=CertificateIssuer(inst_cert, refs, boundary_key=boundary, ttl_seconds=120, clock=now),
+        refs=refs,
+        verifier=verifier,
+        importer=ImportJudge(KeyRing([k.verify_key() for k in node_keys.values()]), NonceLedger(now), now),
+        telemetry=telemetry,
+        store=store,
     )
-    gateway_ring = KeyRing([gateway_key.verify_key()])
-    node_ext = NodePrecheck("NODE-EXT-01", Grade.O, gateway_ring, clock=lambda: clock[0])
-    return World(
-        catalog, registry, index, baseline, baseline_doc, sessions, ledger, policy, pipeline,
-        gateway_ring, baseline_ring, users, contents, node_ext, clock,
+    gateway_ring = KeyRing([inst_cert.verify_key()])
+    boundary_ring = KeyRing([boundary.verify_key()])
+    world = World(
+        catalog, registry, index, baseline, baseline_doc, sessions, ledger, policy, None,  # type: ignore[arg-type]
+        gateway_ring, baseline_ring, users, contents,
+        NodePrecheck("ext-ai", Grade.O, boundary_ring, clock=now, external=True), clock,
+        dlp=judge, node_keys=node_keys, policy_key=policy_key, resume_key=resume_key, issuer_jwk=issuer_jwk, refs=refs, store=store,
+        node_int=NodePrecheck("int-ai", Grade.S, gateway_ring, clock=now),
+        boundary_ring=boundary_ring,
     )
+    world.pipeline = TestPipeline(core, world.token)
+    return world

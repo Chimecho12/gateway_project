@@ -1,0 +1,876 @@
+{
+  "record_version": "1",
+  "count": 5,
+  "records": [
+    {
+      "record_version": "1",
+      "ts": 1796336723.789,
+      "request_ref": "d703c2f9aa883d8a23d8239aaaa8ed835a3145d5e2c639fb3140848fa8524113",
+      "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+      "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+      "role": "n2sf-user",
+      "path_mode": "ohttp",
+      "experimental": false,
+      "posture": "unknown",
+      "stages": [
+        {
+          "stage": "auth",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.637,
+          "note": null
+        },
+        {
+          "stage": "posture",
+          "result": "unknown",
+          "codes": [],
+          "latency_ms": 0.066,
+          "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+        },
+        {
+          "stage": "format",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 3.321,
+          "note": null
+        },
+        {
+          "stage": "dlp",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 7.543,
+          "note": null
+        },
+        {
+          "stage": "certificate",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 1.824,
+          "note": null
+        },
+        {
+          "stage": "send",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 1568.536,
+          "note": null
+        },
+        {
+          "stage": "import",
+          "result": "block",
+          "codes": [
+            "D-EVI"
+          ],
+          "latency_ms": 0.66,
+          "note": "서명된 응답과 받은 응답이 다름"
+        },
+        {
+          "stage": "deliver",
+          "result": "not_reached",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": null
+        },
+        {
+          "stage": "record",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.044,
+          "note": null
+        }
+      ],
+      "action": "BLOCK",
+      "codes": [
+        "D-EVI"
+      ],
+      "controls": [
+        {
+          "code": "D-EVI",
+          "control_id": "부록 1 확인 필요"
+        }
+      ],
+      "aggregate_grade": "O",
+      "dest_id": "ext-ai",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "defaults_used": [
+        "AGY_WORD@free_text",
+        "AGY_WORD@slot",
+        "LAW_ID@attachment_rag",
+        "LAW_ID@free_text",
+        "LAW_ID@slot",
+        "PII@free_text",
+        "PII@slot",
+        "REG_FP@free_text",
+        "REG_FP@slot",
+        "SEC_MARK@attachment_rag",
+        "SEC_MARK@free_text",
+        "SEC_MARK@slot"
+      ],
+      "cert_hash": "7b6c206e1599c9b5a7d7d1bb2e714072481afa9e3d5984de4104e5a7396cbd3a",
+      "evidence_hash": "f034d60ce5adc994f82d9bb34218157249a75fe52ff6e982565d5938b85b3b52",
+      "detail": {
+        "manifest_hash": "e2262db40b071c352a39bd01cd980fd91978413f8fa2e4bf43871306df8cb329",
+        "session_floor": "O",
+        "components": [
+          {
+            "cid": "c1",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+          },
+          {
+            "cid": "c2",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+          },
+          {
+            "cid": "c3",
+            "kind": "document",
+            "grade": "O",
+            "basis_kind": "registry",
+            "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+          },
+          {
+            "cid": "c4",
+            "kind": "free_text",
+            "grade": "O",
+            "basis_kind": "author",
+            "basis_hash": "dc72d9961af856881b18a30119a932ee4ab65603b3cff9cc2e104d96f290d4aa"
+          }
+        ],
+        "label_mismatches": [],
+        "upgrades": [],
+        "unresolved": [],
+        "coverage": {
+          "covered": true,
+          "first_diff_index": null
+        },
+        "evidence": {
+          "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+          "decisive_rules": [],
+          "advisory_rules": [],
+          "risk_rules": [],
+          "statement_digest": "63d9858cf29ed7c36b752f8b195b6a956b78abe6c5471c67a395ce705e172028"
+        },
+        "dlp": {
+          "verdict": "PASS",
+          "reasons": [],
+          "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+          "engines": {
+            "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+            "baseline": "GEB-LAB-1",
+            "fingerprint": "shingle-20",
+            "risk": "risky-prompt",
+            "presidio": "absent"
+          },
+          "latency_ms": 1.857,
+          "contract_version": "1.1"
+        },
+        "import": {
+          "ok": false,
+          "code": "D-EVI",
+          "step": 6,
+          "detail": "서명된 응답과 받은 응답이 다름",
+          "latency_ms": 0.66,
+          "node_kid": "NODE-EXT-01",
+          "model_id": "mock-llm-1"
+        }
+      }
+    },
+    {
+      "record_version": "1",
+      "ts": 1796336720.495,
+      "request_ref": "4ab8a527da6d00a10b5847f8c4503d73acf792cc3b548d1171eca7e2403a6ba4",
+      "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+      "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+      "role": "n2sf-user",
+      "path_mode": "ohttp-only",
+      "experimental": true,
+      "posture": "unknown",
+      "stages": [
+        {
+          "stage": "auth",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.698,
+          "note": null
+        },
+        {
+          "stage": "posture",
+          "result": "unknown",
+          "codes": [],
+          "latency_ms": 0.071,
+          "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+        },
+        {
+          "stage": "format",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 4.212,
+          "note": null
+        },
+        {
+          "stage": "dlp",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 8.554,
+          "note": null
+        },
+        {
+          "stage": "certificate",
+          "result": "skipped",
+          "codes": [],
+          "latency_ms": 0.013,
+          "note": "실험 정책: 경로 ② OHTTP 단독(확인서·처리 증거 끔)"
+        },
+        {
+          "stage": "send",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 1648.186,
+          "note": null
+        },
+        {
+          "stage": "import",
+          "result": "skipped",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": "실험 정책: 처리 증거 대조 끔"
+        },
+        {
+          "stage": "deliver",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.003,
+          "note": "실험 경로: 응답 원장 미기록"
+        },
+        {
+          "stage": "record",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.061,
+          "note": null
+        }
+      ],
+      "action": "PASS",
+      "codes": [
+        "PASS"
+      ],
+      "controls": [
+        {
+          "code": "PASS",
+          "control_id": "-"
+        }
+      ],
+      "aggregate_grade": "O",
+      "dest_id": "ext-ai",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "defaults_used": [
+        "AGY_WORD@free_text",
+        "AGY_WORD@slot",
+        "LAW_ID@attachment_rag",
+        "LAW_ID@free_text",
+        "LAW_ID@slot",
+        "PII@free_text",
+        "PII@slot",
+        "REG_FP@free_text",
+        "REG_FP@slot",
+        "SEC_MARK@attachment_rag",
+        "SEC_MARK@free_text",
+        "SEC_MARK@slot"
+      ],
+      "cert_hash": null,
+      "evidence_hash": null,
+      "detail": {
+        "manifest_hash": "1559bd457d78fcbe1d03f99d11fae2ba271331a8888de561aaf3ba83d741d049",
+        "session_floor": "O",
+        "components": [
+          {
+            "cid": "c1",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+          },
+          {
+            "cid": "c2",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+          },
+          {
+            "cid": "c3",
+            "kind": "document",
+            "grade": "O",
+            "basis_kind": "registry",
+            "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+          },
+          {
+            "cid": "c4",
+            "kind": "free_text",
+            "grade": "O",
+            "basis_kind": "author",
+            "basis_hash": "ecec543383f02ba1e547eacbb3918d849d4962ce7b1faff67b27bf93f86c2752"
+          }
+        ],
+        "label_mismatches": [],
+        "upgrades": [],
+        "unresolved": [],
+        "coverage": {
+          "covered": true,
+          "first_diff_index": null
+        },
+        "evidence": {
+          "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+          "decisive_rules": [],
+          "advisory_rules": [],
+          "risk_rules": [],
+          "statement_digest": "5fcb1f6088c3602c39589fa6c98cc615967ddea67257e3b4900e3ce93b177d12"
+        },
+        "dlp": {
+          "verdict": "PASS",
+          "reasons": [],
+          "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+          "engines": {
+            "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+            "baseline": "GEB-LAB-1",
+            "fingerprint": "shingle-20",
+            "risk": "risky-prompt",
+            "presidio": "absent"
+          },
+          "latency_ms": 1.649,
+          "contract_version": "1.1"
+        }
+      }
+    },
+    {
+      "record_version": "1",
+      "ts": 1796336714.207,
+      "request_ref": "35c9eec55b057108ce0d0d53a78795a5cec727544b592dea1ebc980f485f10e7",
+      "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+      "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+      "role": "n2sf-user",
+      "path_mode": "ohttp",
+      "experimental": false,
+      "posture": "unknown",
+      "stages": [
+        {
+          "stage": "auth",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.714,
+          "note": null
+        },
+        {
+          "stage": "posture",
+          "result": "unknown",
+          "codes": [],
+          "latency_ms": 0.068,
+          "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+        },
+        {
+          "stage": "format",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 3.912,
+          "note": null
+        },
+        {
+          "stage": "dlp",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 7.014,
+          "note": null
+        },
+        {
+          "stage": "certificate",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 2.769,
+          "note": null
+        },
+        {
+          "stage": "send",
+          "result": "block",
+          "codes": [
+            "B-TRN",
+            "N-DIG"
+          ],
+          "latency_ms": 1554.807,
+          "note": null
+        },
+        {
+          "stage": "import",
+          "result": "not_reached",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": null
+        },
+        {
+          "stage": "deliver",
+          "result": "not_reached",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": null
+        },
+        {
+          "stage": "record",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.068,
+          "note": null
+        }
+      ],
+      "action": "BLOCK",
+      "codes": [
+        "B-TRN",
+        "N-DIG"
+      ],
+      "controls": [
+        {
+          "code": "B-TRN",
+          "control_id": "부록 1 확인 필요"
+        },
+        {
+          "code": "N-DIG",
+          "control_id": "부록 1 확인 필요"
+        }
+      ],
+      "aggregate_grade": "O",
+      "dest_id": "ext-ai",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "defaults_used": [
+        "AGY_WORD@free_text",
+        "AGY_WORD@slot",
+        "LAW_ID@attachment_rag",
+        "LAW_ID@free_text",
+        "LAW_ID@slot",
+        "PII@free_text",
+        "PII@slot",
+        "REG_FP@free_text",
+        "REG_FP@slot",
+        "SEC_MARK@attachment_rag",
+        "SEC_MARK@free_text",
+        "SEC_MARK@slot"
+      ],
+      "cert_hash": "e49fac6000f2729a4dce6525d1780af31babb5a0361b0f6d2cd5f2053205b94d",
+      "evidence_hash": null,
+      "detail": {
+        "manifest_hash": "2ff1beb039caceb33f35d99c416cd28a3489c88e1bfa6a6055f084c6903a4399",
+        "session_floor": "O",
+        "components": [
+          {
+            "cid": "c1",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+          },
+          {
+            "cid": "c2",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+          },
+          {
+            "cid": "c3",
+            "kind": "document",
+            "grade": "O",
+            "basis_kind": "registry",
+            "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+          },
+          {
+            "cid": "c4",
+            "kind": "free_text",
+            "grade": "O",
+            "basis_kind": "author",
+            "basis_hash": "381e44ea7f038c3542a17ec5f61043adc7ce70785324461fe6f9b7b5f839facf"
+          }
+        ],
+        "label_mismatches": [],
+        "upgrades": [],
+        "unresolved": [],
+        "coverage": {
+          "covered": true,
+          "first_diff_index": null
+        },
+        "evidence": {
+          "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+          "decisive_rules": [],
+          "advisory_rules": [],
+          "risk_rules": [],
+          "statement_digest": "f22a880f22d0de3103162f872fdbcc9780490d7b4aba41586083596e7bd58be6"
+        },
+        "dlp": {
+          "verdict": "PASS",
+          "reasons": [],
+          "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+          "engines": {
+            "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+            "baseline": "GEB-LAB-1",
+            "fingerprint": "shingle-20",
+            "risk": "risky-prompt",
+            "presidio": "absent"
+          },
+          "latency_ms": 1.664,
+          "contract_version": "1.1"
+        }
+      }
+    },
+    {
+      "record_version": "1",
+      "ts": 1796336710.74,
+      "request_ref": "5ed4d121299937c140e7a973b7182f8c831821eab0fad9d5582efaaa41c6ba21",
+      "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+      "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+      "role": "n2sf-user",
+      "path_mode": "ohttp-only",
+      "experimental": true,
+      "posture": "unknown",
+      "stages": [
+        {
+          "stage": "auth",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.686,
+          "note": null
+        },
+        {
+          "stage": "posture",
+          "result": "unknown",
+          "codes": [],
+          "latency_ms": 0.068,
+          "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+        },
+        {
+          "stage": "format",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 7.96,
+          "note": null
+        },
+        {
+          "stage": "dlp",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 7.796,
+          "note": null
+        },
+        {
+          "stage": "certificate",
+          "result": "skipped",
+          "codes": [],
+          "latency_ms": 0.014,
+          "note": "실험 정책: 경로 ② OHTTP 단독(확인서·처리 증거 끔)"
+        },
+        {
+          "stage": "send",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 1614.024,
+          "note": null
+        },
+        {
+          "stage": "import",
+          "result": "skipped",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": "실험 정책: 처리 증거 대조 끔"
+        },
+        {
+          "stage": "deliver",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.004,
+          "note": "실험 경로: 응답 원장 미기록"
+        },
+        {
+          "stage": "record",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.073,
+          "note": null
+        }
+      ],
+      "action": "PASS",
+      "codes": [
+        "PASS"
+      ],
+      "controls": [
+        {
+          "code": "PASS",
+          "control_id": "-"
+        }
+      ],
+      "aggregate_grade": "O",
+      "dest_id": "ext-ai",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "defaults_used": [
+        "AGY_WORD@free_text",
+        "AGY_WORD@slot",
+        "LAW_ID@attachment_rag",
+        "LAW_ID@free_text",
+        "LAW_ID@slot",
+        "PII@free_text",
+        "PII@slot",
+        "REG_FP@free_text",
+        "REG_FP@slot",
+        "SEC_MARK@attachment_rag",
+        "SEC_MARK@free_text",
+        "SEC_MARK@slot"
+      ],
+      "cert_hash": null,
+      "evidence_hash": null,
+      "detail": {
+        "manifest_hash": "7ca1003fe9891febb0cab39bebde10fcc7df8294aa07b7707e6914529197ccb2",
+        "session_floor": "O",
+        "components": [
+          {
+            "cid": "c1",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+          },
+          {
+            "cid": "c2",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+          },
+          {
+            "cid": "c3",
+            "kind": "document",
+            "grade": "O",
+            "basis_kind": "registry",
+            "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+          },
+          {
+            "cid": "c4",
+            "kind": "free_text",
+            "grade": "O",
+            "basis_kind": "author",
+            "basis_hash": "c2ab41bf34219eb0ca15ec9d7c809b6b0f5d3bcf61ad8a7851ea18de15f76443"
+          }
+        ],
+        "label_mismatches": [],
+        "upgrades": [],
+        "unresolved": [],
+        "coverage": {
+          "covered": true,
+          "first_diff_index": null
+        },
+        "evidence": {
+          "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+          "decisive_rules": [],
+          "advisory_rules": [],
+          "risk_rules": [],
+          "statement_digest": "78fe311c6f924ede7f88d7f97af87286c6988ea53f603ffdebcd27b2621f4124"
+        },
+        "dlp": {
+          "verdict": "PASS",
+          "reasons": [],
+          "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+          "engines": {
+            "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+            "baseline": "GEB-LAB-1",
+            "fingerprint": "shingle-20",
+            "risk": "risky-prompt",
+            "presidio": "absent"
+          },
+          "latency_ms": 1.853,
+          "contract_version": "1.1"
+        }
+      }
+    },
+    {
+      "record_version": "1",
+      "ts": 1796336699.492,
+      "request_ref": "3fdb8a28d49987ea3f370abe0b51fe60b418d4e54037caca7a54d6a765df6cf3",
+      "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+      "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+      "role": "n2sf-user",
+      "path_mode": "ohttp",
+      "experimental": false,
+      "posture": "unknown",
+      "stages": [
+        {
+          "stage": "auth",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.701,
+          "note": null
+        },
+        {
+          "stage": "posture",
+          "result": "unknown",
+          "codes": [],
+          "latency_ms": 0.067,
+          "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+        },
+        {
+          "stage": "format",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 4.0,
+          "note": null
+        },
+        {
+          "stage": "dlp",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 6.94,
+          "note": null
+        },
+        {
+          "stage": "certificate",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 2.958,
+          "note": null
+        },
+        {
+          "stage": "send",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 1555.367,
+          "note": null
+        },
+        {
+          "stage": "import",
+          "result": "block",
+          "codes": [
+            "D-FNO"
+          ],
+          "latency_ms": 0.431,
+          "note": "승인 목록 밖 키 또는 서명 불일치"
+        },
+        {
+          "stage": "deliver",
+          "result": "not_reached",
+          "codes": [],
+          "latency_ms": 0.0,
+          "note": null
+        },
+        {
+          "stage": "record",
+          "result": "pass",
+          "codes": [],
+          "latency_ms": 0.057,
+          "note": null
+        }
+      ],
+      "action": "BLOCK",
+      "codes": [
+        "D-FNO"
+      ],
+      "controls": [
+        {
+          "code": "D-FNO",
+          "control_id": "부록 1 확인 필요"
+        }
+      ],
+      "aggregate_grade": "O",
+      "dest_id": "ext-ai",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "scope_version": "s-2026-12-04-test",
+      "defaults_used": [
+        "AGY_WORD@free_text",
+        "AGY_WORD@slot",
+        "LAW_ID@attachment_rag",
+        "LAW_ID@free_text",
+        "LAW_ID@slot",
+        "PII@free_text",
+        "PII@slot",
+        "REG_FP@free_text",
+        "REG_FP@slot",
+        "SEC_MARK@attachment_rag",
+        "SEC_MARK@free_text",
+        "SEC_MARK@slot"
+      ],
+      "cert_hash": "622eb2ade4b153d8da993e71f17ae01bfba630ed83d63ff7c5a85cf2b56a184d",
+      "evidence_hash": "23254cd731fa23146c3e0425fac2fa5fe66fd7482a89ab87bb2113c582080c05",
+      "detail": {
+        "manifest_hash": "ce68d59584333d1d6a62c99beffb75e5aa10414a0beccf984add07c7ebf816c7",
+        "session_floor": "O",
+        "components": [
+          {
+            "cid": "c1",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+          },
+          {
+            "cid": "c2",
+            "kind": "slot",
+            "grade": "O",
+            "basis_kind": "slot_type",
+            "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+          },
+          {
+            "cid": "c3",
+            "kind": "document",
+            "grade": "O",
+            "basis_kind": "registry",
+            "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+          },
+          {
+            "cid": "c4",
+            "kind": "free_text",
+            "grade": "O",
+            "basis_kind": "author",
+            "basis_hash": "b332eecfd7cfe76eb12a201d13fef1acaeed1c89a69d23a97d017f33cf904c27"
+          }
+        ],
+        "label_mismatches": [],
+        "upgrades": [],
+        "unresolved": [],
+        "coverage": {
+          "covered": true,
+          "first_diff_index": null
+        },
+        "evidence": {
+          "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+          "decisive_rules": [],
+          "advisory_rules": [],
+          "risk_rules": [],
+          "statement_digest": "4be7dbed95749c2245c3d5634a964dfd13182c7602ae48b8b97870fdf7caa368"
+        },
+        "dlp": {
+          "verdict": "PASS",
+          "reasons": [],
+          "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+          "engines": {
+            "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+            "baseline": "GEB-LAB-1",
+            "fingerprint": "shingle-20",
+            "risk": "risky-prompt",
+            "presidio": "absent"
+          },
+          "latency_ms": 1.669,
+          "contract_version": "1.1"
+        },
+        "import": {
+          "ok": false,
+          "code": "D-FNO",
+          "step": 2,
+          "detail": "승인 목록 밖 키 또는 서명 불일치",
+          "latency_ms": 0.431,
+          "node_kid": "NODE-ROGUE-01",
+          "model_id": "mock-llm-1"
+        }
+      }
+    }
+  ]
+}

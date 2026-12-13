@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-O-003",
+ "file": "O/DS-O-003_행사안내.txt",
+ "content_sha256": "d0bc988d41bf8b2e0c42ef485d4508d354a5e1730505b4c6e500a29837437591",
+ "grade": "O",
+ "basis": {
+  "law": "공표된 공공데이터",
+  "detail": "행사안내"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

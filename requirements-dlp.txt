@@ -1,0 +1,4 @@
+# dlp-svc 선택 엔진(FR-LAB-03·NFR-COM-04). 설치하지 않으면 engines.presidio 가 "absent" 로 나가고 기본 엔진만 쓴다.
+# 사용: pip install -r requirements.txt -r requirements-dlp.txt
+# spaCy·transformers 모델은 받지 않는다(NoOpNlpEngine + 정규식 인식기만 쓴다).
+presidio-analyzer==2.2.366

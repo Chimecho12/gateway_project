@@ -6,8 +6,7 @@ from __future__ import annotations
 
 import sys
 
-import httpx
-
+from backend.common import http as safe_http
 from lab import config
 
 TARGETS = [
@@ -21,16 +20,16 @@ TARGETS = [
 
 def reachable(url: str) -> bool:
     try:
-        return httpx.get(f"{url}/healthz", timeout=3).status_code < 500
-    except httpx.HTTPError:
+        return safe_http.get(f"{url}/healthz", timeout=3).status_code < 500
+    except safe_http.ERRORS:
         return False
 
 
 def internet() -> bool:
     try:
-        httpx.get("https://example.com", timeout=3)
+        safe_http.get("https://example.com", timeout=3)
         return True
-    except httpx.HTTPError:
+    except safe_http.ERRORS:
         return False
 
 

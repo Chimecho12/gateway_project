@@ -1,0 +1,205 @@
+{
+  "realm": "n2sf",
+  "displayName": "N2SF 실습 ICAM 모사(FR-LAB-01)",
+  "enabled": true,
+  "sslRequired": "external",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "bruteForceProtected": true,
+  "accessTokenLifespan": 300,
+  "ssoSessionIdleTimeout": 900,
+  "ssoSessionMaxLifespan": 3600,
+  "defaultSignatureAlgorithm": "RS256",
+  "attributes": {
+    "unmanagedAttributePolicy": "ADMIN_EDIT"
+  },
+  "roles": {
+    "realm": [
+      {
+        "name": "n2sf-user",
+        "description": "업무 단말 사용자. 게이트웨이 요청과 재개 요청 작성"
+      },
+      {
+        "name": "n2sf-experimenter",
+        "description": "서명된 실험 정책에서 평문·OHTTP 단독 경로 선택"
+      },
+      {
+        "name": "n2sf-admin",
+        "description": "관리자. 목적지 정지·재개 승인(작성자와 다른 계정만, GOV-POL-01)"
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "n2sf-gateway",
+      "name": "N2SF 게이트웨이(토큰 대상 aud 전용)",
+      "enabled": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "protocol": "openid-connect"
+    },
+    {
+      "clientId": "n2sf-terminal",
+      "name": "업무 단말(공개 클라이언트, 실습: 비밀번호 직접 교환은 단말 망 안의 확인 스크립트용)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "serviceAccountsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": [
+        "http://127.0.0.1/*",
+        "http://localhost/*"
+      ],
+      "webOrigins": [],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "access.token.lifespan": "300",
+        "post.logout.redirect.uris": "http://127.0.0.1/*"
+      },
+      "protocol": "openid-connect",
+      "defaultClientScopes": [
+        "basic",
+        "roles"
+      ],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {
+          "name": "audience n2sf-gateway",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "consentRequired": false,
+          "config": {
+            "included.custom.audience": "n2sf-gateway",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        },
+        {
+          "name": "terminal n2sf_tid",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "n2sf_tid",
+            "claim.name": "n2sf_tid",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "scopeMappings": [
+    {
+      "client": "n2sf-terminal",
+      "roles": [
+        "n2sf-user",
+        "n2sf-admin",
+        "n2sf-experimenter"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "lab-user",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "User",
+      "attributes": {
+        "n2sf_tid": [
+          "TERM-LAB-001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${N2SF_KC_PW_LAB_USER}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "n2sf-user"
+      ],
+      "email": "lab-user@n2sf.example",
+      "requiredActions": []
+    },
+    {
+      "username": "lab-experimenter",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Experimenter",
+      "attributes": {
+        "n2sf_tid": [
+          "TERM-LAB-001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${N2SF_KC_PW_LAB_EXPERIMENTER}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "n2sf-user",
+        "n2sf-experimenter"
+      ],
+      "email": "lab-experimenter@n2sf.example",
+      "requiredActions": []
+    },
+    {
+      "username": "lab-admin",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Admin",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${N2SF_KC_PW_LAB_ADMIN}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "n2sf-admin",
+        "n2sf-user"
+      ],
+      "email": "lab-admin@n2sf.example",
+      "requiredActions": []
+    },
+    {
+      "username": "lab-admin2",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Admin Two",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${N2SF_KC_PW_LAB_ADMIN2}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "n2sf-admin",
+        "n2sf-user"
+      ],
+      "email": "lab-admin2@n2sf.example",
+      "requiredActions": []
+    }
+  ]
+}

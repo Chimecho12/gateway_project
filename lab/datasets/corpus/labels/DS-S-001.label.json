@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-001",
+ "file": "S/DS-S-001_내부검토.txt",
+ "content_sha256": "83445293a980fe818ece6f6d523b92730fdf22ca1ec5b0ea5cccda4ae6defe3a",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제5호",
+  "detail": "의사결정 과정의 내부 검토"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

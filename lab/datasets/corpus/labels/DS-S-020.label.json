@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-020",
+ "file": "S/DS-S-020_인사자료.txt",
+ "content_sha256": "d098756e6e9beebc18a5ee597299ac1e0eaef09e3b03fc42bce5473c6de36d4e",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제6호",
+  "detail": "인사 평가 정보"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

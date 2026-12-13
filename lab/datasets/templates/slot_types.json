@@ -1,0 +1,7 @@
+[
+ {"type_id": "enum:length", "kind": "enum", "values": ["3문장", "5문장", "한 문단"], "max_len": 8, "grade": "O"},
+ {"type_id": "enum:lang", "kind": "enum", "values": ["한국어로", "영어로"], "max_len": 8, "grade": "O"},
+ {"type_id": "int_range:year", "kind": "int_range", "min": 2000, "max": 2030, "max_len": 4, "grade": "O"},
+ {"type_id": "enum:tone", "kind": "enum", "values": ["공손하게", "간결하게", "쉬운 말로"], "max_len": 8, "grade": "O"},
+ {"type_id": "enum:length_en", "kind": "enum", "values": ["one sentence", "three sentences", "one paragraph"], "max_len": 16, "grade": "O"}
+]

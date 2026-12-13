@@ -1,0 +1,47 @@
+/* 디자인 토큰(NFR-MAI-02). 두 화면이 같은 값을 쓴다. 색은 상태(ok·warn·bad·idle), 등급(C·S·O), 배너(실험 정책·시험 관측)로 나눈다. */
+:root {
+  --font-sans: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
+  --font-mono: "D2Coding", "Consolas", "Menlo", ui-monospace, monospace;
+
+  --c-bg: #f4f5f7;
+  --c-surface: #ffffff;
+  --c-surface-2: #f9fafb;
+  --c-border: #d6dae1;
+  --c-text: #1b2130;
+  --c-muted: #5a6475;
+  --c-accent: #2453c7;
+  --c-accent-bg: #e8eefc;
+  --c-focus: #1a46b8;
+
+  --c-ok: #1d7347;
+  --c-ok-bg: #e2f3e9;
+  --c-warn: #8f5a00;
+  --c-warn-bg: #fff2d1;
+  --c-bad: #b3261e;
+  --c-bad-bg: #fde6e4;
+  --c-idle: #5f6673;
+  --c-idle-bg: #eceef2;
+
+  --c-grade-c: #8e1b1b;
+  --c-grade-s: #a54a06;
+  --c-grade-o: #1d589f;
+
+  --c-exp: #5f2a96;
+  --c-exp-bg: #f1e8fa;
+  --c-obs: #7a3c00;
+  --c-obs-bg: #ffefdc;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+
+  --radius: 6px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 17px;
+  --text-xl: 21px;
+}

@@ -1,0 +1,25 @@
+{
+ "description": "근거를 넘는 표현(NFR-POL-06, R2-M6). phrases 는 그대로, patterns 는 정규식(Python re·JavaScript RegExp 공통 문법)으로 찾는다. frontend/tests/generated.test.ts(화면 소스)와 testkit/scenarios/test_frontend.py UI07(문서·화면 전체)이 같은 파일을 읽는다. claims.ts 와 이 파일 자체는 검사에서 뺀다.",
+ "phrases": [
+  "막는다",
+  "전구간",
+  "익명화",
+  "N2SF 준수 완료",
+  "기밀성 보장",
+  "기업망",
+  "DLP가 못 거른",
+  "DLP 가 못 거른"
+ ],
+ "condition": "조건\\s*C1\\s*~\\s*C4",
+ "conditional_patterns": ["끊(는다|어)", "익명성\\s*유지"],
+ "patterns": [
+  "막(는다|아\\s*낸|아낸|아\\s*준|았다|습니다|아야|아\\s|아\\.|아,)",
+  "보장(?!하지\\s*않|되지\\s*않|하지는|되지는|이\\s*아니|은\\s*아니|하는\\s*것은\\s*아니)",
+  "완벽",
+  "전부",
+  "완전(히)?\\s*(차단|보호|익명|숨|가린|가려)",
+  "100\\s*%\\s*(탐지|차단|보호)",
+  "모두\\s*(탐지|막|차단|걸러)",
+  "전\\s+구간"
+ ]
+}

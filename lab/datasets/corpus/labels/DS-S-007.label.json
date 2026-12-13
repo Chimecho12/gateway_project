@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-007",
+ "file": "S/DS-S-007_감사자료.txt",
+ "content_sha256": "1feaa6b45f910c0115567747f2fde95ed82b1bf4bbb97c5635ac4d7a86091c63",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제5호",
+  "detail": "감사 진행 중 자료"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

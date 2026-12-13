@@ -1,0 +1,19 @@
+# term VM: 업무 단말 화면(terminal_ui)을 유닉스 소켓으로 연다. install-bundle.sh 가 저장소 compose 에 terminal_ui 가 있으면
+# COMPOSE_FILE 끝에 붙인다(deploy/vm/term/compose.override.yml 다음).
+# - 망: 새 주소를 만들지 않는다. terminal 컨테이너의 망(zone_a, 주소 N2SF_TERM_ADDR)을 그대로 같이 쓴다(network_mode).
+#   그래서 질문은 terminal 과 똑같이 gateway_core(10.10.1.10)로만 가고, gw·term 에 방화벽 허용·NIC 주소가 늘지 않는다.
+# - 화면: TCP 로 듣지 않고 ~/n2sf-lab/run/ui/termui.sock(컨테이너 /run/n2sf-ui/termui.sock)에만. PC 는 기존 NAT SSH(127.0.0.1:2232)의
+#   유닉스 소켓 전달(ssh -L 127.0.0.1:<포트>:<소켓>)로 연다(deploy/virtualbox/n2sf.ps1 ui).
+# - Host 허용 목록을 늘리려면 컨테이너 환경 변수 N2SF_UI_ALLOWED_HOSTS 에 쉼표로 구분한 호스트 이름만 쓴다.
+# - 권한: 폴더 run/ui 는 SSH 사용자 소유 2770, 컨테이너(uid 10001)는 그 사용자 그룹(N2SF_UI_GID)을 받아 소켓을 0660 으로 만든다.
+#   SSH 사용자(와 root)만 소켓을 연다. 토큰 파일 run/ui/token.json(0640)은 PC 가 n2sf.ps1 token 으로 넣는다.
+services:
+  terminal_ui:
+    profiles: !reset []
+    command: ["python", "-m", "lab.terminal.termui", "--uds", "/run/n2sf-ui/termui.sock"]
+    networks: !reset {}
+    network_mode: "service:terminal"
+    group_add: ["${N2SF_UI_GID:?install-bundle.sh 가 .env 에 SSH 사용자 그룹을 쓴다}"]
+    healthcheck:
+      test: ["CMD", "python", "-m", "lab.terminal.termui", "check", "--uds", "/run/n2sf-ui/termui.sock"]
+  terminal_ui_gate: {profiles: !override [not-on-this-vm]}

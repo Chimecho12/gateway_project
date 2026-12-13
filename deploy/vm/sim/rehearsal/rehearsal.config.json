@@ -1,0 +1,21 @@
+{
+  "_comment": "리허설 모의(scripts/vm_rehearsal.sh) 접속 정보. 실제 VM 설정(deploy/virtualbox/n2sf.config.json)과 포트는 같고, control 은 모의 관리망 중계(127.0.0.1:18087), 열쇠·known_hosts·dist 는 모의 전용(.run/vm_rehearsal, 커밋 안 함)",
+  "kind": "rehearsal",
+  "ssh_host": "127.0.0.1",
+  "ssh_user": "n2sflab",
+  "ssh_key": ".run/vm_rehearsal/ssh/id_ed25519",
+  "known_hosts": ".run/vm_rehearsal/ssh/known_hosts",
+  "vms": {
+    "gw": {"port": 2231, "role": "gw"},
+    "term1": {"port": 2232, "role": "term", "term_addr": "10.10.1.21"},
+    "term2": {"port": 2233, "role": "term", "term_addr": "10.10.1.22"},
+    "relay": {"port": 2234, "role": "relay"},
+    "node": {"port": 2235, "role": "node", "compose_extra": "deploy/vm/sim/rehearsal/node-threads.yml"}
+  },
+  "control_url": "http://127.0.0.1:18087",
+  "ui_port": 18090,
+  "model": "gpt2",
+  "token_hours": 3,
+  "dist": ".run/vm_rehearsal/dist",
+  "run_dir": ".run/vm_rehearsal/pc"
+}

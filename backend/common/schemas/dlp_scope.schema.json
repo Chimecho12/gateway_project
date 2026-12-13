@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:dlp:scope:1",
+  "title": "검사 범위표(DR-SCH-09, 정의서 부록 10)",
+  "description": "config/dlp_scope/scope.yaml 을 읽은 결과. 8행(item) x 5열(target) = 40칸이 모두 한 번씩 있어야 한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["scope_version", "approved_by", "targets", "items", "cells"],
+  "properties": {
+    "scope_version": {"type": "string", "minLength": 1, "maxLength": 64},
+    "approved_by": {"type": "string"},
+    "targets": {"const": ["free_text", "slot", "attachment_rag", "history", "response"]},
+    "items": {
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "title", "rules"],
+        "properties": {
+          "item": {"$ref": "#/$defs/item"},
+          "title": {"type": "string"},
+          "rules": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]*\\*?$"}}
+        }
+      }
+    },
+    "cells": {
+      "type": "array",
+      "minItems": 40,
+      "maxItems": 40,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["item", "target", "status", "apply", "basis"],
+        "properties": {
+          "item": {"$ref": "#/$defs/item"},
+          "target": {"enum": ["free_text", "slot", "attachment_rag", "history", "response"]},
+          "status": {"enum": ["default", "filled", "fixed", "na"]},
+          "apply": {"enum": ["decisive", "advisory", "block", "off"]},
+          "threshold": {"type": ["integer", "null"], "minimum": 1},
+          "exceptions": {"type": "array", "items": {"type": "string"}},
+          "basis": {"type": "string"}
+        }
+      }
+    }
+  },
+  "$defs": {
+    "item": {"enum": ["LABEL_CHECK", "LAW_ID", "SEC_MARK", "REG_FP", "AGY_WORD", "PII", "RISK", "AGY_ID"]}
+  }
+}

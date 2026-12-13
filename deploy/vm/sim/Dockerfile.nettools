@@ -1,0 +1,7 @@
+# 다중 VM 모의 전용 도구 이미지(scripts/multivm_sim.sh). nftables 규칙 검사·적용과 도달 확인(probe)에만 쓴다.
+# 실제 VM 에는 배포하지 않는다. 기반 이미지는 앱 이미지와 같은 다이제스트로 고정한다.
+FROM python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends nftables iproute2 \
+ && rm -rf /var/lib/apt/lists/*
+COPY deploy/vm/common/guard.nft deploy/vm/common/probe.py /opt/n2sf/

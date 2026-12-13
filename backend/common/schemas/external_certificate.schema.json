@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:gateway:external-certificate:2",
+  "title": "외부용 확인서 v2(DR-SCH-04, xcert)",
+  "description": "캡슐 안 BHTTP 요청 헤더 n2sf-certificate 로만 나른다(FR-CRT-08). 기관 식별 필드는 담지 않고 cert_commitment 안에만 둔다(FR-CRT-04). boundary_sig 는 boundary_sig 를 뺀 객체의 JCS 에 대한 공용 경계 키(Ed25519) 서명의 base64url(FR-CRT-06). 시각은 10초 단위로 내리고 유효기간 길이는 모든 기관이 같다(FR-CRT-07).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["xcert_version", "nonce", "issued_at", "expires_at", "dest_id", "grade_ceiling", "salt", "body_digest", "cert_commitment", "boundary_kid", "boundary_sig"],
+  "properties": {
+    "xcert_version": {"const": "2"},
+    "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "issued_at": {"type": "integer", "minimum": 0, "multipleOf": 10},
+    "expires_at": {"type": "integer", "minimum": 0, "multipleOf": 10},
+    "dest_id": {"type": "string", "pattern": "^[a-z0-9-]{1,40}$"},
+    "grade_ceiling": {"enum": ["O", "S", "C"]},
+    "salt": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "body_digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "cert_commitment": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "boundary_kid": {"type": "string", "pattern": "^bnd-[0-9]{4}-[0-9]{2}$"},
+    "boundary_sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}
+  }
+}

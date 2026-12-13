@@ -1,0 +1,25 @@
+/* 생성물: 손으로 고치지 않는다. 다시 만들기: cd frontend && npm run gen */
+export type { DlpJudgeRequest } from "./dlp_judge_request";
+export { DlpJudgeRequestSchemaId } from "./dlp_judge_request";
+export type { DlpJudgeResponse } from "./dlp_judge_response";
+export { DlpJudgeResponseSchemaId } from "./dlp_judge_response";
+export type { DlpScope } from "./dlp_scope";
+export { DlpScopeSchemaId } from "./dlp_scope";
+export type { EmitterStats } from "./emitter_stats";
+export { EmitterStatsSchemaId } from "./emitter_stats";
+export type { ExternalCertificate } from "./external_certificate";
+export { ExternalCertificateSchemaId } from "./external_certificate";
+export type { InternalCertificate } from "./internal_certificate";
+export { InternalCertificateSchemaId } from "./internal_certificate";
+export type { Manifest } from "./manifest";
+export { ManifestSchemaId } from "./manifest";
+export type { NodeEvidence } from "./node_evidence";
+export { NodeEvidenceSchemaId } from "./node_evidence";
+export type { PolicyBundle } from "./policy_bundle";
+export { PolicyBundleSchemaId } from "./policy_bundle";
+export type { TelemetryEvent } from "./telemetry_event";
+export { TelemetryEventSchemaId } from "./telemetry_event";
+export type { VerdictCodes } from "./verdict_codes";
+export { VerdictCodesSchemaId } from "./verdict_codes";
+export type { VerdictRecord } from "./verdict_record";
+export { VerdictRecordSchemaId } from "./verdict_record";

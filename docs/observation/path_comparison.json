@@ -1,0 +1,46 @@
+{
+  "generated_at": 1796340615.63,
+  "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+  "rows": [
+    {
+      "aid": "R01",
+      "title": "미승인 모델로 처리(모델 바꿔치기)",
+      "path2": "통과(탐지 못함)",
+      "path3": "BLOCK D-DRF",
+      "expect3": "BLOCK D-DRF",
+      "ok": true
+    },
+    {
+      "aid": "R02",
+      "title": "앞선 교환의 응답·nonce 재사용",
+      "path2": "통과(탐지 못함)",
+      "path3": "BLOCK D-RPL",
+      "expect3": "BLOCK D-RPL",
+      "ok": true
+    },
+    {
+      "aid": "R03",
+      "title": "미승인 노드 키로 증거 서명",
+      "path2": "통과(탐지 못함)",
+      "path3": "BLOCK D-FNO",
+      "expect3": "BLOCK D-FNO",
+      "ok": true
+    },
+    {
+      "aid": "C06",
+      "title": "내용 바꿔치기(노드 앞단, 캡슐을 연 뒤)",
+      "path2": "통과(탐지 못함)",
+      "path3": "BLOCK B-TRN, N-DIG",
+      "expect3": "BLOCK B-TRN, N-DIG",
+      "ok": true
+    },
+    {
+      "aid": "C07",
+      "title": "노드가 서명한 것과 다른 응답",
+      "path2": "통과(탐지 못함)",
+      "path3": "BLOCK D-EVI",
+      "expect3": "BLOCK D-EVI",
+      "ok": true
+    }
+  ]
+}

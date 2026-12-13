@@ -1,0 +1,209 @@
+{
+  "policy_version": "p-2026-12-04-lab-1",
+  "transport_mode": "plain_allowed",
+  "segments": [
+    {
+      "segment_id": "terminal-core",
+      "from": "terminal",
+      "to": "core",
+      "protection": "TLS(mTLS 는 발표 뒤)",
+      "sees": {
+        "core": "요청 전체(업무망 안, 기관 경계 안쪽)"
+      },
+      "count": 45,
+      "verdicts": {
+        "pass": 45
+      },
+      "codes": {},
+      "last_codes": [],
+      "last_ts": 1796336723.794,
+      "transports": {
+        "ohttp": 35,
+        "internal": 1,
+        "plain": 3,
+        "ohttp-only": 6
+      },
+      "health": "ok"
+    },
+    {
+      "segment_id": "core-egress",
+      "from": "core",
+      "to": "egress",
+      "protection": "경계 VM 내부망",
+      "sees": {
+        "egress": "확인서·재조립 본문(등록부·서명 키 없음)"
+      },
+      "count": 29,
+      "verdicts": {
+        "pass": 24,
+        "block": 5
+      },
+      "codes": {
+        "B-TRN": 5,
+        "T-REQ": 1,
+        "N-DIG": 2,
+        "T-RES": 1,
+        "N-RPL": 1
+      },
+      "last_codes": [],
+      "last_ts": 1796336723.794,
+      "transports": {
+        "ohttp": 21,
+        "plain": 2,
+        "ohttp-only": 6
+      },
+      "health": "warn"
+    },
+    {
+      "segment_id": "core-node_int",
+      "from": "core",
+      "to": "node_int",
+      "protection": "내부 경로",
+      "sees": {
+        "node_int": "확인서·본문(기관 내부 AI)"
+      },
+      "count": 1,
+      "verdicts": {
+        "pass": 1
+      },
+      "codes": {},
+      "last_codes": [],
+      "last_ts": 1796336552.792,
+      "transports": {
+        "internal": 1
+      },
+      "health": "ok"
+    },
+    {
+      "segment_id": "egress-relay",
+      "from": "egress",
+      "to": "relay",
+      "protection": "OHTTP 캡슐 또는 평문(경로 ①)",
+      "sees": {
+        "relay(ohttp)": "출발 주소(경계 VM), 캡슐 크기, 시각, message/ohttp-req",
+        "relay(plain)": "본문과 확인서 전체"
+      },
+      "count": 29,
+      "verdicts": {
+        "pass": 24,
+        "block": 5
+      },
+      "codes": {
+        "T-REQ": 1,
+        "T-RES": 1
+      },
+      "last_codes": [],
+      "last_ts": 1796336723.779,
+      "transports": {
+        "ohttp": 21,
+        "plain": 2,
+        "ohttp-only": 6
+      },
+      "health": "warn"
+    },
+    {
+      "segment_id": "relay-node",
+      "from": "relay",
+      "to": "node",
+      "protection": "OHTTP 캡슐",
+      "sees": {
+        "node": "릴레이 주소, 캡슐을 연 뒤 본문·확인서(TEE 안 가정)"
+      },
+      "count": 46,
+      "verdicts": {
+        "pass": 26,
+        "block": 14,
+        "skipped": 6
+      },
+      "codes": {
+        "D-EVI": 2,
+        "D-DRF": 3,
+        "D-RPL": 4,
+        "D-SWP": 3,
+        "D-FNO": 2
+      },
+      "last_codes": [
+        "D-EVI"
+      ],
+      "last_ts": 1796336723.794,
+      "transports": {
+        "ohttp": 34,
+        "ohttp-only": 12
+      },
+      "health": "bad"
+    }
+  ],
+  "relays": [
+    {
+      "relay_id": "relay-lab-1",
+      "count": 29,
+      "verdicts": {
+        "pass": 24,
+        "block": 5
+      },
+      "codes": {
+        "T-REQ": 1,
+        "T-RES": 1
+      },
+      "last_codes": [],
+      "last_ts": 1796336723.779,
+      "transports": {
+        "ohttp": 21,
+        "plain": 2,
+        "ohttp-only": 6
+      },
+      "health": "warn"
+    }
+  ],
+  "destinations": [
+    {
+      "dest_id": "ext-ai",
+      "status": "active",
+      "count": 155,
+      "verdicts": {
+        "pass": 117,
+        "block": 26,
+        "skipped": 12
+      },
+      "codes": {
+        "T-REQ": 2,
+        "B-TRN": 5,
+        "N-DIG": 2,
+        "T-RES": 2,
+        "N-RPL": 1,
+        "D-EVI": 2,
+        "D-DRF": 3,
+        "D-RPL": 4,
+        "D-SWP": 3,
+        "D-FNO": 2,
+        "B-PTH": 1,
+        "B-APV": 1
+      },
+      "last_codes": [
+        "D-EVI"
+      ],
+      "last_ts": 1796336723.794,
+      "transports": {
+        "ohttp": 114,
+        "plain": 11,
+        "ohttp-only": 30
+      },
+      "health": "bad"
+    },
+    {
+      "dest_id": "int-ai",
+      "status": "active",
+      "count": 4,
+      "verdicts": {
+        "pass": 4
+      },
+      "codes": {},
+      "last_codes": [],
+      "last_ts": 1796336552.792,
+      "transports": {
+        "internal": 4
+      },
+      "health": "ok"
+    }
+  ]
+}

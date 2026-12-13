@@ -5,7 +5,7 @@ import pytest
 
 from backend.catalog.store import CatalogError, CatalogStore
 from backend.common.signing import KeyRing, SigningKey, sign_object
-from backend.gateway.labels.registry import RegistryError, RegistryStore
+from backend.gateway.core.labels.registry import RegistryError, RegistryStore
 from testkit.fixtures import DOCUMENTS, sign_catalog, sign_registry
 
 

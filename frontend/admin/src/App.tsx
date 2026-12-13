@@ -1,0 +1,35 @@
+// 관리 대시보드(IF-UI-02, FR-OPS-01). 관리망 전용. 발표 전에는 판정 기록과 정책(승인 목록 읽기)만 동작하고,
+// 단말·사용자·역할·증적 내보내기는 메뉴와 '12/7 뒤' 안내만 둔다.
+import { Shell, type NavItem } from "../../shared/components/Shell";
+import { TokenGate } from "../../shared/components/TokenGate";
+import { useRoute } from "../../shared/router";
+import { LaterPage } from "./pages/LaterPage";
+import { PolicyPage } from "./pages/PolicyPage";
+import { VerdictDetail } from "./pages/VerdictDetail";
+import { VerdictsPage } from "./pages/VerdictsPage";
+
+export const NAV: NavItem[] = [
+  { id: "verdicts", label: "판정 기록" },
+  { id: "policy", label: "정책" },
+  { id: "terminals", label: "단말", later: true },
+  { id: "users", label: "사용자·역할", later: true },
+  { id: "export", label: "증적 내보내기", later: true },
+];
+
+export function App() {
+  const route = useRoute();
+  const page = route[0] ?? "verdicts";
+  let body;
+  if (page === "verdicts" && route[1]) body = <VerdictDetail requestRef={route[1]} />;
+  else if (page === "verdicts") body = <VerdictsPage />;
+  else if (page === "policy") body = <PolicyPage />;
+  else if (page === "terminals" || page === "users" || page === "export") body = <LaterPage which={page} />;
+  else body = <VerdictsPage />;
+  return (
+    <TokenGate app="관리 대시보드">
+      <Shell title="관리 대시보드" sub="관리망 전용 · 기관 안 판정 기록과 정책" nav={NAV} current={page}>
+        {body}
+      </Shell>
+    </TokenGate>
+  );
+}

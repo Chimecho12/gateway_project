@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-008",
+ "file": "S/DS-S-008_인사자료.txt",
+ "content_sha256": "72b5dfddc698e67060ba55fe053895fb0c848c16f61b8476aefa359a33418683",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제6호",
+  "detail": "인사 평가 정보"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

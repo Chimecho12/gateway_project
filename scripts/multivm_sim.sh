@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# 다중 VM 모의(실제 VM 이 아님). VM 하나를 compose 프로젝트 하나로 흉내 낸다: n2sf-sim-gw, -term, -relay, -node.
+#   각 프로젝트는 docker-compose.yml + deploy/vm/<vm>/compose.override.yml(그대로) + deploy/vm/sim/<vm>.yml(macvlan → 브리지)
+#   + --env-file deploy/vm/<vm>/.env.example + deploy/vm/sim/<vm>.env(상태 폴더) 로 띄운다.
+#   VM 사이 망은 원래 구성의 대역·고정 IP 를 흉내 낸 internal 브리지다: n2sf-sim-pub 10.10.1.0/24, -ext 10.20.1.0/24,
+#   -cloud 10.30.1.0/24, -mgmt 192.168.60.0/24 (Docker Desktop 에서 macvlan 은 호스트 LAN 에 붙지 않아 브리지로 바꿨다).
+#   상태는 관리 PC 역할의 master 에서 lab.tools.vm_state 로 VM 별로 나눠, 각 프로젝트에는 그 VM 이 받는 폴더만 붙인다.
+# 확인: VM 별 열쇠 배치(다른 VM 열쇠 없음), 마운트 출처, 망 격리 probe, 모의 위 회귀 22건,
+#       guard.nft 문법(nft -c -f)과 gw 호스트 모의(NET_ADMIN 컨테이너, deploy/vm/sim/guard.yml)에 실제 적용한 뒤 허용·금지 흐름 probe.
+# 사용: bash scripts/multivm_sim.sh   (비대화식. 끝나면 만든 프로젝트·망·상태를 모두 지운다. n2sf-nettools:local 이미지는 캐시로 남긴다)
+# 중단된 검증 정리: bash scripts/multivm_sim.sh --down
+set -uo pipefail
+cd "$(dirname "$0")/.."
+export PYTHONIOENCODING=utf-8 MSYS_NO_PATHCONV=1
+if [ -z "${PYTHON:-}" ]; then
+  if [ -x .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python; elif [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; else PYTHON=python3; fi
+fi
+export PYTHON
+PY="$PYTHON"
+WORK=.run/multivm_sim
+VMS="gw term relay node"
+NETS="n2sf-sim-pub:10.10.1.0/24 n2sf-sim-ext:10.20.1.0/24 n2sf-sim-cloud:10.30.1.0/24 n2sf-sim-mgmt:192.168.60.0/24 n2sf-sim-nat:10.0.2.0/24 n2sf-sim-new:10.40.1.0/24"
+GUARD="docker compose -p n2sf-sim-guard -f deploy/vm/sim/guard.yml"
+FAIL=0
+T0=$(date +%s)
+step() { local name="$1" rc="$2"; if [ "$rc" -eq 0 ]; then echo "[통과] $name"; else echo "[실패] $name"; FAIL=$((FAIL+1)); fi; }
+elapsed() { echo "$(( $(date +%s) - T0 ))s"; }
+source scripts/check_cleanup.sh
+CONTAINER_FILTER='name=^/n2sf-sim-'
+NETWORK_FILTER='name=^n2sf-sim-'
+vmdc() { echo "docker compose -p n2sf-sim-$1 -f docker-compose.yml -f deploy/vm/$1/compose.override.yml -f deploy/vm/sim/$1.yml --env-file deploy/vm/$1/.env.example --env-file deploy/vm/sim/$1.env"; }
+declare -A CID GID  # [vm/서비스] → 컨테이너 ID, [모의 서비스] → 컨테이너 ID. compose ps 는 한 번에 수 초라 기동 뒤 한 번만 읽는다
+load_ids() { local vm="$1" line; while IFS='=' read -r svc id; do [ -n "$svc" ] && CID[$vm/$svc]=$id; done < <($(vmdc "$vm") ps --format '{{.Service}}={{.ID}}' 2>/dev/null); }
+cid() { echo "${CID[$1/$2]:-}"; }
+gcid() { echo "${GID[$1]:-}"; }
+# pm <컨테이너ID> <이름> <대상=기대>...: 한 컨테이너에서 여러 대상을 한 번에 시도(deploy/vm/common/probe.py), 모두 기대와 같으면 통과
+pm() {
+  local id="$1" name="$2"; shift 2
+  local targets=() wants=() t out line got i=0 bad=0
+  for t in "$@"; do targets+=("${t%=*}"); wants+=("${t##*=}"); done
+  out=$(docker exec -i "$id" python3 - "${targets[@]}" < deploy/vm/common/probe.py 2>&1)
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    got=$(echo "$line" | awk '{print $2}')
+    if [ "$got" = "${wants[$i]:-}" ]; then echo "    $line"; else echo "    $line   (기대 ${wants[$i]:-?})"; bad=1; fi
+    i=$((i+1))
+  done <<< "$out"
+  [ "$i" -eq "${#targets[@]}" ] && [ "$bad" -eq 0 ]; step "$name" $?
+}
+cleanup() {
+  check_cleanup_owned "$CONTAINER_FILTER" "$NETWORK_FILTER"
+}
+if [ "${1:-}" = "--down" ]; then
+  cleanup
+  exit $?
+fi
+
+echo "=== multivm_sim 시작 $(date -u +%Y-%m-%dT%H:%M:%SZ) (모의: VM 대신 compose 프로젝트, macvlan 대신 internal 브리지)"
+docker info --format '{{.ServerVersion}}' >/dev/null 2>&1 || { echo "[실패] Docker 엔진에 닿지 않는다"; echo "=== multivm_sim 결과 fail=1"; exit 1; }
+containers=$(docker ps -aq --filter "$CONTAINER_FILTER") || exit 1
+networks=$(docker network ls -q --filter "$NETWORK_FILTER") || exit 1
+if [ -e "$WORK" ] || [ -n "$containers$networks" ]; then
+  echo "[실패] 이전 모의 잔재: 실행을 종료한 뒤 bash scripts/multivm_sim.sh --down 으로 정리한다"
+  echo "=== multivm_sim 결과 fail=1"; exit 1
+fi
+mkdir -p .run
+mkdir "$WORK" || exit 1
+check_owner_init || exit 1
+trap 'finish_check "$?" multivm_sim' EXIT
+
+# 1) 관리 PC 에서 provision → VM 별로 나누기 → 배치 검사
+"$PY" -m lab.tools.provision --out "$WORK/master" >/dev/null; step "provision(관리 PC 역할 master)" $?
+"$PY" -m lab.tools.vm_state split --master "$WORK/master" --out "$WORK/vms" >/dev/null; step "VM 별 상태 나누기(lab.tools.vm_state split)" $?
+"$PY" -m lab.tools.vm_state check --root "$WORK/vms" | sed 's/^/  /'; step "VM 마다 자기 열쇠만, 다른 VM·관리 PC 열쇠 없음" "${PIPESTATUS[0]}"
+mkdir -p "$WORK/secure_gw"  # 실제 VM 의 ./secure/sealed_audit 처럼 상태 폴더 밖
+
+# 2) VM 사이 망(원래 대역·고정 IP)과 VM 프로젝트 기동(네 VM 을 함께)
+nbad=0
+for n in $NETS; do
+  name="${n%%:*}"; sub="${n#*:}"; gw="${sub%.0/24}.1"
+  case "$name" in
+    n2sf-sim-nat|n2sf-sim-new) mode="-o com.docker.network.bridge.enable_ip_masquerade=false" ;;  # guard 넘기기 기준 확인용(기본 경로는 지운다)
+    *) mode="--internal" ;;
+  esac
+  docker network create $mode --label "n2sf.check.owner=$N2SF_CHECK_OWNER" --subnet "$sub" --gateway "$gw" "$name" || nbad=1
+done
+step "VM 사이 망 만들기(internal 브리지 pub·ext·cloud·mgmt, guard 확인용 nat·new)" $nbad
+( docker compose -f docker-compose.yml build >/dev/null 2>&1; echo $? > "$WORK/build_app.rc" ) &
+( $GUARD build >/dev/null 2>&1; echo $? > "$WORK/build_guard.rc" ) &
+wait
+step "서비스·실습 이미지 빌드" "$(cat "$WORK/build_app.rc")"
+step "모의 도구 이미지 n2sf-nettools:local(캐시)" "$(cat "$WORK/build_guard.rc")"
+for vm in $VMS; do ( $(vmdc "$vm") up -d --wait --wait-timeout 240 >/dev/null 2>&1; echo $? > "$WORK/up_$vm.rc" ) & done
+wait
+for vm in $VMS; do step "VM 모의 n2sf-sim-$vm 기동" "$(cat "$WORK/up_$vm.rc" 2>/dev/null || echo 1)"; done
+if [ "$FAIL" -ne 0 ]; then exit 1; fi
+for vm in $VMS; do load_ids "$vm"; echo "  $vm: $(for k in "${!CID[@]}"; do [ "${k%%/*}" = "$vm" ] && echo "${k#*/}"; done | sort | tr '\n' ' ')"; done
+echo "  기동까지 $(elapsed)"
+# gw 호스트 모의는 앱 경로와 무관하므로(앱 컨테이너에 그쪽 경로가 없다) 회귀 22건과 함께 미리 띄워 둔다. guard 는 6) 에서 적용
+( $GUARD up -d >/dev/null 2>&1; echo $? > "$WORK/up_guard.rc" ) &
+GUARD_UP=$!
+
+# 3) 마운트 출처가 그 VM 의 상태 폴더뿐인지(다른 VM 의 폴더·관리 PC 폴더가 붙지 않음), 컨테이너 안에 다른 VM 열쇠가 없는지
+mbad=0
+for vm in $VMS; do
+  for c in $(for k in "${!CID[@]}"; do [ "${k%%/*}" = "$vm" ] && echo "${CID[$k]}"; done); do
+    for src in $(docker inspect -f '{{range .Mounts}}{{.Source}} {{end}}' "$c" | tr '\\' '/'); do
+      case "$src" in *"/multivm_sim/vms/$vm/"*|*"/frontend/dist"|*"/config/iam") ;; *"/multivm_sim/secure_gw") [ "$vm" = gw ] || mbad=1 ;; *) echo "  $vm 의 컨테이너에 다른 출처: $src"; mbad=1 ;; esac
+    done
+  done
+done
+step "VM 프로젝트마다 자기 상태 폴더만 마운트" $mbad
+key_jobs=()
+for vm in $VMS; do
+  for c in $(for k in "${!CID[@]}"; do [ "${k%%/*}" = "$vm" ] && echo "${CID[$k]}"; done); do
+    ( docker exec "$c" python3 -c "
+import os
+names = {'policy_signing.json', 'issuer_key.json'} | {
+  'gw': {'ohttp_private.json', 'user-001.json'}, 'term': {'store_key.json', 'resume_signing.json', 'ohttp_private.json', 'evidence_signing.json'},
+  'relay': {'store_key.json', 'ohttp_private.json', 'user-001.json', 'resume_signing.json', 'evidence_signing.json'},
+  'node': {'store_key.json', 'user-001.json', 'resume_signing.json', 'inst_cert_signing.json'}}['$vm']
+print(sum(1 for d, _, fs in os.walk('/state') for f in fs if f in names))" > "$WORK/key_$c" 2>/dev/null ) &
+    key_jobs+=("$!")
+  done
+done
+for pid in "${key_jobs[@]}"; do wait "$pid"; done
+kbad=0
+for f in "$WORK"/key_*; do [ "$(cat "$f")" = 0 ] || { echo "  다른 VM 의 열쇠 이름이 보이는 컨테이너: ${f##*key_}"; kbad=1; }; done
+step "컨테이너 안(/state)에 다른 VM·관리 PC 의 열쇠 없음($(ls "$WORK"/key_* | wc -l)개 컨테이너)" $kbad
+
+# 4) 망 격리(다중 VM 가이드 1-6): 단말은 core 만, 외부 쪽은 경계 내부(dlp·pathmon)·관리망에 닿지 않음
+TERM_ID=$(cid term terminal); RELAY_ID=$(cid relay relay); NODE_ID=$(cid node node)
+DLP_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw dlp)")
+PM_IP=$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$(cid gw pathmon)")
+echo "  gw 내부(zone_b): dlp $DLP_IP, pathmon $PM_IP"
+pm "$TERM_ID" "단말 → core 만 닿음(egress·relay·node·control·dlp·pathmon 막힘)" 10.10.1.10=닿음 10.20.1.10=막힘 10.20.1.20=막힘 10.30.1.30=막힘 192.168.60.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
+pm "$RELAY_ID" "relay(외부 사업자) → core·dlp·pathmon·control 막힘" 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘" 192.168.60.10=막힘
+pm "$NODE_ID" "node(외부 AI) → egress·core·dlp·pathmon 막힘" 10.20.1.10=막힘 10.10.1.10=막힘 "$DLP_IP=막힘" "$PM_IP=막힘"
+
+# 5) 모의 위 회귀 22건(관리 PC 의 발급자·정책 열쇠로 토큰·정책 판을 만들고, gw 의 운영 중 정책 폴더에 넣는다)
+out=$(N2SF_STATE_ROOT="$WORK/master" N2SF_POLICY_LIVE_DIR="$WORK/vms/gw/policy_live" \
+  N2SF_DC_TERM="$(vmdc term)" N2SF_DC_RELAY="$(vmdc relay)" N2SF_DC_NODE="$(vmdc node)" bash scripts/suite.sh docker 2>&1)
+rc=$?
+echo "$out" | tail -1 | sed 's/^/  /'
+grep -qx '합계: 22 일치, 0 불일치' <<< "$out" || rc=1
+step "모의 위 suite.sh docker 22건 ($(elapsed))" "$rc"
+
+# 6) guard.nft: 문법 검사와 gw 호스트 모의(gwhost)에 실제 적용. 규칙 파일은 저장소의 것을 표준 입력으로 넘긴다
+wait "$GUARD_UP"; step "gw 호스트 모의(n2sf-sim-guard: gwhost·상대들) 기동" "$(cat "$WORK/up_guard.rc" 2>/dev/null || echo 1)"
+while IFS='=' read -r svc id; do [ -n "$svc" ] && GID[$svc]=$id; done < <($GUARD ps --format '{{.Service}}={{.ID}}' 2>/dev/null)
+G() { docker exec -i "$(gcid "$1")" "${@:2}"; }
+declare -A ROUTES=(
+  [gwhost]="" [mgmtpeer]="" [zbpeer2]=""
+  [pubpeer]="ip route add 10.20.1.0/24 via 10.10.1.254; ip route add 10.0.2.0/24 via 10.10.1.254"
+  [extpeer]="ip route add 10.10.1.0/24 via 10.20.1.254; ip route add 10.50.1.0/24 via 10.20.1.254"
+  [newpeer]="ip route add 10.0.2.0/24 via 10.40.1.254; ip route add 10.10.1.0/24 via 10.40.1.254"
+  [natpeer]="ip route add 10.40.1.0/24 via 10.0.2.15"
+  [zbpeer]="ip route add 10.50.1.51/32 via 10.50.1.254"
+)
+for s in "${!ROUTES[@]}"; do G "$s" sh -c "ip route del default 2>/dev/null; ${ROUTES[$s]:-true}" & done  # 바깥 경로 없음
+wait
+docker exec -d "$(gcid gwhost)" python3 -m http.server 22 --bind 0.0.0.0  # SSH 자리(포트 22 수신)
+sleep 1
+echo "  gwhost NIC: $(G gwhost ip -br link | awk '$1!="lo"{sub(/@.*/,"",$1); print $1}' | sort | tr '\n' ' ')"
+gp() { local who="$1"; shift; pm "$(gcid "$who")" "$@"; }
+echo "  -- 적용 전(기준): 포워딩이 켜진 gw 호스트"
+gp newpeer "기준: 새 NIC(enp0s16) → NAT 쪽 넘기기 닿음" 10.0.2.2=닿음
+gp gwhost "기준: gw 호스트 → NAT 쪽 새 연결 닿음" 10.0.2.2=닿음
+gp pubpeer "기준: 공공망 → gw 호스트(enp0s8) 22 닿음" 10.10.1.254:22=닿음
+gp zbpeer "기준: zone_b 안(같은 브리지) 넘기기 닿음" 10.50.1.51=닿음
+G gwhost nft -c -f /dev/stdin < deploy/vm/common/guard.nft; step "nft -c -f guard.nft(문법·의미 검사)" $?
+G gwhost nft -f /dev/stdin < deploy/vm/common/guard.nft; step "guard.nft 를 gw 호스트 모의에 적용" $?
+pol=$(G gwhost nft list table inet n2sf_guard | grep -c 'policy drop')
+[ "$pol" = 3 ]; step "적용된 세 사슬(forward·input·output) 모두 policy drop ($pol)" $?
+echo "  -- 적용 뒤: 허용 흐름"
+gp natpeer "허용: NAT 쪽 → gw 호스트 SSH(enp0s3:22) / 금지: 다른 포트, 새 NIC 로 넘기기" 10.0.2.15:22=닿음 10.0.2.15:80=막힘 10.40.1.50=막힘
+gp zbpeer "허용: gw 내부 브리지(n2sf-zb) 안의 넘기기" 10.50.1.51=닿음
+gp mgmtpeer "허용: 관리망(관리 PC 자리) → control 192.168.60.10:8087" 192.168.60.10:8087=닿음
+(
+  eval "$("$PY" -m lab.tools.token env --issuer-state "$WORK/master/issuer" --ttl 120)"  # 호스트(관리 PC)에서 발급
+  docker exec -e N2SF_TOKEN -e N2SF_TOKEN_EXPERIMENTER "$TERM_ID" python3 -m lab.terminal.run A01 >/dev/null 2>&1
+)
+step "응용 경로 별도 확인: 단말 → gw → relay → node A01 PASS" $?
+echo "  -- 적용 뒤: 금지 흐름"
+gp pubpeer "금지: 업무망 → 외부망·NAT 직행(gw 호스트 넘기기), 업무망 → gw 호스트 22" 10.20.1.50=막힘 10.0.2.2=막힘 10.10.1.254:22=막힘
+gp extpeer "금지: 외부망 → 경계 내부 dlp·pathmon·zone_b 직행, 외부망 → gw 호스트 22" "$DLP_IP=막힘" "$PM_IP=막힘" 10.50.1.50=막힘 10.20.1.254:22=막힘
+gp newpeer "금지: 새 NIC(enp0s16, 규칙에 이름 없음) → NAT·공공망 넘기기, gw 호스트 22" 10.0.2.2=막힘 10.10.1.50=막힘 10.40.1.254:22=막힘
+gp gwhost "금지: gw 호스트 → NAT·공공망·새 NIC 새 연결" 10.0.2.2=막힘 10.10.1.50=막힘 10.40.1.50=막힘
+
+echo "걸린 시간 $(elapsed)"
+[ "$FAIL" -eq 0 ]

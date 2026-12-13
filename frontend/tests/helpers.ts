@@ -1,0 +1,88 @@
+// 시험용 fetch 흉내와 고정 자료. 고정 자료는 로컬 스택에서 받은 실제 응답(원문 없음)이다.
+import { vi } from "vitest";
+import { setToken } from "../shared/auth";
+import actions from "./fixtures/actions.json";
+import approvals from "./fixtures/approvals.json";
+import delivery from "./fixtures/delivery.json";
+import experiments from "./fixtures/experiments.json";
+import flow from "./fixtures/flow.json";
+import observations from "./fixtures/observations.json";
+import ohttp from "./fixtures/ohttp.json";
+import policy from "./fixtures/policy.json";
+import requests from "./fixtures/requests.json";
+import rules from "./fixtures/rules.json";
+import trace from "./fixtures/trace.json";
+import verdict from "./fixtures/verdict.json";
+import verdicts from "./fixtures/verdicts.json";
+
+export const FIXTURES = { actions, approvals, delivery, experiments, flow, observations, ohttp, policy, requests, rules, trace, verdict, verdicts };
+
+/** 서명 검증은 control 이 하므로 화면 시험에서는 형식만 맞는 토큰을 쓴다. */
+export const TEST_TOKEN = [
+  btoa(JSON.stringify({ alg: "EdDSA", typ: "JWT" })),
+  btoa(JSON.stringify({ realm_access: { roles: ["n2sf-admin"] }, exp: 4102444800 })),
+  "c2ln",
+]
+  .map((p) => p.replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_"))
+  .join(".");
+
+export function login(): void {
+  setToken(TEST_TOKEN);
+}
+
+export interface Call {
+  method: string;
+  path: string;
+  body: unknown;
+}
+
+type Handler = (path: string, method: string) => { status?: number; body: unknown; contentType?: string } | undefined;
+
+/** 경로별 고정 응답을 돌려주는 fetch. 돌려받은 calls 로 어떤 API 를 불렀는지 본다. */
+export function mockFetch(extra?: Handler): Call[] {
+  const calls: Call[] = [];
+  const routes: Record<string, unknown> = {
+    "/v1/pathmon/flow": flow,
+    "/v1/pathmon/ohttp": ohttp,
+    "/v1/pathmon/delivery": delivery,
+    "/v1/pathmon/rules": rules,
+    "/v1/pathmon/actions": actions,
+    "/v1/approvals": approvals,
+    "/v1/policy": policy,
+    "/v1/experiments": experiments,
+    [`/v1/pathmon/requests/${trace.request_ref}`]: trace,
+    [`/v1/verdicts/${verdict.request_ref}`]: verdict,
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://ui.test");
+      const method = init?.method ?? "GET";
+      const path = url.pathname;
+      calls.push({ method, path: path + url.search, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+      const custom = extra?.(path + url.search, method);
+      let status = 200;
+      let body: unknown;
+      let contentType = "application/json";
+      if (custom) {
+        status = custom.status ?? 200;
+        body = custom.body;
+        contentType = custom.contentType ?? contentType;
+      } else if (path in routes) {
+        body = routes[path];
+      } else if (path === "/v1/pathmon/requests") {
+        body = requests;
+      } else if (path === "/v1/verdicts") {
+        body = verdicts;
+      } else if (path === "/v1/observations") {
+        body = observations;
+      } else {
+        status = 404;
+        body = { error: "not_found" };
+      }
+      const text = typeof body === "string" ? body : JSON.stringify(body);
+      return new Response(text, { status, headers: { "content-type": contentType } });
+    }),
+  );
+  return calls;
+}

@@ -2,30 +2,62 @@
 # 전체 시나리오(A01, B01~B13, C01~C08)를 순서대로 실행하고 결과표를 출력한다.
 # 사용: bash scripts/suite.sh docker   (Docker Compose 환경, 기본값)
 #       bash scripts/suite.sh local    (scripts/local_up.sh 환경)
+# 토큰은 호스트에서 발급해 실행 때만 넘긴다(scripts/tokens.sh, R2-H1). 단말에는 발급자 열쇠가 없다.
+# 호스트 명령(토큰 발급, 정책 판 서명)은 PYTHON(기본 python3)으로, 컨테이너 안 명령은 늘 python3 으로 돈다(R2-L4).
+# 환경 변수(선택): N2SF_STATE_ROOT(호스트 상태 폴더, 기본 state), N2SF_POLICY_LIVE_DIR(운영 중 정책 폴더),
+#   N2SF_DC_TERM·N2SF_DC_RELAY·N2SF_DC_NODE(서비스별 compose 명령, 기본 "docker compose". 다중 VM 모의가 VM 별 프로젝트로 바꾼다)
 set -uo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-docker}"
+export PYTHONIOENCODING=utf-8  # 호스트(Windows) Python 이 파이프에 콘솔 코드 페이지(cp949)로 쓰면 결과 줄의 "일치" 를 못 읽는다
+PY="${PYTHON:-python3}"
+ST="${N2SF_STATE_ROOT:-state}"
+export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
+. scripts/tokens.sh
+issue_tokens || exit 2
+# 서비스의 컨테이너 ID(compose 명령으로 한 번만 찾고, 실행은 docker exec 로. compose exec 보다 호출마다 몇 초 빠르다)
+cid() { local id; id=$($2 ps -q "$1" 2>/dev/null | head -1); [ -n "$id" ] || { echo "컨테이너 없음: $1 ($2)" >&2; return 1; }; echo "$id"; }
 if [ "$MODE" = "docker" ]; then
-  T="docker compose exec -T terminal"; R="docker compose exec -T relay"; N="docker compose exec -T node"
+  DC="${N2SF_DC:-docker compose}"
+  TID=$(cid terminal "${N2SF_DC_TERM:-$DC}") && RID=$(cid relay "${N2SF_DC_RELAY:-$DC}") && NID=$(cid node "${N2SF_DC_NODE:-$DC}") || exit 2
+  T="docker exec $(term_env_args) $TID"; R="docker exec $RID"; N="docker exec $NID"
+  TPY=python3; XPY=python3  # 컨테이너 안(호스트 PYTHON 을 쓰지 않는다)
 else
   export N2SF_CORE_URL=http://127.0.0.1:8080 N2SF_NODE_URL=http://127.0.0.1:8083
-  T="env N2SF_STATE=$(pwd)/state/terminal"; R=""; N=""
+  T="env N2SF_STATE=$(pwd)/$ST/terminal"; R=""; N=""
+  TPY="$PY"; XPY="$PY"
 fi
 PASS=0; FAIL=0; ROWS=""
 row() { if [ "$2" -eq 0 ]; then PASS=$((PASS+1)); ROWS="$ROWS\n$1  일치"; else FAIL=$((FAIL+1)); ROWS="$ROWS\n$1  불일치"; fi; }
-scenario() { $T python3 -m lab.terminal.run "$1" >/dev/null 2>&1; row "$1" $?; }
-relay_mode() { $R python3 -m lab.tools.ctl relay mode "$1" >/dev/null; }
-node_mode() { $N python3 -m lab.tools.ctl node mode "$1" >/dev/null; }
+scenario() { local name="$1"; shift; $T "$TPY" -m lab.terminal.run "$name" "$@" >/dev/null 2>&1; row "$name" $?; }
+# 여러 건을 단말 프로세스 하나로(사전 설정이 같은 구간). 각 건의 일치 여부는 'ID 일치|불일치' 줄로 받는다
+batch() {
+  local out id res
+  out=$($T "$TPY" -m lab.terminal.run "$@" 2>/dev/null)
+  for id in "$@"; do
+    res=$(printf '%s
+' "$out" | awk -v i="$id" '$1==i {print $2}')
+    if [ "$res" = "일치" ]; then row "$id" 0; else row "$id" 1; fi
+  done
+}
+policy() { "$PY" -m lab.tools.policy apply "$@" --state "$ST" --live "${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"; }
+relay_mode() { $R "$XPY" -m lab.tools.ctl relay mode "$1" >/dev/null; }
+node_mode() { $N "$XPY" -m lab.tools.ctl node mode "$1" >/dev/null; }
 
 relay_mode normal; node_mode normal
-for s in A01 B01 B02 B03 B04 B05 B06 B07 B08 B09 B10 B11 B12 B13 C01 C02; do scenario "$s"; done
-relay_mode tamper_request;  scenario C03; scenario C06
+batch A01 B01 B02 B03 B04 B05 B06 B07 B08 B09 B10 B11 B12 B13 C01
+policy plain_allowed || exit 1
+trap 'policy default >/dev/null' EXIT
+scenario C02 --experimenter
+relay_mode tamper_request; scenario C03; scenario C06 --experimenter
+policy default || exit 1
+trap - EXIT
 relay_mode tamper_response; scenario C04
 relay_mode replay;          scenario C05
 relay_mode normal
 node_mode swap_response;    scenario C07
 node_mode normal
-$R python3 -m lab.tools.bypass >/dev/null 2>&1; row C08 $?
+$R "$XPY" -m lab.tools.bypass >/dev/null 2>&1; row C08 $?
 echo -e "시나리오  결과$ROWS"
 echo "합계: $PASS 일치, $FAIL 불일치"
 [ "$FAIL" -eq 0 ]

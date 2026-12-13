@@ -1,0 +1,155 @@
+"""송신 경로 검사(TransportGuard, FR-ENC-10, IF-API-11).
+
+egress 가 보내기 직전에 check 를 부른다. 결과가 None(PASS)이면 보내고, 코드면 보내지 않는다.
+모듈 오류·시간 초과·이상한 반환값이면 보내지 않는다(guarded_check 가 B-ERR 로 바꾼다, 실패 시 차단).
+
+  check(ctx, key_config_sha256, policy) -> None | "B-PTH" | "B-KEY" | "B-IDN"
+    ctx: {"dest_id", "transport"("plain"|"ohttp-only"|"ohttp"), "relay_id", "key_id", "headers": [캡슐 안 헤더 이름...],
+          "experiments"?: 정책 묶음 experiments 칸,
+          "certificate"?: 노드로 보낼 확인서, "certificate_profile"?: external|current, "salt_outside"?: 확인서 밖 salt 유무,
+          "boundary_ring"?: 공용 경계 공개키 링(KeyRing)}
+    key_config_sha256: 송신부가 가진 OHTTP 키 설정의 SHA-256(없으면 None)
+    policy: 정책 묶음 transport 칸(dict)
+
+검사(순서대로, 처음 나온 코드를 돌려준다)
+  path  PlaintextDowngradeCheck  B-PTH  transport.mode = ohttp_required 인데 평문(PC01),
+                                        실험 정책 없이 OHTTP 단독, 승인 목록 밖 릴레이, 알 수 없는 경로
+  key   KeyPinCheck              B-KEY  12/7 뒤 본구현 자리. 정책 key_pins 와 키 설정 해시·key_id 대조
+  idn   IdentityHygieneCheck     B-IDN  캡슐 안 헤더 허용 목록(content-type, n2sf-certificate)과 외부용 확인서 검사(FR-CRT-03~08):
+                                        허용 목록 밖 헤더, FR-CRT-04 금지 필드, 외부용 스키마·시각 양자화 위반, 공용 경계 링 밖 키
+                                        (기관별 키·기관 확인서 키) 서명, 확인서 밖 salt. 현행 확인서(O1)는 서명된 실험 정책
+                                        experiments.current_certificate 이고 경로 ③ 일 때만 n2sf-salt 헤더와 내부 확인서 스키마를 허용
+검사 구성(R2-M3): path 는 설정과 무관하게 늘 첫 검사, idn 도 설정과 무관하게 늘 들어간다(마지막).
+N2SF_GUARD_CHECKS 는 그 사이에 더할 검사(key)를 고르는 값이며 기본은 path 다. 값이 비었거나 모르는 이름이 있으면
+from_env 가 ValueError 를 내고 egress 는 기동하지 않는다(lab/services/egress_app.py 는 모듈을 읽을 때 만든다).
+평문 허용은 정책 묶음 transport.mode = plain_allowed(실험 정책)일 때만이며, core 가 판정 기록 단계 메모에 남긴다.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+from typing import Protocol
+
+from backend.common import xcert
+from backend.common.schema import errors as schema_errors
+
+CODES = ("B-PTH", "B-KEY", "B-IDN")
+TRANSPORTS = ("plain", "ohttp-only", "ohttp")
+IDENTIFYING_HEADERS = ("authorization", "cookie", "x-n2sf-terminal-id", "x-forwarded-for", "forwarded", "x-real-ip", "x-api-key", "user-agent")
+
+
+class TransportGuard(Protocol):
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None: ...
+
+
+class PassThroughGuard:
+    """검사 없음(시험에서 비교용)."""
+
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None:
+        return None
+
+
+class PlaintextDowngradeCheck:
+    name = "path"
+
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None:
+        transport = ctx.get("transport")
+        if transport not in TRANSPORTS:
+            return "B-PTH"
+        if transport == "plain" and policy.get("mode") != "plain_allowed":
+            return "B-PTH"  # ohttp_required 또는 알 수 없는 모드면 평문을 막는다(PC01)
+        experiments = ctx.get("experiments")
+        if transport == "ohttp-only" and isinstance(experiments, dict) and not experiments.get("ohttp_only", False):
+            return "B-PTH"
+        relays = [r.get("relay_id") for r in policy.get("relays", []) if isinstance(r, dict)]
+        if relays and ctx.get("relay_id") not in relays:
+            return "B-PTH"
+        return None
+
+
+class KeyPinCheck:
+    name = "key"
+
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None:
+        if ctx.get("transport") == "plain":
+            return None
+        pins = [p for p in policy.get("key_pins", []) if isinstance(p, dict) and p.get("dest_id") == ctx.get("dest_id")]
+        if not pins:
+            return None
+        pin = pins[0]
+        if key_config_sha256 is None or pin.get("config_sha256") != key_config_sha256 or pin.get("key_id") != ctx.get("key_id"):
+            return "B-KEY"
+        return None
+
+
+class IdentityHygieneCheck:
+    """캡슐 안 식별 위생(부록 9 조건 C3, FR-ENC-10, FR-CRT-03~08). 허용 목록 방식이며 모르는 것은 보내지 않는다."""
+
+    name = "idn"
+    ALLOWED_HEADERS = ("content-type", xcert.HEADER)
+
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None:
+        names = [str(h).lower() for h in ctx.get("headers", [])]
+        profile = ctx.get("certificate_profile", xcert.DEFAULT_PROFILE)
+        experiments = ctx.get("experiments") if isinstance(ctx.get("experiments"), dict) else {}
+        current_ok = profile == "current" and experiments.get("current_certificate") is True and ctx.get("transport") == "ohttp"
+        allowed = set(self.ALLOWED_HEADERS) | ({xcert.LEGACY_SALT_HEADER} if current_ok else set())
+        if any(n not in allowed for n in names):
+            return "B-IDN"  # 식별 헤더(IDENTIFYING_HEADERS)를 포함해 허용 목록 밖은 모두
+        cert = ctx.get("certificate")
+        if cert is None:
+            return None  # 확인서 없는 경로 ②(실험 정책은 path 검사와 core 가 확인)
+        if profile == "current":
+            return None if current_ok and not schema_errors("internal_certificate", cert) else "B-IDN"
+        if profile != xcert.DEFAULT_PROFILE or ctx.get("salt_outside"):
+            return "B-IDN"
+        ring = ctx.get("boundary_ring")
+        if ring is None or xcert.problem(cert, ring) is not None:
+            return "B-IDN"
+        return None
+
+
+CHECKS = {"path": PlaintextDowngradeCheck, "key": KeyPinCheck, "idn": IdentityHygieneCheck}
+
+
+class CompositeGuard:
+    def __init__(self, checks: list | None = None) -> None:
+        self.checks = checks if checks is not None else [PlaintextDowngradeCheck()]
+
+    @property
+    def names(self) -> list[str]:
+        return [c.name for c in self.checks]
+
+    def check(self, ctx: dict, key_config_sha256: str | None, policy: dict) -> str | None:
+        for c in self.checks:
+            code = c.check(ctx, key_config_sha256, policy)
+            if code is not None:
+                return code
+        return None
+
+
+ALWAYS_FIRST, ALWAYS_LAST = "path", "idn"
+
+
+def from_env(value: str | None = None) -> CompositeGuard:
+    """설정 값에서 검사 목록을 만든다. path 는 늘 처음, idn 은 늘 마지막. 비었거나 모르는 이름이면 ValueError(기동 거부)."""
+    raw = value if value is not None else os.environ.get("N2SF_GUARD_CHECKS", ALWAYS_FIRST)
+    names = [n.strip() for n in raw.split(",") if n.strip()]
+    if not names:
+        raise ValueError("N2SF_GUARD_CHECKS 가 비었다")
+    unknown = [n for n in names if n not in CHECKS]
+    if unknown:
+        raise ValueError(f"알 수 없는 검사: {unknown}")
+    middle = [n for n in dict.fromkeys(names) if n not in (ALWAYS_FIRST, ALWAYS_LAST)]
+    return CompositeGuard([CHECKS[n]() for n in [ALWAYS_FIRST, *middle, ALWAYS_LAST]])
+
+
+async def guarded_check(guard: TransportGuard, ctx: dict, key_config_sha256: str | None, policy: dict, timeout: float = 1.0) -> str | None:
+    """검사 결과. 예외·시간 초과·정의 밖 반환값이면 B-ERR(보내지 않는다)."""
+    try:
+        code = await asyncio.wait_for(asyncio.to_thread(guard.check, ctx, key_config_sha256, policy), timeout)
+    except Exception:
+        return "B-ERR"
+    if code is None or code in CODES:
+        return code
+    return "B-ERR"

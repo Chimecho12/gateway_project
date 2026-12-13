@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-006",
+ "file": "S/DS-S-006_민원처리명단.txt",
+ "content_sha256": "ccb84997a8c3f6b8fbde9bf89e791c8dfc642713e8fd022d37a77c461a692cc3",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제6호",
+  "detail": "개인 식별 정보 포함 명단"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

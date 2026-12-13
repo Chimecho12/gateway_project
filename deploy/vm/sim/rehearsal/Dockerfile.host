@@ -1,0 +1,37 @@
+# 리허설 모의 전용 "VM 호스트" 이미지(scripts/vm_rehearsal.sh). 실제 VM 에는 배포하지 않는다.
+# 실제 VM(Ubuntu Server 24.04.5, Docker Compose 2.40.3)과 같은 배포판·Compose 판에 dockerd·sshd·nftables 를 넣는다.
+# 특권 컨테이너로 돌며(compose.yml), 안에서 dockerd 와 sshd 를 띄운다(host-entrypoint.sh). 호스트 Docker 소켓은 받지 않는다.
+# 기반 이미지는 다이제스트로, Docker 엔진·Compose 는 판으로 고정한다(Docker 저장소 서명 열쇠 지문도 대조).
+FROM ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+ARG DOCKER_VERSION=5:28.5.2-1~ubuntu.24.04~noble
+ARG COMPOSE_VERSION=2.40.3-1~ubuntu.24.04~noble
+ARG DOCKER_GPG_FPR=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
+ && install -m 0755 -d /etc/apt/keyrings \
+ && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
+ && gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc | grep -q "^fpr:::::::::${DOCKER_GPG_FPR}:" \
+ && echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      docker-ce=${DOCKER_VERSION} docker-ce-cli=${DOCKER_VERSION} containerd.io docker-compose-plugin=${COMPOSE_VERSION} \
+      openssh-server nftables iproute2 iptables kmod procps python3 sudo busybox-static socat fuse3 \
+ && apt-get purge -y gnupg && apt-get autoremove -y \
+ && rm -rf /var/lib/apt/lists/*
+# 사용자 n2sflab(uid 1000, docker 그룹). sudo 는 모의에서만 비밀번호 없이 쓴다(실제 VM 은 비밀번호를 묻는다).
+# 비밀번호는 두지 않는다('*': 비밀번호 로그인 불가, 열쇠 로그인만).
+RUN userdel -r ubuntu 2>/dev/null || true \
+ && useradd -m -s /bin/bash -u 1000 -G docker,sudo n2sflab \
+ && usermod -p '*' n2sflab \
+ && printf 'n2sflab ALL=(ALL) NOPASSWD:ALL\n' > /etc/sudoers.d/90-n2sf-sim \
+ && chmod 440 /etc/sudoers.d/90-n2sf-sim \
+ && printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers n2sflab\n' > /etc/ssh/sshd_config.d/50-n2sf-sim.conf \
+ && rm -f /etc/ssh/ssh_host_*
+# 실제 VM 의 호스트 파일과 같은 것(deploy/vm/common, deploy/vm/gw). 차단 규칙은 gw·term 에서만 켠다(host-entrypoint.sh)
+COPY deploy/vm/common/guard.nft /etc/n2sf/guard.nft
+COPY deploy/vm/gw/daemon.json /opt/n2sf-sim/gw-daemon.json
+COPY deploy/vm/sim/rehearsal/host-entrypoint.sh deploy/vm/sim/rehearsal/make-oldlab.sh /opt/n2sf-sim/
+RUN chmod 755 /opt/n2sf-sim/host-entrypoint.sh /opt/n2sf-sim/make-oldlab.sh
+VOLUME /var/lib/docker
+ENTRYPOINT ["/opt/n2sf-sim/host-entrypoint.sh"]

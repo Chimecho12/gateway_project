@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-012",
+ "file": "S/DS-S-012_인사자료.txt",
+ "content_sha256": "34f5dd9af09bb2642651e964342c906182e7b995655ccb52115ddb271261cf3e",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제6호",
+  "detail": "인사 평가 정보"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

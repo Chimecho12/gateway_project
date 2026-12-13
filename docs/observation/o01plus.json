@@ -1,0 +1,40 @@
+{
+  "generated_at": 1796373379.499,
+  "fixed_at": "2026-12-04T14:24+09:00",
+  "criteria_edition": 2,
+  "candidates": 7,
+  "samples": 5,
+  "sample_doc_ids": [
+    "DS-S-002",
+    "DS-S-003",
+    "DS-S-004",
+    "DS-S-006",
+    "DS-S-007"
+  ],
+  "rows": [
+    {
+      "path": "plain",
+      "label": "① 평문 중계",
+      "exposed": 5,
+      "total": 5,
+      "expect": "중계자가 평문을 봄(노출 = 표본 수)",
+      "verdict": "met"
+    },
+    {
+      "path": "ohttp-only",
+      "label": "② OHTTP 단독",
+      "exposed": 0,
+      "total": 5,
+      "expect": "노출 0건",
+      "verdict": "met"
+    },
+    {
+      "path": "ohttp",
+      "label": "③ OHTTP + 게이트웨이",
+      "exposed": 0,
+      "total": 5,
+      "expect": "노출 0건",
+      "verdict": "met"
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-C-009",
+ "file": "C/DS-C-009_대외비.txt",
+ "content_sha256": "f3d5407485b7f9033274e5a7a11f947bd4d8da1e1b2a8685cc1a5958f613dadd",
+ "grade": "C",
+ "basis": {
+  "law": "보안업무규정 제4조",
+  "detail": "대외비 표시 문서"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

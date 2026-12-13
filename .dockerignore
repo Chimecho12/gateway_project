@@ -1,5 +1,17 @@
+# 이미지 빌드 문맥에서 빼는 것(R2-M7): 실행 상태·열쇠·원문 저장소, 가상환경, 화면 의존성, 내려받은 가중치, 실행 흔적
+.git
+.venv
+**/node_modules
+frontend
+# 단말 이미지(terminal 대상)의 업무 단말 화면 자산만 다시 넣는다(빌드 결과, 원본·node_modules 는 빠진 채)
+!frontend/dist/termui
+!frontend/dist/assets
 state
+state_*
 secure
 .run
+.tmp
+lab/models/hf
 **/__pycache__
 .pytest_cache
+*.log

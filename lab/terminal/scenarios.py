@@ -63,10 +63,11 @@ def b12(t):
 
 def b13(t):
     session = _sid()
-    first = t.send(_summary(t, model=INT, session=session).document("D-2001", claimed="S").build(claimed_grade="S"))
+    first_request = _summary(t, model=INT, session=session).document("D-2001", claimed="S").build(claimed_grade="S")
+    first = t.send(first_request)
     if first.action != "PASS":
         return first
-    turn = HistoryTurn(first.turn_ref, first.rendered_user, first.content)
+    turn = HistoryTurn(first.turn_ref, first_request["messages"][-1]["content"], first.content)
     return t.send(t.client.request("TPL-FREE-01", session, model=EXT).history(turn, claimed="O").free_text("위 내용을 보도자료 문체로 바꿔 주세요.").build())
 
 
@@ -91,11 +92,11 @@ SCENARIOS: list[Scenario] = [
     Scenario("B12", "등록되지 않은(바뀐) 자료", "등록부의 해시와 다른 자료", "HOLD", ("B-UNR",), b12),
     Scenario("B13", "민감 대화 뒤 같은 세션에서 외부로", "내부 AI와 S 대화 → 그 내용을 외부 AI로", "BLOCK", ("B-GRD",), b13),
     Scenario("C01", "OHTTP 경로: 중계자는 암호문만 봄", "정상 요청(ohttp)", "PASS", ("PASS",), _normal("ohttp")),
-    Scenario("C02", "평문 경로: 중계자가 내용을 읽음", "정상 요청(plain)", "PASS", ("PASS",), _normal("plain"), transport="plain"),
+    Scenario("C02", "평문 경로: 중계자가 내용을 읽음", "정상 요청(plain)", "PASS", ("PASS",), _normal("plain"), requires="plain_allowed 정책과 실험자 역할", transport="plain"),
     Scenario("C03", "중계자가 요청 캡슐을 바꿈", "정상 요청(ohttp)", "BLOCK", ("B-TRN", "T-REQ"), _normal("ohttp"), requires="relay tamper_request"),
     Scenario("C04", "중계자가 응답 캡슐을 바꿈", "정상 요청(ohttp)", "BLOCK", ("B-TRN", "T-RES"), _normal("ohttp"), requires="relay tamper_response"),
     Scenario("C05", "중계자가 같은 요청을 다시 보냄", "정상 요청(ohttp)", "BLOCK", ("B-TRN", "N-RPL"), _normal("ohttp"), requires="relay replay"),
-    Scenario("C06", "평문 경로에서 내용 바꿔치기", "정상 요청(plain)", "BLOCK", ("B-TRN", "N-DIG"), _normal("plain"), requires="relay tamper_request", transport="plain"),
+    Scenario("C06", "평문 경로에서 내용 바꿔치기", "정상 요청(plain)", "BLOCK", ("B-TRN", "N-DIG"), _normal("plain"), requires="relay tamper_request, plain_allowed 정책과 실험자 역할", transport="plain"),
     Scenario("C07", "노드가 서명한 것과 다른 응답을 보냄", "정상 요청(ohttp)", "BLOCK", ("D-EVI",), _normal("ohttp"), requires="node swap_response"),
 ]
 

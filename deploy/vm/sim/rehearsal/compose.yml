@@ -1,0 +1,118 @@
+# 리허설 모의(scripts/vm_rehearsal.sh 전용): 실제 VM 5대 대신 "VM 호스트" 특권 컨테이너 5개.
+# 각 호스트는 안에서 dockerd·sshd 를 돌리고(Dockerfile.host, host-entrypoint.sh), PC 쪽 도구(deploy/virtualbox/n2sf.ps1)는
+# 실제 VM 과 똑같이 SSH(127.0.0.1:2231~2235)로 들어가 묶음을 올리고 VM 안 Docker 로 띄운다.
+#   어댑터 1(enp0s3)  VM 마다 따로인 NAT 자리(VirtualBox NAT 처럼 VM 끼리 서로 보이지 않게 망을 하나씩). SSH 만 127.0.0.1 로 공개
+#   n2sf-pub·ext·cloud  VirtualBox 내부 네트워크 자리: internal 브리지, 브리지 쪽 주소 없음(inhibit_ipv4). 호스트 NIC 는 주소를 지운다
+#   n2sf-mgmt           host-only 관리망 자리(PC 192.168.60.1 = mgmtpc 중계). PC 는 127.0.0.1:18087 → 192.168.60.10:8087 로 연다
+# 안쪽 compose 는 실제 VM 과 같은 macvlan 덮어쓰기(deploy/vm/<역할>/compose.override.yml)를 그대로 쓴다.
+# 특권 컨테이너는 이 모의에서만 쓴다. 포트는 127.0.0.1 에만 열고, 호스트 Docker 소켓은 넘기지 않는다.
+# 모든 자원에 실행 소유 표식(n2sf.check.owner)을 붙여 scripts/check_cleanup.sh 가 자기 것만 지운다.
+name: n2sf-rh
+
+x-host: &host
+  image: n2sf-rh-host:local
+  build: {context: ../../../.., dockerfile: deploy/vm/sim/rehearsal/Dockerfile.host}
+  labels: &owner {n2sf.check.owner: "${N2SF_CHECK_OWNER:-}"}
+  privileged: true
+  cgroup: private
+  stop_grace_period: 20s
+  cpus: 1  # 실제 VM 다섯 대 모두 1 vCPU(deploy/virtualbox/create-vms.ps1)
+
+x-key: &key "${N2SF_RH_SSH_DIR:?모의 전용 SSH 공개키 폴더}/authorized_keys:/run/n2sf-sim/authorized_keys:ro"
+
+services:
+  gw:
+    <<: *host
+    hostname: n2sf-gw
+    mem_limit: 4096m
+    environment: {N2SF_SIM_ROLE: gw, N2SF_SIM_VM: gw}
+    ports: ["127.0.0.1:2231:22"]
+    volumes: [*key, "gw-docker:/var/lib/docker"]
+    networks:
+      nat-gw: {interface_name: enp0s3}
+      pub: {interface_name: enp0s8, ipv4_address: 10.10.1.201}
+      ext: {interface_name: enp0s9, ipv4_address: 10.20.1.201}
+      mgmt: {interface_name: enp0s10, ipv4_address: 192.168.60.201}
+  term1:
+    <<: *host
+    hostname: n2sf-term1
+    mem_limit: 1024m
+    environment: {N2SF_SIM_ROLE: term, N2SF_SIM_VM: term1}
+    ports: ["127.0.0.1:2232:22"]
+    volumes: [*key, "term1-docker:/var/lib/docker"]
+    networks:
+      nat-term1: {interface_name: enp0s3}
+      pub: {interface_name: enp0s8, ipv4_address: 10.10.1.202}
+  term2:
+    <<: *host
+    hostname: n2sf-term2
+    mem_limit: 1024m
+    environment: {N2SF_SIM_ROLE: term, N2SF_SIM_VM: term2}
+    ports: ["127.0.0.1:2233:22"]
+    volumes: [*key, "term2-docker:/var/lib/docker"]
+    networks:
+      nat-term2: {interface_name: enp0s3}
+      pub: {interface_name: enp0s8, ipv4_address: 10.10.1.203}
+  relay:
+    <<: *host
+    hostname: n2sf-relay
+    mem_limit: 1024m
+    environment: {N2SF_SIM_ROLE: relay, N2SF_SIM_VM: relay}
+    ports: ["127.0.0.1:2234:22"]
+    volumes: [*key, "relay-docker:/var/lib/docker"]
+    networks:
+      nat-relay: {interface_name: enp0s3}
+      ext: {interface_name: enp0s8, ipv4_address: 10.20.1.204}
+      cloud: {interface_name: enp0s9, ipv4_address: 10.30.1.204}
+  node:
+    <<: *host
+    hostname: n2sf-node
+    mem_limit: ${N2SF_RH_NODE_MEM:-2048m}  # vm-prepare 가 실제 node VM 에 주는 메모리와 같다(GPT-2 2048m, Gemma 3 3072m. vm_rehearsal.sh 가 정한다)
+    environment: {N2SF_SIM_ROLE: node, N2SF_SIM_VM: node}
+    ports: ["127.0.0.1:2235:22"]
+    volumes: [*key, "node-docker:/var/lib/docker"]
+    networks:
+      nat-node: {interface_name: enp0s3}
+      cloud: {interface_name: enp0s8, ipv4_address: 10.30.1.205}
+  # host-only 관리망의 PC 자리(192.168.60.1). PC 브라우저·도구가 127.0.0.1:18087 로 gw control(192.168.60.10:8087)에 닿게 하는
+  # 상태 없는 TCP 중계다. 실제 VM 에서는 PC 가 host-only 어댑터로 192.168.60.10 에 바로 닿으므로 이 중계가 없다.
+  mgmtpc:
+    image: n2sf-rh-host:local
+    labels: *owner
+    entrypoint: ["socat", "TCP-LISTEN:8087,fork,reuseaddr", "TCP:192.168.60.10:8087,connect-timeout=5"]
+    user: "65534:65534"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    ports: ["127.0.0.1:18087:8087"]
+    networks:
+      pcedge: {}
+      mgmt: {ipv4_address: 192.168.60.1}
+    depends_on: [gw]
+
+networks:
+  nat-gw: &nat {name: n2sf-rh-nat-gw, labels: *owner, ipam: {config: [{subnet: 10.231.1.0/24}]}}
+  nat-term1: {<<: *nat, name: n2sf-rh-nat-term1, ipam: {config: [{subnet: 10.232.1.0/24}]}}
+  nat-term2: {<<: *nat, name: n2sf-rh-nat-term2, ipam: {config: [{subnet: 10.233.1.0/24}]}}
+  nat-relay: {<<: *nat, name: n2sf-rh-nat-relay, ipam: {config: [{subnet: 10.234.1.0/24}]}}
+  nat-node: {<<: *nat, name: n2sf-rh-nat-node, ipam: {config: [{subnet: 10.235.1.0/24}]}}
+  pub: &intnet
+    name: n2sf-rh-pub
+    internal: true
+    labels: *owner
+    driver_opts: {com.docker.network.bridge.inhibit_ipv4: "true"}
+    ipam: {config: [{subnet: 10.10.1.0/24, gateway: 10.10.1.1}]}
+  ext: {<<: *intnet, name: n2sf-rh-ext, ipam: {config: [{subnet: 10.20.1.0/24, gateway: 10.20.1.1}]}}
+  cloud: {<<: *intnet, name: n2sf-rh-cloud, ipam: {config: [{subnet: 10.30.1.0/24, gateway: 10.30.1.1}]}}
+  mgmt: {<<: *intnet, name: n2sf-rh-mgmt, ipam: {config: [{subnet: 192.168.60.0/24, gateway: 192.168.60.254}]}}
+  pcedge:
+    name: n2sf-rh-pcedge
+    labels: *owner
+    driver_opts: {com.docker.network.bridge.host_binding_ipv4: "127.0.0.1"}
+
+volumes:
+  gw-docker: {name: n2sf-rh-gw-docker, labels: *owner}
+  term1-docker: {name: n2sf-rh-term1-docker, labels: *owner}
+  term2-docker: {name: n2sf-rh-term2-docker, labels: *owner}
+  relay-docker: {name: n2sf-rh-relay-docker, labels: *owner}
+  node-docker: {name: n2sf-rh-node-docker, labels: *owner}

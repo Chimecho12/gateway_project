@@ -1,0 +1,72 @@
+{
+  "policy_version": "p-2026-12-04-lab-1",
+  "scope_version": "s-2026-12-04-test",
+  "bundle_hash": "8e2086a3e01c8dc914681875aa8d8fffe0d7b7ae0790b0753d0560ecc789ef2b",
+  "signer_key_id": "POL-ADMIN-01",
+  "transport": {
+    "mode": "plain_allowed",
+    "relays": [
+      {
+        "relay_id": "relay-lab-1",
+        "operator": "중계 사업자(시험)",
+        "role": "ohttp_relay"
+      }
+    ],
+    "key_pins": [
+      {
+        "dest_id": "ext-ai",
+        "key_id": 1,
+        "config_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3"
+      }
+    ],
+    "padding": {
+      "enabled": false,
+      "bucket_bytes": 0
+    },
+    "unencapsulated_response": "discard"
+  },
+  "experiments": {
+    "ohttp_only": false,
+    "current_certificate": false
+  },
+  "auto_rules": {
+    "suspend_on": [
+      "D-FNO",
+      "D-DRF"
+    ]
+  },
+  "destinations": [
+    {
+      "dest_id": "ext-ai",
+      "operator": "외부 AI 사업자(시험)",
+      "grade_ceiling": "O",
+      "route": "ohttp",
+      "status": "active",
+      "approved_node_kids": [
+        "NODE-EXT-01"
+      ],
+      "approved_models": [
+        {
+          "model_id": "mock-llm-1",
+          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a"
+        }
+      ]
+    },
+    {
+      "dest_id": "int-ai",
+      "operator": "기관 내부 AI(가정)",
+      "grade_ceiling": "S",
+      "route": "internal",
+      "status": "active",
+      "approved_node_kids": [
+        "NODE-INT-01"
+      ],
+      "approved_models": [
+        {
+          "model_id": "mock-llm-1",
+          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a"
+        }
+      ]
+    }
+  ]
+}

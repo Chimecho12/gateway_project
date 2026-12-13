@@ -1,0 +1,179 @@
+{
+  "record_version": "1",
+  "ts": 1796336670.453,
+  "request_ref": "88a2a190860f71896b1b119cdc43911d03a3fce89747f2cc9d939dfc4d36a7b1",
+  "user_ref": "089f347c6f146b6b796a3403a5687a61f5642bcb37747afc12eb482d91cd3c61",
+  "terminal_ref": "13e13a7ef217eaf0025a83a9c5f96efa478e710049ad9b248b509c730010ab4b",
+  "role": "n2sf-user",
+  "path_mode": "ohttp",
+  "experimental": false,
+  "posture": "unknown",
+  "stages": [
+    {
+      "stage": "auth",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 0.709,
+      "note": null
+    },
+    {
+      "stage": "posture",
+      "result": "unknown",
+      "codes": [],
+      "latency_ms": 0.059,
+      "note": "미확인(FR-ICN-01 은 12/7 뒤)"
+    },
+    {
+      "stage": "format",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 4.006,
+      "note": null
+    },
+    {
+      "stage": "dlp",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 8.895,
+      "note": null
+    },
+    {
+      "stage": "certificate",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 2.864,
+      "note": null
+    },
+    {
+      "stage": "send",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 1615.562,
+      "note": null
+    },
+    {
+      "stage": "import",
+      "result": "block",
+      "codes": [
+        "D-DRF"
+      ],
+      "latency_ms": 0.663,
+      "note": "승인 목록 밖 모델 해시"
+    },
+    {
+      "stage": "deliver",
+      "result": "not_reached",
+      "codes": [],
+      "latency_ms": 0.0,
+      "note": null
+    },
+    {
+      "stage": "record",
+      "result": "pass",
+      "codes": [],
+      "latency_ms": 0.043,
+      "note": null
+    }
+  ],
+  "action": "BLOCK",
+  "codes": [
+    "D-DRF"
+  ],
+  "controls": [
+    {
+      "code": "D-DRF",
+      "control_id": "부록 1 확인 필요"
+    }
+  ],
+  "aggregate_grade": "O",
+  "dest_id": "ext-ai",
+  "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+  "scope_version": "s-2026-12-04-test",
+  "defaults_used": [
+    "AGY_WORD@free_text",
+    "AGY_WORD@slot",
+    "LAW_ID@attachment_rag",
+    "LAW_ID@free_text",
+    "LAW_ID@slot",
+    "PII@free_text",
+    "PII@slot",
+    "REG_FP@free_text",
+    "REG_FP@slot",
+    "SEC_MARK@attachment_rag",
+    "SEC_MARK@free_text",
+    "SEC_MARK@slot"
+  ],
+  "cert_hash": "38d3181495006063f6dcbe819773058709bb0d8da05e16cd957406294ee3388c",
+  "evidence_hash": "a923c557c1e1a152afa6d546610a8bb8f7284ad331cc30d69394909f2d259714",
+  "detail": {
+    "manifest_hash": "be1c8fc5ecf6849f29e70cfca72851868626632053dbc9d0018c4b16911ae7e2",
+    "session_floor": "O",
+    "components": [
+      {
+        "cid": "c1",
+        "kind": "slot",
+        "grade": "O",
+        "basis_kind": "slot_type",
+        "basis_hash": "2d8b8f8e6978ed6f0a30fe3ddf042dd7b0a2d32b3f588b03a914e818d910a648"
+      },
+      {
+        "cid": "c2",
+        "kind": "slot",
+        "grade": "O",
+        "basis_kind": "slot_type",
+        "basis_hash": "5860615c43b1eed84b9a4dbcac35b971483c153837053256dddc800f0d8d29f0"
+      },
+      {
+        "cid": "c3",
+        "kind": "document",
+        "grade": "O",
+        "basis_kind": "registry",
+        "basis_hash": "4e6e40dc73930f16fe37e01d456ce69dfd7f9afef51c639dcf9b3ef7cd531734"
+      },
+      {
+        "cid": "c4",
+        "kind": "free_text",
+        "grade": "O",
+        "basis_kind": "author",
+        "basis_hash": "c08b1827ce3ad8f1eb9d2082c8bf90ce1cd318da16e168f8e870a87de00de031"
+      }
+    ],
+    "label_mismatches": [],
+    "upgrades": [],
+    "unresolved": [],
+    "coverage": {
+      "covered": true,
+      "first_diff_index": null
+    },
+    "evidence": {
+      "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+      "decisive_rules": [],
+      "advisory_rules": [],
+      "risk_rules": [],
+      "statement_digest": "ba1d2e47298ca141358c4ea3d8b7cb3eedb07a154016b270737023bef3bd5fad"
+    },
+    "dlp": {
+      "verdict": "PASS",
+      "reasons": [],
+      "findings_digest": "af27729eafaf0c850b2102780b70311b434436bbcd871c6567c2d002ab40bf12",
+      "engines": {
+        "engine_id": "n2sf-dlp/1.1/GEB-LAB-1/ffaac26b3fa3",
+        "baseline": "GEB-LAB-1",
+        "fingerprint": "shingle-20",
+        "risk": "risky-prompt",
+        "presidio": "absent"
+      },
+      "latency_ms": 2.485,
+      "contract_version": "1.1"
+    },
+    "import": {
+      "ok": false,
+      "code": "D-DRF",
+      "step": 3,
+      "detail": "승인 목록 밖 모델 해시",
+      "latency_ms": 0.663,
+      "node_kid": "NODE-EXT-01",
+      "model_id": "mock-llm-1"
+    }
+  }
+}

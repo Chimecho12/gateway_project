@@ -1,0 +1,14 @@
+# /etc/systemd/system/n2sf-guard.service
+[Unit]
+Description=N2SF guard rules
+After=network-pre.target
+Wants=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/n2sf/guard.nft
+ExecStop=/usr/sbin/nft delete table inet n2sf_guard
+
+[Install]
+WantedBy=multi-user.target

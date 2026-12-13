@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:node:evidence:1",
+  "title": "노드 처리 증거 v1(DR-SCH-05)",
+  "description": "노드가 응답 캡슐 안 응답 본문의 n2sf_evidence 필드에 넣는다. sig = base64url(Ed25519(JCS(sig 를 뺀 객체))), 서명 키는 node_kid 의 노드 증거 키. xcert_hash = SHA-256(JCS(받은 확인서)), request_digest = SHA-256(salt || JCS(받은 본문)), response_digest = SHA-256(JCS(n2sf_evidence 를 뺀 응답 본문)), model_hash = 서빙 가중치 파일 SHA-256(기동 시 계산), nonce = 확인서 nonce.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["evidence_version", "xcert_hash", "request_digest", "response_digest", "model_id", "model_hash", "node_kid", "nonce", "processed_at", "sig"],
+  "properties": {
+    "evidence_version": {"const": "1"},
+    "xcert_hash": {"$ref": "#/$defs/hex64"},
+    "request_digest": {"$ref": "#/$defs/hex64"},
+    "response_digest": {"$ref": "#/$defs/hex64"},
+    "model_id": {"type": "string", "minLength": 1, "maxLength": 128},
+    "model_hash": {"$ref": "#/$defs/hex64"},
+    "node_kid": {"type": "string", "pattern": "^[A-Za-z0-9-]{1,64}$"},
+    "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "processed_at": {"type": "integer"},
+    "sig": {"type": "string", "pattern": "^[A-Za-z0-9_-]{86}$"}
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

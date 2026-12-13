@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:gateway:internal-certificate:3",
+  "title": "내부 확인서(DR-SCH-03, cert_version 3)",
+  "description": "dlp-svc 가 PASS 를 낸 요청에만 core 가 발급하고 기관 확인서 키(Ed25519)로 서명한다. 서명 대상은 sig 를 뺀 객체의 JCS. 경계 VM 저장소에 보관하고 기관 내부 노드에 전달한다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["cert_version", "request_ref", "user_ref", "terminal_ref", "nonce", "issued_at", "expires_at", "dest_id", "grade_ceiling", "aggregate_grade", "labels", "dlp", "device_posture_hash", "scope_version", "policy_version", "session", "template", "manifest_hash", "body_digest", "registry_snapshot", "catalog_hash", "sig"],
+  "properties": {
+    "cert_version": {"const": "3"},
+    "request_ref": {"$ref": "#/$defs/hex64"},
+    "user_ref": {"$ref": "#/$defs/hex64"},
+    "terminal_ref": {"$ref": "#/$defs/hex64"},
+    "nonce": {"type": "string", "pattern": "^[0-9a-f]{32}$"},
+    "issued_at": {"type": "integer"},
+    "expires_at": {"type": "integer"},
+    "dest_id": {"type": "string"},
+    "grade_ceiling": {"$ref": "#/$defs/grade"},
+    "aggregate_grade": {"$ref": "#/$defs/grade"},
+    "labels": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cid", "kind", "grade", "claimed", "basis_kind", "basis_hash", "rule_ids"],
+        "properties": {
+          "cid": {"type": "string"},
+          "kind": {"enum": ["slot", "document", "rag_chunk", "history", "free_text"]},
+          "grade": {"$ref": "#/$defs/grade"},
+          "claimed": {"$ref": "#/$defs/grade"},
+          "basis_kind": {"enum": ["slot_type", "registry", "ledger", "author", "unresolved"]},
+          "basis_hash": {"$ref": "#/$defs/hex64"},
+          "rule_ids": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]{1,40}$"}}
+        }
+      }
+    },
+    "dlp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engines", "contract_version", "verdict", "reason", "defaults_used", "findings_digest", "statement_digest"],
+      "properties": {
+        "engines": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["engine_id", "baseline", "fingerprint", "risk", "presidio"],
+          "properties": {
+            "engine_id": {"type": "string"},
+            "baseline": {"type": "string"},
+            "fingerprint": {"type": "string"},
+            "risk": {"type": "string"},
+            "presidio": {"type": "string"}
+          }
+        },
+        "contract_version": {"type": "string"},
+        "verdict": {"const": "PASS"},
+        "reason": {"const": "NONE"},
+        "defaults_used": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z_]+@[a-z_]+$"}},
+        "findings_digest": {"$ref": "#/$defs/hex64"},
+        "statement_digest": {"$ref": "#/$defs/hex64"}
+      }
+    },
+    "device_posture_hash": {"$ref": "#/$defs/hex64"},
+    "scope_version": {"type": "string"},
+    "policy_version": {"type": "string"},
+    "session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_key", "prev_cert_hash", "floor_before", "floor_after"],
+      "properties": {
+        "session_key": {"$ref": "#/$defs/hex64"},
+        "prev_cert_hash": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+        "floor_before": {"$ref": "#/$defs/grade"},
+        "floor_after": {"$ref": "#/$defs/grade"}
+      }
+    },
+    "template": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["template_id", "version", "entry_hash"],
+      "properties": {"template_id": {"type": "string"}, "version": {"type": "integer"}, "entry_hash": {"type": "string"}}
+    },
+    "manifest_hash": {"$ref": "#/$defs/hex64"},
+    "body_digest": {"$ref": "#/$defs/hex64"},
+    "registry_snapshot": {"type": "string"},
+    "catalog_hash": {"type": "string"},
+    "sig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "value"],
+      "properties": {"key_id": {"type": "string"}, "value": {"type": "string"}}
+    }
+  },
+  "$defs": {
+    "grade": {"enum": ["O", "S", "C"]},
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

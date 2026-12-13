@@ -1,0 +1,1 @@
+{"model_id": "mock-llm-2", "kind": "mock", "note": "R01(모델 바꿔치기) 시험용 승인되지 않은 모의 가중치. 정책 묶음 승인 목록에 없다.", "template": "[교체 모델 응답] 요청 {chars}자를 받았습니다. 첫 줄: {first_line}", "first_line_max": 20}

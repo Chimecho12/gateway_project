@@ -68,14 +68,14 @@ NCSC는 이 원칙들을 새 'Cross domain approach and architecture'로 대체�
 
 ### 2.3 규칙 구조
 rule_id, title, tier, target_strength, pattern, validator, context_terms·context_window, grade 또는 grade_by_ho, legal_chain, positives(합성 양성 표본), note.
-원본: backend/gateway/evidence/data/baseline_source.json
+원본: backend/dlp/engines/baseline/data/baseline_source.json
 
 ### 2.4 결정 규칙과 경보 규칙, 승격 시험
 - 결정 규칙(DECISIVE): 등급을 올린다. 내리지는 않는다.
 - 경보 규칙(ADVISORY): 목적지 상한을 넘으면 보류(B-HLD)만 일으킨다. 등급 기록은 바꾸지 않는다.
 - 승격 시험: 목표가 DECISIVE인 규칙도 다음을 모두 만족해야 결정 규칙이 된다.
   1. O 확정 코퍼스(등록부 O 자료 + 공표 자료)에서 일치 0건
-  2. 자기 양성 표본 전부 탐지
+  2. 자기 양성 표본에서 놓친 것 0건(시험 코퍼스 안)
 - 결과는 기준집에 기록·서명되어 적절성 평가 증적이 된다.
 
 시험 환경 결과(합성 코퍼스)
@@ -138,7 +138,7 @@ rule_id, title, tier, target_strength, pattern, validator, context_terms·contex
 
 ### 2.10 한계
 - 재현율: 형식이나 표지가 없는 민감 서술은 잡지 못한다. 결정 규칙은 정밀도를 위해 범위를 좁게 둔 것이다.
-- 오탐 0건의 일반화: 시험 코퍼스 범위 안에서만 보장된다. 공표 공공데이터를 대량으로 넣어 다시 시험해야 한다.
+- 오탐 0건의 일반화: 시험 코퍼스 범위 안에서만 확인된 값이다. 공표 공공데이터를 대량으로 넣어 다시 시험해야 한다.
 - 법 해석: 결정 규칙은 법이 형식 자체를 보호하는 경우(고유식별정보)와 법정 표지로만 한정했다. 카드번호·연락처는 6호 해당 여부가 맥락에 따라 달라 경보로 둔다.
 - 유지보수: 세부기준 개정 시 기준집을 다시 컴파일하고 승격 시험을 다시 돌려야 한다.
 
@@ -175,7 +175,7 @@ rule_id, title, tier, target_strength, pattern, validator, context_terms·contex
 - "기관이 이미 보유한 법정 분류 산출물을 재사용해, 등급분류를 끝낸 기관이 생성형 AI 연계에서 그 결과를 실제로 강제할 수 있게 한다."
 
 ### 3.3 보고서에 넣을 기여 문장(안)
-1. 매니페스트: 요청의 모든 부분에 등급과 결정 주체를 붙이고, 재조립·피복 대조로 빠짐이 없음을 보장한다.
+1. 매니페스트: 요청의 모든 부분에 등급과 결정 주체를 붙이고, 재조립·피복 대조로 빠진 부분이 있으면 D-COV 로 드러낸다.
 2. 기준집: 법령 정의·공식 표지·등록부·기관 세부기준에서 만든 정적 규칙을 승격 시험으로 결정·경보로 나누고, 결정 근거만 등급을 올린다.
 3. 증거 결합: 등급 근거서 해시가 확인서와 노드 처리 증거에 묶여, 판정 근거가 처리까지 이어진다.
 

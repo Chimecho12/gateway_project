@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-S-015",
+ "file": "S/DS-S-015_감사자료.txt",
+ "content_sha256": "f17b566a369920d959881dcef7558d69dbb71336f8326b4dd992c5e60d28dd96",
+ "grade": "S",
+ "basis": {
+  "law": "정보공개법 제9조제1항제5호",
+  "detail": "감사 진행 중 자료"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

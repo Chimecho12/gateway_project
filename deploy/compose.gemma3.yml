@@ -1,0 +1,19 @@
+# 선택: 노드를 Gemma 3 270M-it(google/gemma-3-270m-it, 고정 리비전, 지시 학습 모델)로 돌린다. 단일 VM·node VM 공통.
+#   단일 PC/단일 VM: docker compose -f docker-compose.yml -f deploy/compose.gemma3.yml up -d
+#   node VM: install-bundle.sh·n2sf-vm.sh model gemma3 가 COMPOSE_FILE 에서 deploy/compose.gpt2.yml 뒤에 붙인다(이미지·가중치 묶음은 같다)
+# 이미지: docker build -f Dockerfile.node -t n2sf-node:local .   가중치: lab/models/hf/gemma-3-270m-it(저장소에 넣지 않음, Gemma Terms of Use)
+#   받기: Hugging Face 에서 약관에 동의한 계정의 Read 토큰이 필요하다(deploy/README.md 'GPT-2 → Gemma 3 전환').
+# 메모리: float32 로 읽어 node 에 3072MB 를 둔다(GPT-2 는 2048MB). 가중치가 없으면 노드는 모의 모델로 물러나고(로그에 남김),
+# 가중치 해시가 고정값과 다르면 읽지 않는다(노드가 건강해지지 않는다. 묶음은 해시가 맞는 가중치만 넣는다).
+# 승인 모델: 정책 판 gemma3(lab/tools/policy.py, vm_bundle policy --base gemma3)가 이 해시를 ext-ai 승인 목록에 더한다.
+# R01 바꿔치기는 distilgpt2(승인 목록 밖)로 처리해 D-DRF 가 된다.
+services:
+  node:
+    image: n2sf-node:local
+    environment:
+      N2SF_MODEL_BACKEND: gemma3
+      N2SF_MODEL_DIR: /models/gemma-3-270m-it
+      N2SF_MODEL_SWAP_DIR: /models/distilgpt2
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - "./lab/models/hf:/models:ro"

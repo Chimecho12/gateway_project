@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:common:verdict-codes:1",
+  "title": "판정 코드 사전(DR-SCH-10, 정의서 부록 6)",
+  "description": "backend/common/codes.py 의 dictionary() 출력. core GET /v1/codes 로도 읽는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["dictionary_version", "codes", "retired", "confirmed_controls"],
+  "properties": {
+    "dictionary_version": {"const": "1"},
+    "codes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "stage", "action", "meaning", "control_id", "basis", "in_appendix6"],
+        "properties": {
+          "code": {"type": "string", "pattern": "^(PASS|[A-Z]-[A-Z]{2,3})$"},
+          "stage": {"enum": ["반출", "송신", "전송", "노드", "반입", "엔진 근거", "실습"]},
+          "action": {"enum": ["PASS", "BLOCK", "HOLD", "RECORD"]},
+          "meaning": {"type": "string", "minLength": 1},
+          "control_id": {"type": "string", "minLength": 1},
+          "basis": {"type": "string"},
+          "in_appendix6": {"type": "boolean"}
+        }
+      }
+    },
+    "retired": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "replaced_by"],
+        "properties": {"code": {"type": "string"}, "replaced_by": {"type": ["string", "null"]}}
+      }
+    },
+    "confirmed_controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["control_id", "scope"],
+        "properties": {"control_id": {"enum": ["IF-2", "IF-14", "N2SF-ORG1-1", "N2SF-ORG1-2"]}, "scope": {"type": "string"}}
+      }
+    }
+  }
+}

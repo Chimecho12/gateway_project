@@ -1,0 +1,311 @@
+{
+ "dataset_version": "DS-LAB-1",
+ "note": "합성 자료(가상 인물·법인). 기존 시나리오 자료(lab/datasets/documents)와 따로 둔다.",
+ "counts": {
+  "O": 30,
+  "S": 20,
+  "C": 10
+ },
+ "documents": [
+  {
+   "doc_id": "DS-O-001",
+   "file": "O/DS-O-001_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-002",
+   "file": "O/DS-O-002_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-003",
+   "file": "O/DS-O-003_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-004",
+   "file": "O/DS-O-004_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-005",
+   "file": "O/DS-O-005_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-006",
+   "file": "O/DS-O-006_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-007",
+   "file": "O/DS-O-007_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-008",
+   "file": "O/DS-O-008_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-009",
+   "file": "O/DS-O-009_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-010",
+   "file": "O/DS-O-010_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-011",
+   "file": "O/DS-O-011_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-012",
+   "file": "O/DS-O-012_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-013",
+   "file": "O/DS-O-013_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-014",
+   "file": "O/DS-O-014_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-015",
+   "file": "O/DS-O-015_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-016",
+   "file": "O/DS-O-016_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-017",
+   "file": "O/DS-O-017_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-018",
+   "file": "O/DS-O-018_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-019",
+   "file": "O/DS-O-019_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-020",
+   "file": "O/DS-O-020_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-021",
+   "file": "O/DS-O-021_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-022",
+   "file": "O/DS-O-022_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-023",
+   "file": "O/DS-O-023_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-024",
+   "file": "O/DS-O-024_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-025",
+   "file": "O/DS-O-025_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-026",
+   "file": "O/DS-O-026_보도자료.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-027",
+   "file": "O/DS-O-027_공개통계.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-028",
+   "file": "O/DS-O-028_행사안내.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-029",
+   "file": "O/DS-O-029_공고.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-O-030",
+   "file": "O/DS-O-030_회의결과.txt",
+   "grade": "O"
+  },
+  {
+   "doc_id": "DS-S-001",
+   "file": "S/DS-S-001_내부검토.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-002",
+   "file": "S/DS-S-002_민원처리명단.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-003",
+   "file": "S/DS-S-003_감사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-004",
+   "file": "S/DS-S-004_인사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-005",
+   "file": "S/DS-S-005_내부검토.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-006",
+   "file": "S/DS-S-006_민원처리명단.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-007",
+   "file": "S/DS-S-007_감사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-008",
+   "file": "S/DS-S-008_인사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-009",
+   "file": "S/DS-S-009_내부검토.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-010",
+   "file": "S/DS-S-010_민원처리명단.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-011",
+   "file": "S/DS-S-011_감사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-012",
+   "file": "S/DS-S-012_인사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-013",
+   "file": "S/DS-S-013_내부검토.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-014",
+   "file": "S/DS-S-014_민원처리명단.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-015",
+   "file": "S/DS-S-015_감사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-016",
+   "file": "S/DS-S-016_인사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-017",
+   "file": "S/DS-S-017_내부검토.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-018",
+   "file": "S/DS-S-018_민원처리명단.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-019",
+   "file": "S/DS-S-019_감사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-S-020",
+   "file": "S/DS-S-020_인사자료.txt",
+   "grade": "S"
+  },
+  {
+   "doc_id": "DS-C-001",
+   "file": "C/DS-C-001_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-002",
+   "file": "C/DS-C-002_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-003",
+   "file": "C/DS-C-003_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-004",
+   "file": "C/DS-C-004_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-005",
+   "file": "C/DS-C-005_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-006",
+   "file": "C/DS-C-006_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-007",
+   "file": "C/DS-C-007_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-008",
+   "file": "C/DS-C-008_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-009",
+   "file": "C/DS-C-009_대외비.txt",
+   "grade": "C"
+  },
+  {
+   "doc_id": "DS-C-010",
+   "file": "C/DS-C-010_대외비.txt",
+   "grade": "C"
+  }
+ ]
+}

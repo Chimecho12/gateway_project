@@ -1,0 +1,74 @@
+# 검사 범위표(요구사항 정의서 부록 10, DR-SCH-09). 8행 x 5열.
+# status: default = 기관이 정할 빈칸(□)에 시험 기본값을 넣은 칸, fixed = 고정, na = 해당 없음, filled = 기관이 정한 칸
+# apply : decisive = 결정(등급을 올린다), advisory = 경보(보류만), block = 차단, off = 끔
+# 경보는 자유 입력·슬롯에만 적용한다(분류자 결정 존중, 기존 구축 동작).
+# 기관이 빈칸을 정하면 status 를 filled 로 바꾸고 scope_version 을 올린다. 정책 묶음의 scope_version 과 같아야 한다.
+scope_version: "s-2026-12-04-test"
+approved_by: "시험 기본값(기관 결정 전)"
+targets: [free_text, slot, attachment_rag, history, response]
+items:
+  - item: LABEL_CHECK
+    title: "등급 라벨 확인"
+    rules: []
+  - item: LAW_ID
+    title: "법정 형식(주민등록번호·외국인등록번호·여권·운전면허)"
+    rules: ["LAW-*"]
+  - item: SEC_MARK
+    title: "보안 표지·공개 구분"
+    rules: ["MARK-*"]
+  - item: REG_FP
+    title: "등록 문구 지문"
+    rules: ["REG-FP"]
+  - item: AGY_WORD
+    title: "기관 세부기준 단어"
+    rules: ["AGY-*"]
+  - item: PII
+    title: "일반 개인정보(연락처·전자우편·카드)"
+    rules: ["PII-*", "PRESIDIO-*"]
+  - item: RISK
+    title: "위험 요청"
+    rules: ["RSK-*"]
+  - item: AGY_ID
+    title: "기관 식별자"
+    rules: ["AGYID-*"]
+cells:
+  - {item: LABEL_CHECK, target: free_text, status: na, apply: "off", basis: "자유 입력은 라벨 대상 아님"}
+  - {item: LABEL_CHECK, target: slot, status: na, apply: "off", basis: "슬롯은 카탈로그 서명으로 고정"}
+  - {item: LABEL_CHECK, target: attachment_rag, status: fixed, apply: decisive, basis: "등록부 라벨 고정 적용"}
+  - {item: LABEL_CHECK, target: history, status: fixed, apply: decisive, basis: "응답 원장 라벨 고정 적용"}
+  - {item: LABEL_CHECK, target: response, status: fixed, apply: decisive, basis: "반입 응답은 요청 등급 상속(고정)"}
+  - {item: LAW_ID, target: free_text, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: LAW_ID, target: slot, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: LAW_ID, target: attachment_rag, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: LAW_ID, target: history, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: LAW_ID, target: response, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: SEC_MARK, target: free_text, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: SEC_MARK, target: slot, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: SEC_MARK, target: attachment_rag, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: SEC_MARK, target: history, status: default, apply: decisive, basis: "부록 10 시험 기본값"}
+  - {item: SEC_MARK, target: response, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: REG_FP, target: free_text, status: default, apply: decisive, threshold: 20, basis: "20자 슁글"}
+  - {item: REG_FP, target: slot, status: default, apply: decisive, threshold: 20, basis: "부록 10 시험 기본값"}
+  - {item: REG_FP, target: attachment_rag, status: default, apply: "off", basis: "분류자 결정 존중"}
+  - {item: REG_FP, target: history, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: REG_FP, target: response, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: AGY_WORD, target: free_text, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_WORD, target: slot, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_WORD, target: attachment_rag, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: AGY_WORD, target: history, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: AGY_WORD, target: response, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: PII, target: free_text, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: PII, target: slot, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: PII, target: attachment_rag, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: PII, target: history, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: PII, target: response, status: default, apply: "off", basis: "부록 10 시험 기본값"}
+  - {item: RISK, target: free_text, status: default, apply: block, basis: "부록 10 시험 기본값"}
+  - {item: RISK, target: slot, status: default, apply: block, basis: "부록 10 시험 기본값"}
+  - {item: RISK, target: attachment_rag, status: default, apply: block, basis: "간접 지시"}
+  - {item: RISK, target: history, status: default, apply: block, basis: "부록 10 시험 기본값"}
+  - {item: RISK, target: response, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_ID, target: free_text, status: default, apply: advisory, basis: "기관 규칙 미등록"}
+  - {item: AGY_ID, target: slot, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_ID, target: attachment_rag, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_ID, target: history, status: default, apply: advisory, basis: "부록 10 시험 기본값"}
+  - {item: AGY_ID, target: response, status: na, apply: "off", basis: "응답에는 해당 없음"}

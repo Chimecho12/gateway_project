@@ -76,6 +76,9 @@ class KeyRing:
     def add(self, key: VerifyKey) -> None:
         self._keys[key.key_id] = key
 
+    def get(self, key_id: Any) -> VerifyKey | None:
+        return self._keys.get(key_id) if isinstance(key_id, str) else None
+
     def verify(self, key_id: Any, payload: bytes, signature_b64: Any) -> bool:
         if not isinstance(key_id, str) or not isinstance(signature_b64, str):
             return False
@@ -97,3 +100,32 @@ def verify_object(ring: KeyRing, obj: dict, sig_field: str = SIG_FIELD) -> bool:
     if not isinstance(sig, dict):
         return False
     return ring.verify(sig.get("key_id"), canonical_json(strip_signature(obj, sig_field)), sig.get("value"))
+
+
+# 분리 서명(처리 증거 v1): 서명 필드에는 base64url(Ed25519(JCS(서명 필드를 뺀 객체))) 문자열만 둔다.
+# 서명 키 ID는 객체의 다른 필드(node_kid 등)에 있고, 검증하는 쪽이 그 ID로 승인 여부를 먼저 본다.
+
+
+def b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode("ascii")
+
+
+def b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def sign_detached(key: SigningKey, obj: dict, sig_field: str = SIG_FIELD) -> dict:
+    body = strip_signature(obj, sig_field)
+    raw = base64.b64decode(key.sign(canonical_json(body)))
+    return {**body, sig_field: b64url(raw)}
+
+
+def verify_detached(key: VerifyKey, obj: dict, sig_field: str = SIG_FIELD) -> bool:
+    sig = obj.get(sig_field)
+    if not isinstance(sig, str):
+        return False
+    try:
+        raw = b64url_decode(sig)
+    except (ValueError, TypeError):
+        return False
+    return key.verify(canonical_json(strip_signature(obj, sig_field)), base64.b64encode(raw).decode("ascii"))

@@ -1,0 +1,43 @@
+# gw: 경계 VM. 공공망(n2sf-pub, enp0s8)·사업자 구간(n2sf-ext, enp0s9)·관리망(n2sf-mgmt, enp0s10)에 macvlan 으로 붙는다.
+# zone_b 는 VM 안 내부망 그대로(core·egress·dlp·node_int·pathmon·control). 두 망을 잇는 길은 core→egress 응용 계층 하나다.
+# 이 VM 에서 띄우지 않는 서비스(terminal·relay·node)는 profiles 로 뺀다.
+# 사용: 저장소 루트 .env 에 COMPOSE_FILE=docker-compose.yml:deploy/vm/gw/compose.override.yml
+networks:
+  zone_b:  # VM 안 Docker 내부 브리지. 이름을 고정해 guard.nft 가 같은 브리지 안의 프레임만 허용하게 한다(R1-L8)
+    driver_opts: {com.docker.network.bridge.name: n2sf-zb}
+  zone_a: !override
+    driver: macvlan
+    driver_opts: {parent: enp0s8}
+    ipam: {config: [{subnet: 10.10.1.0/24, gateway: 10.10.1.1}]}
+  relay_net: !override
+    driver: macvlan
+    driver_opts: {parent: enp0s9}
+    ipam: {config: [{subnet: 10.20.1.0/24, gateway: 10.20.1.1}]}
+  mgmt: !override
+    driver: macvlan
+    driver_opts: {parent: enp0s10}
+    # 게이트웨이는 아무에게도 주지 않는 .254 로 둔다(control 기본 경로가 PC 192.168.60.1 을 가리키지 않게)
+    ipam: {config: [{subnet: 192.168.60.0/24, gateway: 192.168.60.254}]}
+
+services:
+  gateway_core:
+    networks: !override
+      zone_a: {ipv4_address: 10.10.1.10}
+      zone_b: {}
+  gateway_egress:
+    networks: !override
+      zone_b: {}
+      relay_net: {ipv4_address: 10.20.1.10}
+    extra_hosts: ["relay:10.20.1.20"]
+  control:
+    networks: !override
+      zone_b: {}
+      mgmt: {ipv4_address: 192.168.60.10}  # 관리망 주소 192.168.60.10:8087 로만 연다(NAT 어댑터로 내보내지 않음)
+  control_gate: {profiles: [not-on-this-vm]}  # 단일 PC 용 공개 중계. VM 에서는 control 이 host-only 관리망에 직접 붙는다
+  keycloak:
+    networks: !override
+      zone_a: {ipv4_address: 10.10.1.11}  # 단말 로그인
+      zone_b: {}                          # core·control 의 JWKS 조회
+  terminal: {profiles: [not-on-this-vm]}
+  relay: {profiles: [not-on-this-vm]}
+  node: {profiles: [not-on-this-vm]}

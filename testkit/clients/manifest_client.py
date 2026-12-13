@@ -12,9 +12,9 @@ from backend.catalog.store import CatalogStore
 from backend.common.canonical import hash_text
 from backend.common.signing import SigningKey
 from backend.common.text import normalize_content
-from backend.gateway.grading.declaration import declaration_payload
-from backend.gateway.labels.registry import RegistryStore
-from backend.gateway.manifest.renderer import RenderPart, render_messages
+from backend.common.declaration import declaration_payload
+from backend.gateway.core.labels.registry import RegistryStore
+from backend.gateway.core.manifest.renderer import RenderPart, render_messages
 
 DEFAULT_ATTESTATION = {"O": "ATT-O-01", "S": "ATT-S-01", "C": "ATT-C-01"}
 

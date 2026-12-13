@@ -1,0 +1,8 @@
+# node: GPT-2 묶음(n2sf-node:local, 가중치 lab/models/hf)을 그대로 두고 모의 모델(mock-llm-1)로만 돌린다.
+# PC 의 `n2sf.ps1 model mock` 이 node VM 의 .env COMPOSE_FILE 맨 끝에 붙이고, `model gpt2` 가 뗀다(열쇠·이미지는 그대로).
+# 실제 node VM(1 vCPU)에서 GPT-2 응답이 단말 시간 제한(20초)에 가까울 때 쓴다. 판정 의미는 같다: 모의 모델은 원래 승인 목록에
+# 있고, 승인 목록에 없는 모델(R01 바꿔치기)은 어느 쪽이든 D-DRF 다.
+services:
+  node:
+    environment:
+      N2SF_MODEL_BACKEND: mock

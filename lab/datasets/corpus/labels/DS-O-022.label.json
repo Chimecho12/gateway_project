@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-O-022",
+ "file": "O/DS-O-022_공개통계.txt",
+ "content_sha256": "32569f63315b253d9fdb0e30af36b2a13740feb85ebf8a8a3eaa981ae2b2ed97",
+ "grade": "O",
+ "basis": {
+  "law": "공표된 공공데이터",
+  "detail": "공개통계"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

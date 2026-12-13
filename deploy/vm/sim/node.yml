@@ -1,0 +1,3 @@
+# 다중 VM 모의 전용. node 의 macvlan(enp0s8)을 같은 대역의 Docker 브리지 n2sf-sim-cloud 로 바꾼다.
+networks:
+  zone_c: !override {external: true, name: n2sf-sim-cloud}

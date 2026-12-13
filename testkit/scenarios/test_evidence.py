@@ -11,8 +11,8 @@ import copy
 import pytest
 
 from backend.common.grade import Grade
-from backend.gateway.evidence.baseline import BaselineError, load_baseline
-from backend.gateway.evidence.rules import ADVISORY, DECISIVE
+from backend.dlp.engines.baseline.baseline import BaselineError, load_baseline
+from backend.dlp.engines.baseline.rules import ADVISORY, DECISIVE
 from testkit.clients.manifest_client import ManifestClient
 from testkit.fixtures import build_world
 
@@ -107,8 +107,8 @@ def test_e08_baseline_tampering_rejected(world):
 def test_e09_certificate_binds_statement(world, client):
     d = world.pipeline.evaluate(client.request("TPL-SUMMARY-01", "sess-e000-0009").slot("length", "3문장").slot("lang", "한국어로").document("D-1001").free_text("일정 위주로").build())
     assert d.action == "PASS"
-    ev = d.certificate.cert["evidence"]
-    assert ev["baseline_hash"] == world.baseline.baseline_hash
+    ev = d.certificate.cert["dlp"]
+    assert ev["engines"]["engine_id"].endswith(world.baseline.baseline_hash[:12])
     assert ev["statement_digest"] == d.audit["evidence"]["statement_digest"]
     kinds = {c["cid"]: c["basis_kind"] for c in d.statement["components"]}
     assert kinds == {"c1": "slot_type", "c2": "slot_type", "c3": "registry", "c4": "author"}
@@ -117,7 +117,8 @@ def test_e09_certificate_binds_statement(world, client):
 def test_e10_internal_s_destination_accepts_s_evidence(world, client):
     d = world.pipeline.evaluate(free(client, "민원인 850615-2345678 건 처리 이력 요약", model="int-llm"))
     assert d.action == "PASS" and d.aggregate_grade == Grade.S
-    assert "LAW-RRN" in d.certificate.cert["evidence"]["decisive_rules"]
+    assert "LAW-RRN" in d.audit["evidence"]["decisive_rules"] and d.certificate.cert["dlp"]["verdict"] == "PASS"
+    assert d.certificate.cert["labels"][0]["rule_ids"] == d.audit["components"][0]["rule_ids"] == ["LAW-RRN"]
 
 
 def test_e11_statement_is_deterministic(world, client):

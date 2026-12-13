@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:telemetry:event:2",
+  "title": "텔레메트리 이벤트 v2(DR-SCH-07)",
+  "description": "core·egress 가 단계마다 경계 VM 내부의 pathmon(N2SF_PATHMON_URL, POST /v1/events)으로만 보낸다. 원문·식별자 원값은 넣지 않는다. request_ref·terminal_ref·actor_ref 는 기관 HMAC 참조값, 크기는 구간값만 남긴다. 판 2: actor_ref(B-PTH 경보를 사용자 참조값별로 묶는 값, 원값 없음)를 더했고 서명은 전송 시각을 포함한다(backend/common/telemetry.py).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["event_version", "ts", "source", "request_ref", "terminal_ref", "actor_ref", "stage", "transport", "relay_id", "dest_id", "key_id", "key_config_sha256", "attestation", "req_bytes_bucket", "resp_kind", "latency_ms", "verdict", "codes", "policy_version"],
+  "properties": {
+    "event_version": {"const": "2"},
+    "ts": {"type": "number"},
+    "source": {"enum": ["core", "egress"]},
+    "request_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "terminal_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "actor_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}], "description": "core 가 B-PTH 를 낸 단계에만 넣는 사용자 참조값(기관 HMAC 하위 키 actor-ref). pathmon 이 PC01 경보를 창마다 한 번으로 묶는 데만 쓰고 화면·API 로 내보내지 않는다"},
+    "stage": {"enum": ["auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record", "egress_sent", "egress_failed"]},
+    "transport": {"anyOf": [{"enum": ["plain", "ohttp-only", "ohttp", "internal"]}, {"type": "null"}]},
+    "relay_id": {"type": ["string", "null"]},
+    "dest_id": {"type": ["string", "null"]},
+    "key_id": {"type": ["integer", "null"]},
+    "key_config_sha256": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "attestation": {"type": ["string", "null"], "description": "12/7 뒤 원격 증명 결과 자리. 지금은 null"},
+    "req_bytes_bucket": {"type": ["integer", "null"]},
+    "resp_kind": {"type": ["string", "null"], "enum": ["json", "ohttp", "error", "none", null]},
+    "latency_ms": {"type": "number", "minimum": 0},
+    "verdict": {"enum": ["pass", "block", "hold", "skipped", "unknown", "error"]},
+    "codes": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z]+(-[A-Z]+)?$"}},
+    "policy_version": {"type": ["string", "null"]}
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}

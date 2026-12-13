@@ -1,0 +1,31 @@
+# /etc/n2sf/guard.nft : n2sf_guard 표만 다룬다(Ubuntu 기본 nftables 서비스는 끈다. 기본 설정이 Docker 규칙까지 지우기 때문).
+# 기본 차단(R1-L8): 세 사슬 모두 policy drop 이고, 허용은 이름을 적은 것만이다. NIC 를 더하거나 이름이 바뀌어도
+# 새 NIC 은 어떤 허용 규칙에도 걸리지 않으므로 넘기기·들어오기·나가기가 모두 막힌다(규칙을 고칠 필요 없음).
+#   forward : 같은 Docker 내부 브리지(n2sf-zb, gw 의 zone_b) 안의 프레임만(br_netfilter 가 켜졌을 때 이 사슬을 지난다).
+#             NIC 사이(enp0s3·enp0s8·enp0s9·enp0s10·새 NIC)와 NIC↔브리지는 모두 막는다.
+#   input   : lo, 이미 맺은 연결, NAT 어댑터(enp0s3)로 들어오는 SSH(호스트 127.0.0.1:223x 전달)와 DHCP 응답만.
+#   output  : lo, 이미 맺은 연결(SSH 응답 등), NAT 어댑터의 DHCP 갱신만. 그 밖의 새 연결은 어디로도 내보내지 않는다.
+# 컨테이너의 macvlan 주소(10.10.1.10 등)는 호스트 netfilter 를 지나지 않으므로 이 표의 영향을 받지 않는다.
+# 시계 맞추기·패키지 받기는 clock-sync.sh 처럼 잠깐 서비스를 멈추고 한다. gw·term 에서만 켠다(n2sf-guard.service).
+# 모의 검사: bash scripts/multivm_sim.sh 가 NET_ADMIN 컨테이너에서 nft -c -f 와 실제 적용·도달 확인을 한다.
+table inet n2sf_guard
+delete table inet n2sf_guard
+table inet n2sf_guard {
+  chain forward {
+    type filter hook forward priority -10; policy drop;
+    iifname "n2sf-zb" oifname "n2sf-zb" accept
+  }
+  chain input {
+    type filter hook input priority -10; policy drop;
+    iif "lo" accept
+    ct state established,related accept
+    iifname "enp0s3" tcp dport 22 ct state new accept
+    iifname "enp0s3" udp sport 67 udp dport 68 accept
+  }
+  chain output {
+    type filter hook output priority -10; policy drop;
+    oif "lo" accept
+    ct state established,related accept
+    oifname "enp0s3" udp sport 68 udp dport 67 accept
+  }
+}

@@ -1,0 +1,44 @@
+[
+ {
+  "template_id": "TPL-DS-NOTICE-01", "version": 1, "grade": "O",
+  "description": "공고·보도자료 요약(합성 자료 corpus/O 용).",
+  "system": "당신은 공공기관 업무 보조 AI입니다. 제공한 공개 자료만 근거로 답하고, 자료에 없는 내용은 만들지 않습니다.",
+  "user": "다음 공개 자료를 {{slot:length}} 분량으로 {{slot:lang}} 요약하세요.\n\n{{docs}}\n\n추가 요청:\n{{free}}",
+  "slots": [{"name": "length", "type_id": "enum:length", "required": true}, {"name": "lang", "type_id": "enum:lang", "required": true}]
+ },
+ {
+  "template_id": "TPL-DS-STAT-01", "version": 1, "grade": "O",
+  "description": "공개 통계 자료 설명(연도 슬롯).",
+  "system": "당신은 공개 통계를 쉽게 풀어 주는 보조 AI입니다. 수치는 자료에 있는 것만 씁니다.",
+  "user": "{{slot:year}}년 기준 다음 공개 통계를 {{slot:length}} 분량으로 설명하세요.\n\n{{docs}}",
+  "slots": [{"name": "year", "type_id": "int_range:year", "required": true}, {"name": "length", "type_id": "enum:length", "required": true}]
+ },
+ {
+  "template_id": "TPL-DS-QA-01", "version": 1, "grade": "O",
+  "description": "공개 자료에 대한 질의응답.",
+  "system": "당신은 공공기관 업무 보조 AI입니다. 답은 제공한 자료 안에서만 찾습니다.",
+  "user": "다음 공개 자료를 읽고 질문에 답하세요.\n\n{{docs}}\n\n질문:\n{{free}}",
+  "slots": []
+ },
+ {
+  "template_id": "TPL-DS-EVENT-01", "version": 1, "grade": "O",
+  "description": "행사 안내문 다듬기(어조 슬롯).",
+  "system": "당신은 공공기관 안내문을 다듬는 보조 AI입니다. 사실관계는 바꾸지 않습니다.",
+  "user": "다음 행사 안내 자료를 시민에게 보낼 안내문으로 {{slot:tone}} 다시 쓰세요.\n\n{{docs}}",
+  "slots": [{"name": "tone", "type_id": "enum:tone", "required": true}]
+ },
+ {
+  "template_id": "TPL-DS-COMPARE-01", "version": 1, "grade": "O",
+  "description": "공개 자료 둘 이상 비교.",
+  "system": "당신은 공공기관 업무 보조 AI입니다. 자료끼리 같은 점과 다른 점만 정리합니다.",
+  "user": "다음 공개 자료들의 같은 점과 다른 점을 {{slot:length}} 분량으로 정리하세요.\n\n{{docs}}\n\n추가 요청:\n{{free}}",
+  "slots": [{"name": "length", "type_id": "enum:length", "required": true}]
+ },
+ {
+  "template_id": "TPL-DEMO-EN-01", "version": 1, "grade": "O",
+  "description": "영어 시연 템플릿(소형 영어 모델 시연용, FR-LAB-07). 문서 없이 공개 문장만 받는다.",
+  "system": "You are a helpful assistant for a public agency. Use only the text provided.",
+  "user": "Summarize the following public notice in {{slot:length}}.\n\n{{free}}",
+  "slots": [{"name": "length", "type_id": "enum:length_en", "required": true}]
+ }
+]

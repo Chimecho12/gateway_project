@@ -1,0 +1,125 @@
+{
+  "banner": "실제 운영에서는 볼 수 없음",
+  "resource": "test-observations",
+  "count": 6,
+  "records": [
+    {
+      "obs_version": "2",
+      "ts": 1796336695.506,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 859,
+      "body_sha256": "80017b4ebf370bdcb034b061318619c6ec37345221890251c0a2a8e42999c116",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    },
+    {
+      "obs_version": "2",
+      "ts": 1796336698.981,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 3967,
+      "body_sha256": "16e78b2d0ce0d0c7a0b8060a8456681df20cdd3966ef5d290c219a77e86d3267",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    },
+    {
+      "obs_version": "2",
+      "ts": 1796336710.154,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 859,
+      "body_sha256": "6f8912ba203ae1d26e1ceebcc589ad5b64fc7436a345e18c8f78f518429c594a",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    },
+    {
+      "obs_version": "2",
+      "ts": 1796336713.675,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 3967,
+      "body_sha256": "afccf1adda58574f657f28e0469cd3e9bdb6e8a31764ef5928617bbb3cbd9e16",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    },
+    {
+      "obs_version": "2",
+      "ts": 1796336719.986,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 859,
+      "body_sha256": "296419cbeb36491194bfccbf27b644e100b44f58bd01e8c4ad5113b3276b5702",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    },
+    {
+      "obs_version": "2",
+      "ts": 1796336723.239,
+      "observer": "relay",
+      "observer_id": "relay-lab-1",
+      "endpoint": "/relay",
+      "path": "ohttp",
+      "src_addr": "127.0.0.1",
+      "content_type": "message/ohttp-req",
+      "bytes": 3967,
+      "body_sha256": "190d487da11b881c1e43e0ae16208e8532191c543072e7e7cb03b10236eba654",
+      "plaintext_visible": false,
+      "inst_fields_present": false,
+      "inst_fields": [],
+      "inst_fields_prev": []
+    }
+  ],
+  "summary": {
+    "node-ext": {
+      "records": 31,
+      "plaintext_visible": 31,
+      "inst_fields_present": 24,
+      "path_ohttp": 28,
+      "path_plain": 3
+    },
+    "node-int": {
+      "records": 1,
+      "plaintext_visible": 1,
+      "inst_fields_present": 1,
+      "path_plain": 1
+    },
+    "relay-lab-1": {
+      "records": 29,
+      "plaintext_visible": 2,
+      "inst_fields_present": 2,
+      "path_ohttp": 27,
+      "path_plain": 2
+    }
+  }
+}

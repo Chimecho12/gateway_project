@@ -1,0 +1,8 @@
+{
+ "emitters": {
+  "core": {"url_set": true, "queued": 0, "dropped": 2, "dropped_by_reason": {"queue_full": 2, "network": 0, "rejected": 0, "urgent_failed": 0}, "urgent_sent": 1, "invalid": 0, "pc02_pending": 1, "store_write_failed": true},
+  "egress": {"url_set": true, "queued": 0, "dropped": 0, "dropped_by_reason": {"queue_full": 0, "network": 0, "rejected": 0, "urgent_failed": 0}, "urgent_sent": 0, "invalid": 0}
+ },
+ "receiver": {"rejected_by_reason": {"signature": 0, "format": 0, "source": 0, "stale": 0, "replay": 1}, "ledger": {"live": 40, "persistent": true, "fence": false, "refused": {"replay": 1, "fence": 0, "full": 0, "io": 0}}},
+ "collector": {"accepted": 40, "rejected": 0, "requests": 6}
+}

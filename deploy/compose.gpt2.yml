@@ -1,0 +1,13 @@
+# 선택: 노드를 공개 소형 언어 모델(gpt2, 고정 리비전)로 돌린다(FR-LAB-07). 단일 VM·node VM 공통.
+# 이미지: docker build -f Dockerfile.node -t n2sf-node:local .   가중치: lab/models/hf/{gpt2,distilgpt2}(저장소에 넣지 않음)
+# 가중치가 없거나 해시가 다르면 노드는 모의 모델로 물러난다(로그에 남김).
+services:
+  node:
+    image: n2sf-node:local
+    environment:
+      N2SF_MODEL_BACKEND: gpt2
+      N2SF_MODEL_DIR: /models/gpt2
+      N2SF_MODEL_SWAP_DIR: /models/distilgpt2
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - "./lab/models/hf:/models:ro"

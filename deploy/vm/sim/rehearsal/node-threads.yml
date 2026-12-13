@@ -1,0 +1,8 @@
+# 리허설 모의 전용(rehearsal.config.json 의 node.compose_extra 로 install-bundle.sh 가 COMPOSE_FILE 끝에 붙인다). 실제 VM 에는 쓰지 않는다.
+# 모의 호스트는 CPU 할당량(cpus: 1)은 실제 node VM(1 vCPU)과 같지만, 안에서 PC 의 CPU 수(예 16)가 보여 torch 가 여러 스레드를
+# 띄우고 할당량에 막혀 GPT-2 한 번 생성이 20초를 넘는다. 실제 1 vCPU VM 에서 torch 가 쓰는 스레드 수(1)로 맞춘다.
+services:
+  node:
+    environment:
+      OMP_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"

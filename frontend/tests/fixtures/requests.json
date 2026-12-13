@@ -1,0 +1,74 @@
+{
+  "count": 6,
+  "requests": [
+    {
+      "request_ref": "88a2a190860f71896b1b119cdc43911d03a3fce89747f2cc9d939dfc4d36a7b1",
+      "last_stage": "record",
+      "verdict": "block",
+      "codes": [
+        "D-DRF"
+      ],
+      "dest_id": "ext-ai",
+      "transport": "ohttp",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.462
+    },
+    {
+      "request_ref": "d703c2f9aa883d8a23d8239aaaa8ed835a3145d5e2c639fb3140848fa8524113",
+      "last_stage": "record",
+      "verdict": "block",
+      "codes": [
+        "D-EVI"
+      ],
+      "dest_id": "ext-ai",
+      "transport": "ohttp",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336723.794
+    },
+    {
+      "request_ref": "4ab8a527da6d00a10b5847f8c4503d73acf792cc3b548d1171eca7e2403a6ba4",
+      "last_stage": "record",
+      "verdict": "pass",
+      "codes": [],
+      "dest_id": "ext-ai",
+      "transport": "ohttp-only",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336720.503
+    },
+    {
+      "request_ref": "35c9eec55b057108ce0d0d53a78795a5cec727544b592dea1ebc980f485f10e7",
+      "last_stage": "record",
+      "verdict": "block",
+      "codes": [
+        "B-TRN",
+        "N-DIG"
+      ],
+      "dest_id": "ext-ai",
+      "transport": "ohttp",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336714.216
+    },
+    {
+      "request_ref": "5ed4d121299937c140e7a973b7182f8c831821eab0fad9d5582efaaa41c6ba21",
+      "last_stage": "record",
+      "verdict": "pass",
+      "codes": [],
+      "dest_id": "ext-ai",
+      "transport": "ohttp-only",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336710.746
+    },
+    {
+      "request_ref": "3fdb8a28d49987ea3f370abe0b51fe60b418d4e54037caca7a54d6a765df6cf3",
+      "last_stage": "record",
+      "verdict": "block",
+      "codes": [
+        "D-FNO"
+      ],
+      "dest_id": "ext-ai",
+      "transport": "ohttp",
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336699.494
+    }
+  ]
+}

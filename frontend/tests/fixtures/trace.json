@@ -1,0 +1,147 @@
+{
+  "request_ref": "88a2a190860f71896b1b119cdc43911d03a3fce89747f2cc9d939dfc4d36a7b1",
+  "steps": [
+    {
+      "stage": "auth",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 0.709,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.46
+    },
+    {
+      "stage": "posture",
+      "source": "core",
+      "verdict": "unknown",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 0.059,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.46
+    },
+    {
+      "stage": "format",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 4.006,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.46
+    },
+    {
+      "stage": "dlp",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 8.895,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.46
+    },
+    {
+      "stage": "certificate",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 2.864,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.46
+    },
+    {
+      "stage": "send",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": "relay-lab-1",
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": "ohttp",
+      "latency_ms": 1615.562,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.462
+    },
+    {
+      "stage": "egress_sent",
+      "source": "egress",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": "relay-lab-1",
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": "ohttp",
+      "latency_ms": 1082.576,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.453
+    },
+    {
+      "stage": "import",
+      "source": "core",
+      "verdict": "block",
+      "codes": [
+        "D-DRF"
+      ],
+      "controls": [
+        {
+          "code": "D-DRF",
+          "control_id": "부록 1 확인 필요"
+        }
+      ],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": "ohttp",
+      "latency_ms": 0.663,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.462
+    },
+    {
+      "stage": "record",
+      "source": "core",
+      "verdict": "pass",
+      "codes": [],
+      "controls": [],
+      "transport": "ohttp",
+      "relay_id": null,
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "resp_kind": null,
+      "latency_ms": 0.043,
+      "policy_version": "p-2026-12-04-lab-1-ohttp-only",
+      "ts": 1796336670.462
+    }
+  ]
+}

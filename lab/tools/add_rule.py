@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import re
 
-from backend.gateway.evidence.baseline import SOURCE_PATH
+from backend.dlp.engines.baseline.baseline import SOURCE_PATH
 from lab.store import read_json, write_json
 
 

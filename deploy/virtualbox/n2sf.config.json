@@ -1,0 +1,27 @@
+{
+  "_comment": "n2sf.ps1 의 실제 VM 5대(VirtualBox) 접속 정보. 비밀값은 넣지 않는다(열쇠는 경로만). 설명: deploy/virtualbox/README.md",
+  "kind": "virtualbox",
+  "ssh_host": "127.0.0.1",
+  "ssh_user": "n2sflab",
+  "ssh_key": "%USERPROFILE%\\.ssh\\id_ed25519_n2sf",
+  "known_hosts": "%USERPROFILE%\\.ssh\\known_hosts",
+  "vms": {
+    "gw": {"port": 2231, "role": "gw", "vbox": "n2sf-gw"},
+    "term1": {"port": 2232, "role": "term", "vbox": "n2sf-term1", "term_addr": "10.10.1.21"},
+    "term2": {"port": 2233, "role": "term", "vbox": "n2sf-term2", "term_addr": "10.10.1.22"},
+    "relay": {"port": 2234, "role": "relay", "vbox": "n2sf-relay"},
+    "node": {"port": 2235, "role": "node", "vbox": "n2sf-node"}
+  },
+  "control_url": "http://192.168.60.10:8087",
+  "ui_port": 8090,
+  "model": "gpt2",
+  "token_hours": 3,
+  "dist": "dist",
+  "run_dir": ".run\\n2sf-pc",
+  "vbox": {
+    "manage": "C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe",
+    "node_memory_mb": 2048,
+    "hostonly_ip": "192.168.60.1",
+    "hostonly_mask": "255.255.255.0"
+  }
+}

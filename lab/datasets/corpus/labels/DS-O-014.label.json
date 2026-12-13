@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-O-014",
+ "file": "O/DS-O-014_공고.txt",
+ "content_sha256": "82f947ab1df6ae435dec0d93ea035b21156ea0e75f842e540f74dca662dcf281",
+ "grade": "O",
+ "basis": {
+  "law": "공표된 공공데이터",
+  "detail": "공고"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

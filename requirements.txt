@@ -1,7 +1,13 @@
-cryptography>=42
-jsonschema>=4.20
-pyhpke>=0.6
-fastapi>=0.110
-uvicorn>=0.29
-httpx>=0.27
-pytest>=8
+# 기본 의존성(고정 판). 기본 pytest 와 22건 로컬 회귀는 이것만으로 통과한다.
+# 무거운 선택 의존성(Presidio 등)은 requirements-dlp.txt 에 둔다.
+cryptography==51.0.0
+jsonschema==4.26.0
+pyhpke==0.6.5
+PyJWT==2.15.1
+PyYAML==6.0.4
+fastapi==0.165.1
+starlette==1.10.0
+pydantic==2.14.4
+uvicorn==0.55.0
+httpx==0.29.0
+pytest==9.2.0

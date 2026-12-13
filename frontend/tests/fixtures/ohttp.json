@@ -1,0 +1,22 @@
+{
+  "key_id": 1,
+  "kem_id": "0x0020",
+  "kdf_id": "0x0001",
+  "aead_id": "0x0001",
+  "suite": "DHKEM(X25519, HKDF-SHA256) / HKDF-SHA256 / AES-128-GCM",
+  "key_config_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3",
+  "pins": [
+    {
+      "dest_id": "ext-ai",
+      "key_id": 1,
+      "config_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3",
+      "state": "match"
+    }
+  ],
+  "counts": {
+    "message/ohttp-req": 27,
+    "message/ohttp-res": 25
+  },
+  "unencapsulated_responses": 0,
+  "unencapsulated_policy": "discard"
+}

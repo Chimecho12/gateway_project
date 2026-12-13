@@ -1,0 +1,60 @@
+# 다중 VM 모의 전용: gw VM 호스트의 망 이름공간을 흉내 낸 NET_ADMIN 컨테이너(gwhost)와 도달 확인용 상대들(scripts/multivm_sim.sh).
+# gwhost 는 실제 gw 와 같은 NIC 이름을 갖는다: enp0s3(NAT), enp0s8(공공망 n2sf-sim-pub), enp0s9(사업자 n2sf-sim-ext),
+# enp0s10(관리망 n2sf-sim-mgmt), n2sf-zb(gw 내부 브리지 zone_b). enp0s16 은 guard.nft 에 이름이 없는 '새 NIC' 이다(R1-L8).
+# 최악의 경우(누가 포워딩을 켠 경우)를 흉내 내려고 ip_forward=1 로 둔다. 앱 컨테이너는 이 이름공간을 지나지 않는다
+# (실제 VM 에서도 macvlan 주소는 호스트 netfilter 를 지나지 않는다).
+# pub·ext·mgmt·zone_b 는 모의의 internal 망이라 Docker 가 대역 밖 주소의 넘기기를 먼저 막는다. guard 자체의 넘기기 차단은
+# NAT(n2sf-sim-nat)·새 NIC(n2sf-sim-new) 두 망(internal 아님, 마스커레이드 끔, 모든 컨테이너의 기본 경로를 지움)에서
+# 적용 전 '닿음' → 적용 뒤 '막힘' 으로 따로 보인다.
+name: n2sf-sim-guard
+
+x-net: &net
+  labels: {n2sf.check.owner: "${N2SF_CHECK_OWNER:-}"}
+  image: n2sf-nettools:local
+  build: {context: ../../.., dockerfile: deploy/vm/sim/Dockerfile.nettools}
+  command: ["sleep", "infinity"]
+  cap_drop: [ALL]
+  cap_add: [NET_ADMIN]
+  security_opt: ["no-new-privileges:true"]
+
+services:
+  gwhost:
+    <<: *net
+    cap_add: [NET_ADMIN, NET_BIND_SERVICE]
+    sysctls: {net.ipv4.ip_forward: "1"}
+    networks:
+      nat: {ipv4_address: 10.0.2.15, interface_name: enp0s3}
+      pub: {ipv4_address: 10.10.1.254, interface_name: enp0s8}
+      ext: {ipv4_address: 10.20.1.254, interface_name: enp0s9}
+      mgmt: {ipv4_address: 192.168.60.254, interface_name: enp0s10}
+      zoneb: {ipv4_address: 10.50.1.254, interface_name: n2sf-zb}
+      newnic: {ipv4_address: 10.40.1.254, interface_name: enp0s16}
+  natpeer:   # VirtualBox NAT 쪽(호스트 PC 의 SSH 전달, 인터넷 출구 자리)
+    <<: *net
+    networks: {nat: {ipv4_address: 10.0.2.2}}
+  pubpeer:   # 공공망(업무망) 쪽
+    <<: *net
+    networks: {pub: {ipv4_address: 10.10.1.50}}
+  extpeer:   # 사업자 구간(외부망) 쪽
+    <<: *net
+    networks: {ext: {ipv4_address: 10.20.1.50}}
+  mgmtpeer:  # 관리망 쪽 관리 PC 자리
+    <<: *net
+    networks: {mgmt: {ipv4_address: 192.168.60.50}}
+  zbpeer:    # gw 내부 브리지(zone_b) 쪽 두 개(같은 브리지 안 허용 확인)
+    <<: *net
+    networks: {zoneb: {ipv4_address: 10.50.1.50}}
+  zbpeer2:
+    <<: *net
+    networks: {zoneb: {ipv4_address: 10.50.1.51}}
+  newpeer:   # 새 NIC(enp0s16) 쪽
+    <<: *net
+    networks: {newnic: {ipv4_address: 10.40.1.50}}
+
+networks:
+  nat: {external: true, name: n2sf-sim-nat}
+  pub: {external: true, name: n2sf-sim-pub}
+  ext: {external: true, name: n2sf-sim-ext}
+  mgmt: {external: true, name: n2sf-sim-mgmt}
+  newnic: {external: true, name: n2sf-sim-new}
+  zoneb: {external: true, name: n2sf-sim-gw_zone_b}

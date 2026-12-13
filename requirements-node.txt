@@ -1,0 +1,11 @@
+# 노드 서빙 선택 의존성(FR-LAB-06·07, 공개 소형 언어 모델 gpt2·distilgpt2). 기본 requirements.txt 에 넣지 않는다.
+# 설치하지 않으면 노드는 모의 모델(lab/models/mock-llm-1)로 동작하고, 기본 pytest·22건 회귀는 이것 없이 통과한다.
+# 사용: pip install -r requirements.txt -r requirements-node.txt
+# CPU 전용 torch 는 --extra-index-url https://download.pytorch.org/whl/cpu 로 받는다(Dockerfile.node).
+# 아래 판으로 EV04(같은 입력 10회 같은 출력)를 확인했다(2026-12-04).
+transformers==5.25.1
+torch==2.15.0
+safetensors==0.8.0
+tokenizers==0.23.3
+huggingface_hub==2.5.0
+numpy==2.5.5

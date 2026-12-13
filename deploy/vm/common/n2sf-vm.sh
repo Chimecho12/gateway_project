@@ -1,0 +1,254 @@
+#!/usr/bin/env bash
+# VM 안 조작 도구. PC 의 deploy/virtualbox/n2sf.ps1 이 SSH 로 부른다(VM 에서 직접 써도 된다). ~/n2sf-lab 에서 돈다.
+#   bash ~/n2sf-lab/deploy/vm/common/n2sf-vm.sh <명령> [인자]
+#   up | down | status | health | logs [서비스] [줄수] | info
+#   ctl <relay|node> <ctl 인자...>       그 VM 컨테이너 안에서 lab.tools.ctl(자기 자신 127.0.0.1 에만 명령, FR-OPS-06)
+#   run <ID...> [--experimenter]          term: 22건 시나리오(lab.terminal.run). 토큰은 표준 입력 'NAME=값' 줄로만 받는다
+#   attack-send <R01|...|OK|APV>          term: 공격·정상 요청 한 건(lab.terminal.attack send). 토큰은 표준 입력으로
+#   model-test <short|doc>                term: 짧은 질문 또는 공개 자료 첨부 요청 한 건의 판정만 반환
+#   bypass                                relay: C08 우회 시도(lab.tools.bypass)
+#   probe [@서비스] <주소[:포트]...>      도달 확인(deploy/vm/common/probe.py). 기본은 term 의 단말 컨테이너에서
+#   observe <relay|node> [N]              relay·node: 본 것 요약(deploy/vm/common/observe.py)
+#   policy-put [파일]                      gw: 서명된 정책 묶음(파일 또는 표준 입력)을 운영 중 정책 폴더에 원자적으로 바꿔 넣음
+#   token-put                             term: 표준 입력의 단말 토큰 JSON 을 단말 화면 토큰 파일(0640)로
+#   ui-check                              term: 단말 화면 소켓이 있고 SSH 사용자가 열 수 있는지
+#   model <status|gpt2|gemma3|mock> [--check]   node: 열쇠·이미지는 그대로 두고 모델만 바꿔 node 를 다시 띄움
+#                                         (.env 맨 끝에 compose.mock.yml 또는 compose.gemma3.yml 붙이기·떼기. gemma3 는 메모리 3072MB 확인)
+# 토큰·열쇠 값은 명령줄·출력에 쓰지 않는다(docker exec -e 는 이름만 넘겨 이 셸의 환경에서 읽게 한다).
+set -uo pipefail
+export LC_ALL=C.UTF-8
+L="${N2SF_LAB_DIR:-$HOME/n2sf-lab}"
+cd "$L" 2>/dev/null || { echo "배포 폴더가 없다: $L (PC 에서 push 를 먼저 한다)" >&2; exit 3; }
+[ -f .env ] || { echo "배포 설정(.env)이 없다: $L (PC 에서 push 를 먼저 한다)" >&2; exit 3; }
+DC="docker compose"
+CMD="${1:-status}"
+shift || true
+TOKEN_NAMES="N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER"
+
+role() { python3 -c "import json; print(json.load(open('.n2sf-bundle.json', encoding='utf-8'))['role'])" 2>/dev/null || echo "?"; }
+cid() { local id; id=$($DC ps -q "$1" 2>/dev/null | head -1); [ -n "$id" ] || { echo "컨테이너가 없다: $1 (up 을 먼저 한다)" >&2; return 1; }; echo "$id"; }
+# 표준 입력의 'NAME=값' 줄 중 허용한 이름만 export(값은 출력하지 않는다)
+read_tokens() {
+  local line name first=1
+  while IFS= read -r line || [ -n "$line" ]; do
+    if [ "$first" = 1 ]; then line="${line#$'\xef\xbb\xbf'}"; first=0; fi
+    line="${line%$'\r'}"
+    [[ "$line" = *=* ]] || continue
+    name="${line%%=*}"
+    case " $TOKEN_NAMES " in *" $name "*) export "$name=${line#*=}" ;; esac
+  done
+  [ -n "${N2SF_TOKEN:-}" ] || { echo "토큰을 받지 못했다(PC 에서 발급해 표준 입력으로 넘긴다)" >&2; return 2; }
+}
+env_args() { local n a=""; for n in $TOKEN_NAMES; do [ -n "${!n:-}" ] && a="$a -e $n"; done; echo "$a"; }
+MOCK_FILE=deploy/vm/node/compose.mock.yml
+GEMMA_FILE=deploy/compose.gemma3.yml
+GEMMA_DIR=lab/models/hf/gemma-3-270m-it
+GEMMA_MIN_MB="${N2SF_GEMMA3_MIN_MB:-2800}"  # node VM 3072MB 의 커널 기준 총량(약 2.9GB)보다 조금 낮게
+compose_files() { sed -n 's/^COMPOSE_FILE=//p' .env | tail -1; }
+# 이 VM(또는 모의 호스트 컨테이너)이 쓸 수 있는 메모리(MB): /proc/meminfo 와 cgroup 상한 가운데 작은 값.
+# N2SF_NODE_MEM_MB 를 주면 그 값(시험용)
+node_mem_mb() {
+  local total lim
+  if [ -n "${N2SF_NODE_MEM_MB:-}" ]; then echo "$N2SF_NODE_MEM_MB"; return; fi
+  total=$(awk '/^MemTotal:/{print int($2/1024)}' /proc/meminfo 2>/dev/null)
+  lim=$(cat /sys/fs/cgroup/memory.max 2>/dev/null)
+  case "$lim" in ''|max|*[!0-9]*) ;; *) lim=$((lim / 1048576)); { [ -z "$total" ] || [ "$lim" -lt "$total" ]; } && total=$lim ;; esac
+  echo "${total:-0}"
+}
+# node 가 지금 쓰는 모델(노드 /healthz 의 model_id 와 해시 앞 12자)과 .env 로 본 사연
+model_line() {
+  local id m
+  id=$($DC ps -q node 2>/dev/null | head -1)
+  [ -n "$id" ] || { echo "  모델: node 컨테이너가 없다(PC 에서 up)"; return 1; }
+  m=$(docker exec "$id" python3 -c "import json,urllib.request as u; d=json.load(u.urlopen('http://127.0.0.1:8083/healthz', timeout=120)); print(d.get('model_id','?'), d.get('model_hash','')[:12])" 2>/dev/null)
+  case "$m" in
+    gpt2*) echo "  모델: $m (GPT-2 124M)" ;;
+    gemma-3-270m-it*) echo "  모델: $m (Gemma 3 270M-it)" ;;
+    "") echo "  모델: 확인 못 함"; return 1 ;;
+    *) case ":$(compose_files):" in
+         *":$MOCK_FILE:"*) echo "  모델: $m (모의 모델로 바꿔 둠. 되돌리기: model gpt2 또는 model gemma3)" ;;
+         *":$GEMMA_FILE:"*) echo "  모델: $m (주의: Gemma 3 가중치가 없거나 읽지 못해 모의 모델로 물러났다)" ;;
+         *":deploy/compose.gpt2.yml:"*) echo "  모델: $m (주의: GPT-2 가중치가 없어 모의 모델로 물러났다)" ;;
+         *) echo "  모델: $m (모의 모델)" ;;
+       esac ;;
+  esac
+}
+# 원자적으로 쓰기(같은 폴더 임시 파일 → 이름 바꾸기)
+put_file() {
+  local dst="$1" mode="$2" tmp
+  tmp=$(mktemp "$(dirname "$dst")/.put-XXXXXX") || return 1
+  cat > "$tmp" || { rm -f "$tmp"; return 1; }
+  [ -s "$tmp" ] || { rm -f "$tmp"; echo "받은 내용이 비어 있다" >&2; return 1; }
+  chmod "$mode" "$tmp" && mv -f "$tmp" "$dst"
+}
+
+put_stdin_json() {
+  # Windows PowerShell 5.1 의 표준 입력 BOM 을 없애고 UTF-8 로 저장한다.
+  sed $'1s/^\xef\xbb\xbf//' | put_file "$@"
+}
+
+case "$CMD" in
+  up)
+    $DC up -d --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" 2>&1 | grep -vE '^\s*$' | sed 's/^/  /'
+    rc=${PIPESTATUS[0]}
+    $DC ps --format '  {{.Service}}: {{.State}} {{.Health}}'
+    exit "$rc" ;;
+  down)
+    $DC down --remove-orphans -t "${N2SF_DOWN_TIMEOUT:-20}" 2>&1 | sed 's/^/  /'
+    exit "${PIPESTATUS[0]}" ;;
+  status|health)
+    svcs=$($DC config --services 2>/dev/null | sort)
+    bad=0
+    for s in $svcs; do
+      line=$($DC ps -a --format '{{.State}} {{.Health}}' "$s" 2>/dev/null | head -1)
+      state="${line%% *}"; health="${line#* }"; [ "$health" = "$line" ] && health=""
+      [ -n "$state" ] || state="없음"
+      ok=1
+      { [ "$state" = running ] && { [ -z "$health" ] || [ "$health" = healthy ]; }; } || ok=0
+      [ "$ok" = 1 ] || bad=$((bad + 1))
+      [ "$CMD" = status ] && printf '  %-18s %-8s %s\n' "$s" "$state" "${health:--}"
+    done
+    if [ "$CMD" = status ]; then
+      r=$(role)
+      if [ "$r" = node ] && [ -n "$($DC ps -q node 2>/dev/null | head -1)" ]; then model_line; fi
+      if [ "$r" = gw ] && [ -f state/policy_live/policy_bundle.json ]; then
+        echo "  운영 중 정책: $(python3 -c "import json; b=json.load(open('state/policy_live/policy_bundle.json', encoding='utf-8')); m=[a['model_id'] for d in b.get('destinations', []) if d.get('dest_id') == 'ext-ai' for a in d.get('approved_models', [])]; print(b['policy_version'], '발행', b['issue'], 'transport', b['transport']['mode'], '승인 모델(ext-ai)', ','.join(m) or '-')" 2>/dev/null)"
+      fi
+      if [ "$r" = term ]; then
+        if [ -S run/ui/termui.sock ]; then echo "  단말 화면 소켓: 있음(run/ui/termui.sock)"; elif grep -q compose.ui.yml .env; then echo "  단말 화면 소켓: 없음"; fi
+        if [ -f run/ui/token.json ]; then echo "  단말 화면 토큰 파일: 있음($(stat -c '%a' run/ui/token.json))"; elif grep -q compose.ui.yml .env; then echo "  단말 화면 토큰 파일: 없음(PC 에서 token)"; fi
+      fi
+    fi
+    [ "$bad" = 0 ] ;;
+  info)
+    echo "역할 $(role), 폴더 $L"
+    python3 -c "import json; d=json.load(open('.n2sf-bundle.json', encoding='utf-8')); print('묶음', d.get('created'), '출처', d.get('source_rev') or '-', '모델', d.get('model'), '이미지', ' '.join(d.get('images', [])))" 2>/dev/null
+    grep '^COMPOSE_FILE=' .env ;;
+  logs)
+    svc="${1:-}"; n="${2:-80}"
+    # shellcheck disable=SC2086
+    $DC logs --no-color --tail "$n" $svc ;;
+  ctl)
+    svc="${1:?relay|node}"
+    id=$(cid "$svc") || exit 3
+    docker exec "$id" python3 -m lab.tools.ctl "$@" ;;
+  run)
+    read_tokens || exit 2
+    id=$(cid terminal) || exit 3
+    # shellcheck disable=SC2046
+    docker exec $(env_args) "$id" python3 -m lab.terminal.run "$@" ;;
+  attack-send)
+    read_tokens || exit 2
+    id=$(cid terminal) || exit 3
+    # shellcheck disable=SC2046
+    docker exec $(env_args) -e N2SF_ATTACK_RESULTS=- "$id" python3 -m lab.terminal.attack send "$@" | grep -v '^N2SF-RESULT '
+    exit "${PIPESTATUS[0]}" ;;
+  model-test)
+    case "${1:-}" in short|doc) ;; *) exit 2 ;; esac
+    read_tokens || exit 2
+    id=$(cid terminal) || exit 3
+    # shellcheck disable=SC2046
+    docker exec -i $(env_args) "$id" python3 - "$1" <<'PY'
+import sys
+
+from lab.terminal.client import Terminal
+
+terminal = Terminal()
+prompt = "Please summarize in one sentence why public transport matters."
+docs = ()
+if sys.argv[1] == "doc":
+    prompt = "Summarize the attached schedule in one sentence."
+    docs = ("D-1001",)
+reply = terminal.send(terminal.question(prompt, docs))
+sys.exit(0 if reply.action == "PASS" else 1)
+PY
+    ;;
+  bypass)
+    id=$(cid relay) || exit 3
+    docker exec "$id" python3 -m lab.tools.bypass ;;
+  probe)
+    svc=terminal
+    case "${1:-}" in @*) svc="${1#@}"; shift ;; esac
+    id=$(cid "$svc") || exit 3
+    docker exec -i "$id" python3 - "$@" < deploy/vm/common/probe.py ;;
+  observe)
+    who="${1:?relay|node}"; port=8082; [ "$who" = node ] && port=8083
+    id=$(cid "$who") || exit 3
+    docker exec -i "$id" python3 - "$who" "$port" "${2:-20}" < deploy/vm/common/observe.py ;;
+  policy-put)
+    [ "$(role)" = gw ] || { echo "정책 묶음은 gw 에만 넣는다" >&2; exit 2; }
+    install -d state/policy_live
+    if [ -n "${1:-}" ]; then
+      [ -s "$1" ] || { echo "정책 묶음 파일이 없다: $1" >&2; exit 2; }
+      put_file state/policy_live/policy_bundle.json 644 < "$1" || exit 1
+      rm -f "$1"
+    else
+      put_stdin_json state/policy_live/policy_bundle.json 644 || exit 1
+    fi
+    python3 -c "import json; b=json.load(open('state/policy_live/policy_bundle.json', encoding='utf-8')); print('운영 중 정책을 바꿨다:', b['policy_version'], '발행', b['issue'])" ;;
+  token-put)
+    [ "$(role)" = term ] || { echo "단말 화면 토큰은 term 에만 넣는다" >&2; exit 2; }
+    [ -d run/ui ] || { echo "단말 화면 폴더(run/ui)가 없다. 이 배포에는 단말 화면이 없다" >&2; exit 3; }
+    put_stdin_json run/ui/token.json 640 || exit 1
+    python3 - run/ui/token.json <<'PY' || { rm -f run/ui/token.json; exit 1; }
+import base64, json, sys, time
+d = json.load(open(sys.argv[1], encoding="utf-8-sig"))
+assert isinstance(d, dict) and set(d) <= {"user", "experimenter"} and d.get("user"), "user·experimenter 토큰만 둔다"
+for k, t in d.items():
+    p = t.split(".")[1]
+    exp = json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))["exp"]
+    print(f"단말 화면 토큰({k}): 만료 {time.strftime('%H:%M', time.localtime(exp))}, 남은 {int((exp - time.time()) // 60)}분")
+PY
+    echo "토큰 파일: run/ui/token.json (권한 $(stat -c '%a' run/ui/token.json), 그룹 $(stat -c '%G' run/ui/token.json))" ;;
+  model)
+    # 열쇠·이미지·가중치는 그대로 두고 .env 의 COMPOSE_FILE 맨 끝 덮어쓰기(compose.mock.yml 또는 compose.gemma3.yml)만 바꿔
+    # node 만 다시 띄운다. 정책(승인 모델)은 PC 가 서명해 gw 에 넣는다(n2sf.ps1 model). 이 VM 에서는 정책을 바꾸지 않는다
+    [ "$(role)" = node ] || { echo "모델은 node 에서만 바꾼다" >&2; exit 2; }
+    want="${1:-status}"
+    case "$want" in
+      status) model_line; exit $? ;;
+      gpt2|gemma3|mock) ;;
+      *) echo "사용: model <status|gpt2|gemma3|mock> [--check]" >&2; exit 2 ;;
+    esac
+    cur=$(compose_files)
+    case ":$cur:" in
+      *":deploy/compose.gpt2.yml:"*) ;;
+      *) echo "이 node 는 GPT-2·Gemma 3 묶음이 아니다(설정 model 을 gpt2 또는 gemma3 로 둔 build 의 묶음에서만 바꾼다)" >&2; exit 3 ;;
+    esac
+    [ -f "$MOCK_FILE" ] || { echo "$MOCK_FILE 이 없다(이 판의 묶음으로 push 를 다시 한다)" >&2; exit 3; }
+    if [ "$want" = gpt2 ] && [ ! -f lab/models/hf/gpt2/model.safetensors ]; then
+      echo "GPT-2 가중치가 없다(lab/models/hf/gpt2). build 가 가중치를 받지 못한 묶음이다" >&2; exit 3
+    fi
+    if [ "$want" = gemma3 ]; then
+      [ -f "$GEMMA_FILE" ] || { echo "$GEMMA_FILE 이 없다(이 판의 묶음으로 push 를 다시 한다)" >&2; exit 3; }
+      if [ ! -f "$GEMMA_DIR/model.safetensors" ]; then
+        echo "Gemma 3 가중치가 없다($GEMMA_DIR). Hugging Face 토큰이 있는 PC 에서 build 를 해야 node 묶음에 들어간다(deploy/README.md 'GPT-2 → Gemma 3 전환')" >&2; exit 3
+      fi
+      mem=$(node_mem_mb)
+      if [ "$mem" -lt "$GEMMA_MIN_MB" ]; then
+        echo "node 메모리 ${mem}MB: Gemma 3 는 3072MB 가 필요하다(PC 설정의 model 을 gemma3 로 두고 vm-prepare 로 node 메모리를 늘린다)" >&2; exit 3
+      fi
+    fi
+    if [ "${2:-}" = --check ]; then echo "node 모델을 $want 로 바꿀 수 있다"; exit 0; fi
+    new=$(printf '%s\n' "$cur" | tr ':' '\n' | grep -vxF -e "$MOCK_FILE" -e "$GEMMA_FILE" | paste -sd: -)
+    [ "$want" = mock ] && new="$new:$MOCK_FILE"
+    [ "$want" = gemma3 ] && new="$new:$GEMMA_FILE"
+    if [ "$new" != "$cur" ]; then
+      cp -p .env .env.before-model
+      sed "s|^COMPOSE_FILE=.*|COMPOSE_FILE=$new|" .env.before-model > .env.tmp && mv -f .env.tmp .env
+      if ! $DC config --quiet; then mv -f .env.before-model .env; echo "compose 문법 오류. .env 를 되돌렸다" >&2; exit 1; fi
+      rm -f .env.before-model
+      echo "  COMPOSE_FILE=$new"
+    fi
+    echo "  node 를 다시 띄운다(모델 $want, 열쇠·이미지는 그대로)"
+    $DC up -d --wait --wait-timeout "${N2SF_UP_TIMEOUT:-300}" node 2>&1 | grep -vE '^\s*$' | sed 's/^/  /'
+    rc=${PIPESTATUS[0]}
+    model_line || rc=1
+    exit "$rc" ;;
+  ui-check)
+    [ -S run/ui/termui.sock ] || { echo "단말 화면 소켓이 없다(up 을 했는지, status 의 terminal_ui 를 본다)" >&2; exit 3; }
+    [ -r run/ui/termui.sock ] && [ -w run/ui/termui.sock ] || { echo "SSH 사용자가 소켓을 열 수 없다(그룹 N2SF_UI_GID 확인)" >&2; exit 3; }
+    echo "단말 화면 소켓: $L/run/ui/termui.sock ($(stat -c '%a %U:%G' run/ui/termui.sock))" ;;
+  *)
+    sed -n '2,16p' "$0"; exit 2 ;;
+esac

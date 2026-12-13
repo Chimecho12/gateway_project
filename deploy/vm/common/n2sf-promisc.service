@@ -1,0 +1,16 @@
+# /etc/systemd/system/n2sf-promisc.service  (고친 곳 1)
+# VirtualBox 어댑터의 무차별 모드(allow-all)만으로는 부족하다. VM 안쪽 NIC 도 무차별 모드여야 macvlan 컨테이너가
+# 자기 MAC 으로 프레임을 받는다. 재부팅해도 유지되도록 서비스로 등록한다. 복제 전 원본에 넣으면 5대가 물려받는다.
+[Unit]
+Description=N2SF promiscuous mode on internal NICs (macvlan)
+After=network-online.target
+Wants=network-online.target
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'for n in enp0s8 enp0s9 enp0s10; do ip link show "$n" >/dev/null 2>&1 && ip link set "$n" up promisc on; done; exit 0'
+
+[Install]
+WantedBy=multi-user.target

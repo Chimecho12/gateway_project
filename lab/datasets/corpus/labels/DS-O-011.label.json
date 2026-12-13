@@ -1,0 +1,14 @@
+{
+ "label_version": "1",
+ "doc_id": "DS-O-011",
+ "file": "O/DS-O-011_보도자료.txt",
+ "content_sha256": "a677bbde6b5a2288cf00286d566bd7dcd3a788d395aa01893742ca3fb5b77803",
+ "grade": "O",
+ "basis": {
+  "law": "공표된 공공데이터",
+  "detail": "보도자료"
+ },
+ "classifier": "CLS-LAB-DATASET",
+ "classified_at": "2026-12-04T00:00:00+09:00",
+ "signature": null
+}

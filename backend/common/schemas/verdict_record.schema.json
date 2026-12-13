@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:gateway:verdict-record:2",
+  "title": "판정 기록 v2(FR-LOG-03~06, IF-API-06)",
+  "description": "core 가 요청마다 한 건을 경계 VM 저장소(감사 위치)에 남기고 GET /v1/verdicts 로 읽기 전용 제공한다. 요청 원문, 탐지된 값, 사용자 sub·단말 ID·요청 ID 원값은 넣지 않는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["record_version", "ts", "request_ref", "user_ref", "terminal_ref", "role", "path_mode", "experimental", "posture", "stages", "action", "codes", "controls", "aggregate_grade", "dest_id", "policy_version", "scope_version", "defaults_used", "cert_hash", "evidence_hash", "detail"],
+  "properties": {
+    "record_version": {"enum": ["1", "2"]},
+    "ts": {"type": "number"},
+    "request_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "user_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "terminal_ref": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "role": {"type": ["string", "null"]},
+    "path_mode": {"anyOf": [{"enum": ["plain", "ohttp-only", "ohttp", "internal"]}, {"type": "null"}]},
+    "experimental": {"type": "boolean", "description": "경로 ② 처럼 실험 정책으로 단계를 끈 요청이면 true(화면 배너 표시)"},
+    "posture": {"enum": ["unknown"]},
+    "stages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["stage", "result", "codes", "latency_ms", "note"],
+        "properties": {
+          "stage": {"enum": ["auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record"]},
+          "result": {"enum": ["pass", "block", "hold", "skipped", "unknown", "error", "not_reached"]},
+          "codes": {"type": "array", "items": {"type": "string"}},
+          "latency_ms": {"type": "number", "minimum": 0},
+          "note": {"type": ["string", "null"]}
+        }
+      }
+    },
+    "action": {"enum": ["PASS", "BLOCK", "HOLD"]},
+    "codes": {"type": "array", "items": {"type": "string"}},
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["code", "control_id"],
+        "properties": {"code": {"type": "string"}, "control_id": {"type": "string"}}
+      }
+    },
+    "aggregate_grade": {"anyOf": [{"enum": ["O", "S", "C"]}, {"type": "null"}]},
+    "dest_id": {"type": ["string", "null"]},
+    "policy_version": {"type": ["string", "null"]},
+    "scope_version": {"type": ["string", "null"]},
+    "defaults_used": {"type": "array", "items": {"type": "string"}},
+    "cert_hash": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "evidence_hash": {"anyOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "detail": {
+      "type": "object",
+      "description": "단계 근거(해시·코드·등급·규칙 ID). 자유 문장 없음.",
+      "additionalProperties": false,
+      "properties": {
+        "manifest_hash": {"type": "string"},
+        "session_floor": {"type": "string"},
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["cid", "kind", "grade", "basis_kind", "basis_hash"],
+            "properties": {
+              "cid": {"type": "string"},
+              "kind": {"type": "string"},
+              "grade": {"enum": ["O", "S", "C", null]},
+              "basis_kind": {"type": "string"},
+              "basis_hash": {"$ref": "#/$defs/hex64"},
+              "rule_ids": {"type": "array", "items": {"type": "string", "pattern": "^[A-Z][A-Z0-9-]{1,40}$"}}
+            }
+          }
+        },
+        "label_mismatches": {"type": "array"},
+        "upgrades": {"type": "array"},
+        "unresolved": {"type": "array"},
+        "coverage": {"type": "object"},
+        "evidence": {"type": "object"},
+        "dlp": {"type": "object"},
+        "import": {"type": "object"},
+        "error": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    }
+  },
+  "if": {"properties": {"record_version": {"const": "2"}}},
+  "then": {
+    "properties": {
+      "detail": {"properties": {"components": {"items": {"required": ["rule_ids"]}}}}
+    }
+  },
+  "$defs": {
+    "hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  }
+}
