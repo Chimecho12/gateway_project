@@ -61,10 +61,7 @@ export function EvidencePage() {
 
   return (
     <>
-      <PageHead
-        title="증적 내보내기"
-        lead="통제 ID 별 판정 건수와 최근 사례, 기록 위치(봉인 저장소의 조각 파일과 위치)를 매핑표 이행 증적 열에 붙일 수 있게 내보낸다. 원문 없이 참조값만 담는다. 미리 보기·내려받기는 조작 기록에 남는다."
-      />
+      <PageHead title="증적 내보내기" />
       <div className="card">
         <div className="row" role="group" aria-label="내보내기">
           <label>

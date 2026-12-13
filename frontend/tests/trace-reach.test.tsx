@@ -43,7 +43,7 @@ describe("요청 추적 세 번 이내", () => {
     render(<App />);
     c.click(await screen.findByRole("link", { name: "요청 추적" }));
     await waitFor(() => expect(window.location.hash).toBe("#/trace")); // jsdom 은 앵커 이동을 다음 작업에서 한다
-    await screen.findByText(/요청을 고르면 단계별 결과/);
+    await screen.findByRole("heading", { name: "요청 추적" });
     c.click(await screen.findByRole("button", { name: `요청 ${REF.slice(0, 12)}… 추적` }));
     const dlp = await screen.findByRole("button", { name: /^DLP/ });
     c.click(dlp);

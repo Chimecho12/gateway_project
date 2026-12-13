@@ -10,7 +10,6 @@ import { DataTable } from "../../../shared/components/DataTable";
 import { PageHead } from "../../../shared/components/Shell";
 import { KeyValues, Loadable, Refresh } from "../../../shared/components/Status";
 import { describeError } from "../../../shared/api";
-import { CLAIMS } from "../../../shared/claims";
 import { fmtBytes, fmtTime } from "../../../shared/format";
 import type { ExperimentsView, Judgement, O01Path, O01PlusRow, ObservationRecord, ObservationsView, PathRow, WilsonResult } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
@@ -136,7 +135,6 @@ function BytesCompare({ rows }: { rows: BytesRow[] }) {
   return (
     <div className="card" data-testid="bytes-compare">
       <h2>릴레이 관측 바이트 수 비교</h2>
-      <p className="small muted">같은 요청 묶음을 경로별로 보냈을 때 릴레이가 받은 본문 크기다. ①은 평문 본문, ②③은 캡슐(message/ohttp-req) 크기만 보인다. 릴레이는 ②(확인서 없음)와 ③(확인서가 캡슐 안)을 구분하지 못하고, 크기 차이는 확인서 유무에서 온다(정책 패딩은 기본 끔, 켜면 구간 배수로 맞춘다. PC09).</p>
       {rows.length === 0 ? <p className="muted">릴레이 관측 기록 없음</p> : null}
       {rows.map((r) => (
         <div key={r.path} style={{ marginBottom: 8 }}>
@@ -212,7 +210,6 @@ function Cell({ r, name }: { r: WilsonResult | undefined; name: string }) {
         95% 신뢰구간 [{r.ci_low.toFixed(2)}, {r.ci_high.toFixed(2)}] · n = {r.n} · 우연 수준 1/N = {r.chance.toFixed(2)}
       </div>
       <div className="small muted">기대: {r.expect}</div>
-      {name === "O2" ? <div className="small muted">{CLAIMS.attribution}</div> : null}
       {r.inst_fields_seen_prev ? (
         <div className="small muted">
           노드가 본 기관 식별 필드 {r.inst_fields_seen?.length ?? 0}종(이전 기준 {r.inst_fields_seen_prev.length}종) · 노드 사전 확인 {r.node_accepted ?? "-"}
@@ -238,11 +235,9 @@ function Board({ e }: { e: NonNullable<ExperimentsView["results"]["fr_tst_05"]> 
         <Cell r={c.O2} name="O2" />
       </div>
       <p className="small muted">
-        귀속 정확도 a 는 노드 운영자가 노드에서 보이는 것(출발 주소, 캡슐 안 헤더, 확인서 필드 값, 중립 내용)만으로 요청을 보낸 기관을 맞힌 비율이다. 기관 {e.institutions}곳, 기관당 시험{" "}
-        {e.per_institution}건, 시드 {e.seed}. 관측 기준 {e.criteria_edition ?? 1}판의 고정일은 {e.fixed_at}이다.
-        {e.shared_boundary_kids ? ` O1·O2 의 기관들은 같은 공용 경계 키(${e.shared_boundary_kids.join(", ")})·같은 릴레이·같은 OHTTP 키 설정을 썼다.` : null}
+        기관 {e.institutions}곳 · 기관당 시험 {e.per_institution}건 · 시드 {e.seed} · 관측 기준 {e.criteria_edition ?? 1}판(고정일 {e.fixed_at})
+        {e.shared_boundary_kids ? ` · 공용 경계 키 ${e.shared_boundary_kids.join(", ")}` : null}
       </p>
-      <p className="small muted">{CLAIMS.anonymitySet}</p>
     </>
   );
 }
@@ -255,7 +250,7 @@ export function ObservationPage() {
   return (
     <>
       <ObservationBanner serverText={obs.data?.banner ?? exp.data?.banner ?? null} />
-      <PageHead title="시험 관측" lead={CLAIMS.ohttpEffect} right={<Refresh onClick={obs.reload} updatedAt={obs.updatedAt} loading={obs.loading} />} />
+      <PageHead title="시험 관측" right={<Refresh onClick={obs.reload} updatedAt={obs.updatedAt} loading={obs.loading} />} />
       {!token ? (
         <p className="notice">시험 관측은 실험자 전용 자원이라 관리망 control 에서 연 화면에서 관리자 토큰으로만 본다.</p>
       ) : (
@@ -271,7 +266,7 @@ export function ObservationPage() {
           {exp.error && !exp.data ? <p className="small muted">실험 결과: {describeError(exp.error)}</p> : null}
           <div className="card">
             <h2>O01 누가 무엇을 봤나(경로 ①②③)</h2>
-            {ex?.o01 ? <O01Table paths={ex.o01.paths} /> : <p className="muted small">아직 없음: bash scripts/observe.sh local 로 만든다.</p>}
+            {ex?.o01 ? <O01Table paths={ex.o01.paths} /> : <p className="muted small">아직 없음</p>}
           </div>
           <div className="grid-2">
             <div className="card">
@@ -279,7 +274,7 @@ export function ObservationPage() {
               {ex?.o01plus ? (
                 <>
                   <p className="small muted">
-                    DLP 를 통과한 표본(확정 미탐 후보) {ex.o01plus.candidates}건 중 {ex.o01plus.samples}건을 경로별로 보냈다. 표본 내용은 화면에 싣지 않는다.
+                    확정 미탐 후보 {ex.o01plus.candidates}건 · 경로별 표본 {ex.o01plus.samples}건
                   </p>
                   <DataTable<O01PlusRow>
                     rows={ex.o01plus.rows}
@@ -310,7 +305,6 @@ export function ObservationPage() {
               ) : (
                 <p className="muted small">아직 없음</p>
               )}
-              <p className="small muted">조건 C3 를 하나 끄면(캡슐 안에 기관 키) 이점이 사라진다는 음성 대조다. AN02~AN05 는 12/7 뒤.</p>
             </div>
           </div>
           <div className="card">
@@ -333,9 +327,8 @@ export function ObservationPage() {
                 ]}
               />
             ) : (
-              <p className="muted small">아직 없음: bash scripts/path_table.sh local 뒤 bash scripts/observe.sh local</p>
+              <p className="muted small">아직 없음</p>
             )}
-            <p className="small muted">{CLAIMS.ohttpEnd}</p>
           </div>
           <LaterBanner what="AT02·AT03·LK01, AN02~AN05, 귀속 혼동 행렬은 발표 뒤에 채운다." />
         </>

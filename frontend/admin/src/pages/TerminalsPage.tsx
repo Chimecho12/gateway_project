@@ -128,7 +128,6 @@ export function TerminalsPage() {
     <>
       <PageHead
         title="단말"
-        lead="단말 에이전트(UEM 모사)의 상태 보고와 core 판단, 서명 단말 정책(격리·해제·세션 종료·공지·인증서 폐기). 허용이 아닌 단말의 요청은 B-DEV 로 막힌다."
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       {message ? (
@@ -215,7 +214,7 @@ export function TerminalsPage() {
                   selectedKey={selected}
                   onRowClick={(r) => setSelected(r.terminal_ref)}
                   rowLabel={(r) => `단말 ${shortRef(r.terminal_ref)}`}
-                  caption="단말 상태(허용이 아닌 단말 먼저). 줄을 누르면 고정 동작 초안을 만든다"
+                  caption="단말 상태(허용이 아닌 단말 먼저)"
                   empty="보고한 단말 없음"
                   columns={[
                     { key: "ref", header: "단말 참조값", render: (r) => <span className="mono">{shortRef(r.terminal_ref)}</span> },

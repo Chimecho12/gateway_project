@@ -169,7 +169,7 @@ function ResultCard({ a }: { a: Answer }) {
           </pre>
         </div>
       ) : (
-        <p className="tu-noanswer">{a.action === "PASS" ? "응답 본문 없음" : "외부로 보내지 않았거나 응답을 들이지 않았다(모델 응답 없음)."}</p>
+        <p className="tu-noanswer">{a.action === "PASS" ? "응답 본문 없음" : "모델 응답 없음"}</p>
       )}
       {a.action === "PASS" && a.label ? (
         <p className="tu-label-line" data-testid="response-label">
@@ -182,8 +182,7 @@ function ResultCard({ a }: { a: Answer }) {
       ) : null}
       <p className="muted small">
         요청 참조값 {a.request_ref ?? "-"}
-        {a.template ? ` · 템플릿 ${a.template}` : ""} · 처리 증거 대조 {a.evidence_check ?? "-"} · 실시간 관제 화면에서 같은 요청을 볼 수
-        있다(원문 없이 단계·코드만)
+        {a.template ? ` · 템플릿 ${a.template}` : ""} · 처리 증거 대조 {a.evidence_check ?? "-"}
       </p>
     </section>
   );
@@ -213,10 +212,6 @@ function LoginCard({ info, onDone }: { info: TermInfo; onDone: () => void }) {
   return (
     <form className="card tu-login" aria-label="로그인" onSubmit={(e) => void submit(e)} data-testid="login">
       <h2>로그인</h2>
-      <p className="muted small">
-        {info.login.mode === "keycloak" ? "기관 계정(Keycloak)으로 로그인한다." : "시험 계정으로 로그인한다(로컬·모의: 토큰은 관리 PC 가 넣은 것을 쓴다)."}{" "}
-        비밀번호는 이 화면에 남지 않는다.
-      </p>
       <label className="tu-label">
         계정
         <select value={account} onChange={(e) => setAccount(e.target.value)} autoComplete="username">
@@ -364,7 +359,6 @@ export function App() {
             </button>
           </span>
         ) : null}
-        <span className="tu-meta muted">질문은 게이트웨이 검사를 거쳐서만 나간다</span>
       </header>
       {infoError ? <ErrorBanner message={infoError} /> : null}
       {info && testIssuer && !tokenOk ? (

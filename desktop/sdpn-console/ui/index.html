@@ -72,7 +72,6 @@
             <input id="repoInput" type="text" spellcheck="false" placeholder="예: C:\n2sf\gateway_project" />
             <button id="saveRepo" class="btn" type="button">저장</button>
           </div>
-          <p class="hint">docker-compose.yml 과 scripts\hybrid_demo.sh 가 있는 폴더 경로</p>
         </div>
       </section>
 
@@ -88,7 +87,6 @@
           <button class="btn" data-task="setup" type="button">환경 준비</button>
           <button class="btn danger" data-task="down" type="button">게이트웨이 내리기</button>
         </div>
-        <p class="hint">다른 PC 에 Docker·컨테이너가 없어도 <b>테스트 모드</b>로 내장 ML(ml-logreg-l2-v1.0)·NetFlow·n2sf_guard·OIDC 2인 승인을 즉시 테스트할 수 있습니다.</p>
         <p id="loginHint" class="hint"></p>
       </section>
     </div>
@@ -119,7 +117,6 @@
       <div id="leftScenarioPane" class="scenario-pane">
         <div class="sc-intro">
           <b>라이브 공격·방어 시나리오</b>
-          <small>실제 게이트웨이 판정 진행에 따라 각 단계가 실시간으로 체크됩니다.</small>
         </div>
         <ol class="sc-steps" id="scSteps">
           <li data-sc="ext"><span class="sc-dot"></span><div><b>1. O 등급 질의 → 외부 AI</b><small>OHTTP + 확인서 + 증거대조 (PASS)</small></div></li>
@@ -151,7 +148,7 @@
     <aside class="vm-left">
       <section class="vm-sec">
         <div class="vm-sec-h"><b>실제 5-VM 환경 점검</b><span id="vmReady" class="status-tag">점검 전</span></div>
-        <ul id="vmChecks" class="vm-checks"><li class="vm-mute">‘환경 점검’ 을 누르세요(SSH·관리망·VirtualBox·토큰 도구).</li></ul>
+        <ul id="vmChecks" class="vm-checks"></ul>
         <div class="vm-row">
           <button id="vmProbe" class="btn small" type="button">환경 점검</button>
           <button id="vmOpenDash" class="btn small" type="button" title="관리망 control 의 SDPN 관제 화면(04 카드: 2인 해제)">VM 관제 화면</button>
@@ -163,7 +160,7 @@
           <input id="vmLabel" type="text" value="E1-E10" spellcheck="false" maxlength="40" title="녹화 이름(파일 이름에는 영문·숫자·- 만 남는다)" />
           <button id="vmRecToggle" class="btn primary small" type="button">추적·녹화 시작</button>
         </div>
-        <p id="vmRecInfo" class="hint">시작하면 control 관측을 따라가며 모든 관측을 녹화합니다. 단계를 실행하면 자동으로 시작합니다.</p>
+        <p id="vmRecInfo" class="hint"></p>
         <div class="vm-row">
           <input id="vmNote" type="text" placeholder="운영자 메모(녹화에 시각과 함께 남김)" maxlength="300" />
           <button id="vmNoteBtn" class="btn small" type="button">남기기</button>
@@ -172,7 +169,6 @@
       <section class="vm-sec vm-sec-grow">
         <div class="vm-sec-h"><b>실험 큐시트 · 실제 실행</b><button id="vmCancel" class="btn danger xs" type="button" hidden>실행 취소</button></div>
         <div id="vmSteps" class="vm-steps"></div>
-        <p class="hint">명령은 PC 도구(deploy\virtualbox\n2sf.ps1)로 실제 VM 에서 실행됩니다. E-8 전에는 보조 U-TOKEN → U-CLIP-A 로 관제 04 카드 ‘해제 요청’ → U-CLIP-B 로 ‘승인’ → U-CLIP-CLEAR. 해제가 관측돼야 E-8 이 열립니다.</p>
       </section>
       <section class="vm-sec">
         <div class="vm-sec-h"><b>녹화 목록</b><span><button id="vmRecRefresh" class="btn ghost xs" type="button">새로고침</button><button id="vmRecDir" class="btn ghost xs" type="button">폴더 열기</button></span></div>

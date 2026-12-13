@@ -38,7 +38,7 @@ export function App() {
   else body = <VerdictsPage />;
   return (
     <TokenGate app="관리 대시보드">
-      <Shell title="관리 대시보드" sub="관리망 전용 · 기관 안 판정 기록·정책·증적·조작 기록·단말 상태·사후 감사" nav={NAV} current={page}>
+      <Shell title="관리 대시보드" nav={NAV} current={page}>
         {body}
       </Shell>
     </TokenGate>
