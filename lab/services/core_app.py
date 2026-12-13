@@ -55,6 +55,7 @@ from backend.common.policy import Destination, PolicyError
 from backend.common.service import make_app
 from backend.common.schema import versions as schema_versions
 from backend.common.tls import DeviceAuthError
+from backend.gateway.sdpn import GovError
 from backend.gateway.core.pipeline import RECORD_VERSION, RequestMeta, SendResult
 from lab import config
 from lab.services.runtime import CoreRuntime, build_core
@@ -243,6 +244,50 @@ async def terminal_incidents(since: float | None = None, codes: str = "B-RSK,D-C
     return {"record_version": RECORD_VERSION, **out}
 
 
+def _sdpn():
+    return runtime.pipeline.sdpn if runtime is not None else None
+
+
+@app.get("/v1/sdpn/snapshot", dependencies=[Depends(require_delegation)])
+async def sdpn_snapshot(since: int = 0):
+    """SDPN 관측(control 의 /sdpn/api 중계로만): 단말별 신뢰도·결정·이벤트. 원문 없음, 단말은 참조값 앞 12자."""
+    assert runtime is not None
+    state = _sdpn()
+    if state is None:
+        return {"enabled": False}
+    try:
+        status = (await asyncio.to_thread(runtime.policy.current)).status_of(config.EXT_DEST)
+    except (OSError, ValueError, KeyError, PolicyError):
+        status = None
+    return {"enabled": True, **state.snapshot(max(0, int(since)), status)}
+
+
+@app.post("/v1/sdpn/gov", dependencies=[Depends(require_delegation)])
+async def sdpn_gov(request: Request):
+    """SDPN 관리 조치(격리·두 관리자 해제·외부 목적지 보류·재개·시연 초기화). control 이 위임 서명해 넘긴다."""
+    state = _sdpn()
+    if state is None:
+        return JSONResponse({"error": {"code": "disabled"}}, status_code=404)
+    try:
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise ValueError
+        result = state.gov(str(body.get("action")), body.get("admin"), body.get("terminal"))
+    except GovError as exc:
+        return JSONResponse({"error": {"code": exc.code, "message": exc.message}}, status_code=409)
+    except ValueError:
+        return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
+    return {"ok": True, "governance": result}
+
+
+def _sdpn_view(plan: dict | None, record: dict) -> dict | None:
+    """업무 단말 화면에 보일 SDPN 결정 요약(점수 근거는 대시보드에서)."""
+    if not isinstance(plan, dict):
+        return {"decision": "QUARANTINE", "reason_ko": "격리된 단말: 두 관리자 승인 전까지 모든 AI 경로 차단"} if "S-QRN" in record["codes"] else None
+    keys = ("decision", "reason", "reason_ko", "route", "code", "trust", "level", "grade", "requested")
+    return {k: plan.get(k) for k in keys}
+
+
 @app.post("/v1/chat/completions")
 async def chat(request: Request):
     assert runtime is not None
@@ -287,6 +332,8 @@ async def chat(request: Request):
         "turn_ref": decision.certificate.cert_hash if (outcome.action == "PASS" and decision.certificate) else None,
         "label": record["response_label"] if outcome.action == "PASS" else None,
         "latency_ms": round((time.perf_counter() - started) * 1000, 3),
+        "routed_dest": record["dest_id"],
+        "sdpn": _sdpn_view(decision.audit.get("sdpn"), record),
     }
     body = {"n2sf": n2sf}
     if outcome.action == "PASS":

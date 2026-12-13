@@ -42,6 +42,8 @@ class Reply:
     experimental: bool = False
     label: dict | None = None  # 반입 라벨(FR-VER-09, 요청 등급 상속·하향 금지). PASS 응답만
     template: str | None = None  # 이번 요청의 템플릿 ID
+    sdpn: dict | None = None  # SDPN 결정 요약(등급·신뢰도·경로·사유). 원문 없음
+    routed_dest: str | None = None  # 실제로 처리한 목적지(ext-ai | int-ai, SDPN 이 내부로 전환할 수 있다)
 
 
 class MissingToken(RuntimeError):
@@ -106,4 +108,5 @@ class Terminal:
         return Reply(r.status_code, n.get("action", "BLOCK"), n.get("codes", []), n.get("aggregate_grade"), n.get("notices", []), n.get("explain", []),
                      content, n.get("transport"), n.get("evidence_check"), n.get("turn_ref"), stages, n.get("request_ref"), n.get("latency_ms"),
                      n.get("model_id"), bool(n.get("experimental")), n.get("label") if isinstance(n.get("label"), dict) else None,
-                     self.last_template)
+                     self.last_template, n.get("sdpn") if isinstance(n.get("sdpn"), dict) else None,
+                     n.get("routed_dest") if isinstance(n.get("routed_dest"), str) else None)

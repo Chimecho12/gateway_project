@@ -10,7 +10,7 @@ export interface VerdictCodes {
   dictionary_version: "1";
   codes: {
     code: string;
-    stage: "반출" | "송신" | "전송" | "노드" | "반입" | "엔진 근거" | "실습";
+    stage: "반출" | "송신" | "전송" | "노드" | "반입" | "엔진 근거" | "실습" | "SDPN";
     action: "PASS" | "BLOCK" | "HOLD" | "RECORD";
     meaning: string;
     control_id: string;

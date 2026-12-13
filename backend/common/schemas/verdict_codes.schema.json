@@ -16,7 +16,7 @@
         "required": ["code", "stage", "action", "meaning", "control_id", "basis", "in_appendix6"],
         "properties": {
           "code": {"type": "string", "pattern": "^(PASS|[A-Z]-[A-Z]{2,3})$"},
-          "stage": {"enum": ["반출", "송신", "전송", "노드", "반입", "엔진 근거", "실습"]},
+          "stage": {"enum": ["반출", "송신", "전송", "노드", "반입", "엔진 근거", "실습", "SDPN"]},
           "action": {"enum": ["PASS", "BLOCK", "HOLD", "RECORD"]},
           "meaning": {"type": "string", "minLength": 1},
           "control_id": {"type": "string", "minLength": 1},

@@ -1128,3 +1128,60 @@ async def ui_root():
 @app.get("/ui/{rel:path}")
 async def ui_file(rel: str):
     return ui.response(rel)
+
+
+# SDPN 하이브리드 라우팅 관제(/sdpn/) ------------------------------------------------------------
+# 관리망(127.0.0.1:8087) 대시보드. 상태는 core 가 갖고(결정은 한 곳), control 은 위임 서명으로 읽기·조치를 넘긴다.
+# 관리자 이름은 시연용 입력이다(두 관리자 원칙은 core 가 이름으로 확인한다). 화면 파일은 lab/services/sdpn_ui 만 낸다.
+SDPN_UI = Path(__file__).resolve().parent / "sdpn_ui"
+SDPN_FILES = {"index.html": "text/html; charset=utf-8", "style.css": "text/css; charset=utf-8", "app.js": "text/javascript; charset=utf-8"}
+SDPN_HEADERS = {
+    "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                               "connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "Cache-Control": "no-cache",
+}
+SDPN_ACTOR = sha256_hex(b"sdpn-console")[:32]  # 위임 주장의 주체 참조값(대시보드 몫, 관리자 원값 아님)
+
+
+async def _sdpn_core(method: str, path: str, params: dict | None = None, body: dict | None = None) -> JSONResponse:
+    target = httpx.URL(path, params=params).raw_path
+    header = delegation.issue(parts()["delegation_key"], SDPN_ACTOR, target)
+    try:
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            r = await safe_http.arequest(client, method, f"{config.CORE_URL.rstrip('/')}{target.decode('ascii')}",
+                                         headers={delegation.HEADER: header}, json=body)
+        data = r.json()
+    except (httpx.HTTPError, ValueError, safe_http.UnsafeResponse):
+        return JSONResponse({"error": {"code": "upstream_unavailable"}}, status_code=502)
+    return JSONResponse(data, status_code=r.status_code, headers={"Cache-Control": "no-store"})
+
+
+@app.get("/sdpn/api/snapshot")
+async def sdpn_snapshot(since: int = 0):
+    return await _sdpn_core("GET", "/v1/sdpn/snapshot", {"since": max(0, min(int(since), 10**9))})
+
+
+@app.post("/sdpn/api/gov")
+async def sdpn_gov(request: Request):
+    try:
+        body = await request.json()
+    except ValueError:
+        return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
+    if not isinstance(body, dict):
+        return JSONResponse({"error": {"code": "bad_body"}}, status_code=400)
+    keep = {k: body.get(k) for k in ("action", "admin", "terminal") if isinstance(body.get(k), str) and len(body[k]) <= 64}
+    return await _sdpn_core("POST", "/v1/sdpn/gov", body=keep)
+
+
+@app.get("/sdpn")
+async def sdpn_root():
+    return Response(status_code=307, headers={"Location": "/sdpn/"})
+
+
+@app.get("/sdpn/{name:path}")
+async def sdpn_file(name: str):
+    name = name or "index.html"
+    media = SDPN_FILES.get(name)
+    if media is None or not (SDPN_UI / name).is_file():
+        return JSONResponse({"error": "not_found"}, status_code=404)
+    return Response((SDPN_UI / name).read_bytes(), media_type=media, headers=SDPN_HEADERS)

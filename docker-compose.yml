@@ -164,6 +164,7 @@ services:
     environment:
       <<: *oidc
       N2SF_DLP_URL: "http://dlp:8085"
+      N2SF_SDPN: "${N2SF_SDPN:-1}"  # SDPN 하이브리드 라우팅(등급 + 단말 신뢰도). 0 이면 기존 판정만(docker_check 기준선)
       N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}"
       N2SF_POLICY_LIVE_DIR: /policy
       N2SF_POLICY_STATUS_DIR: /data/policy-status

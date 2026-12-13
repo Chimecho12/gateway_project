@@ -319,7 +319,21 @@ def answer_view(reply, elapsed_ms: float) -> dict:
         "evidence_check": reply.evidence_check,
         "label": label_view(reply.label) if passed else None,
         "template": reply.template,
+        "sdpn": sdpn_view(reply.sdpn),
+        "routed_dest": reply.routed_dest,
     }
+
+
+def sdpn_view(plan: object) -> dict | None:
+    """SDPN 결정 요약에서 화면에 필요한 칸만(값의 형식만 확인한다)."""
+    if not isinstance(plan, dict):
+        return None
+    trust = plan.get("trust")
+    return {"decision": str(plan.get("decision") or ""), "reason_ko": str(plan.get("reason_ko") or ""),
+            "route": plan.get("route") if plan.get("route") in ("ext", "int") else None,
+            "code": plan.get("code") if isinstance(plan.get("code"), str) else None,
+            "trust": round(float(trust), 4) if isinstance(trust, (int, float)) and not isinstance(trust, bool) else None,
+            "level": plan.get("level") if plan.get("level") in ("high", "mid", "low") else None}
 
 
 def label_view(label: object) -> dict | None:

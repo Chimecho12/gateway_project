@@ -324,6 +324,42 @@
       "control_id": "부록 1 확인 필요",
       "basis": "CDS 반입 흐름 검증",
       "in_appendix6": false
+    },
+    {
+      "code": "S-INT",
+      "stage": "SDPN",
+      "action": "RECORD",
+      "meaning": "S 등급 질의를 내부 AI(int-ai)로 배정(외부 요청을 내부로)",
+      "control_id": "부록 1 확인 필요",
+      "basis": "SDPN 동적 할당: S + TS≥θ1",
+      "in_appendix6": false
+    },
+    {
+      "code": "S-RST",
+      "stage": "SDPN",
+      "action": "RECORD",
+      "meaning": "Restrict: 신뢰도 θ1 미만 또는 외부 정지로 내부 AI 로 전환·집중 감시",
+      "control_id": "부록 1 확인 필요",
+      "basis": "SDPN 동적 할당: θ2≤TS<θ1",
+      "in_appendix6": false
+    },
+    {
+      "code": "S-QRN",
+      "stage": "SDPN",
+      "action": "BLOCK",
+      "meaning": "격리: 신뢰도 θ2 미만 + 위험 행위 확인, 단말의 AI 경로 전부 차단(두 관리자 승인으로 해제)",
+      "control_id": "부록 1 확인 필요",
+      "basis": "SDPN 동적 할당: TS<θ2 ∧ q(u)=1",
+      "in_appendix6": false
+    },
+    {
+      "code": "R-THR",
+      "stage": "반입",
+      "action": "BLOCK",
+      "meaning": "외부 응답에서 위협 행위 탐지(지시 주입·악성 명령·자격 증명 요구·외부 전송 유도)",
+      "control_id": "부록 1 확인 필요",
+      "basis": "반입 내용 검사, 같은 단말 신뢰도에 반영",
+      "in_appendix6": false
     }
   ],
   "retired": [

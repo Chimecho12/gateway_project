@@ -91,6 +91,31 @@ function Progress({ answer, busy }: { answer: Answer | null; busy: boolean }) {
   );
 }
 
+const SDPN_LABEL: Record<string, string> = {
+  ALLOW_EXT: "허용(외부 AI)",
+  ALLOW_INT: "허용(내부 AI)",
+  RESTRICT_INT: "Restrict(내부 AI 로 전환)",
+  BLOCK: "차단",
+  HOLD: "보류",
+  QUARANTINE: "격리",
+};
+const LEVEL_TONE: Record<string, string> = { high: "ok", mid: "warn", low: "bad" };
+
+function SdpnLine({ s, routed }: { s: NonNullable<Answer["sdpn"]>; routed: string | null }) {
+  return (
+    <p className="tu-label-line" data-testid="sdpn">
+      <span className={`badge tone-${LEVEL_TONE[s.level ?? ""] ?? "warn"}`}>SDPN {SDPN_LABEL[s.decision] ?? s.decision}</span>{" "}
+      {s.reason_ko}
+      <span className="muted small">
+        {" "}
+        · 단말 신뢰도 {s.trust !== null ? s.trust.toFixed(2) : "-"}
+        {routed ? ` · 처리 목적지 ${routed}` : ""}
+        {s.code ? ` · ${s.code}` : ""}
+      </span>
+    </p>
+  );
+}
+
 function ResultCard({ a }: { a: Answer }) {
   return (
     <section className="card tu-result" data-testid="result" data-action={a.action} aria-label="판정 결과">
@@ -110,6 +135,7 @@ function ResultCard({ a }: { a: Answer }) {
         ) : null}
       </div>
       {a.experimental ? <ExperimentBanner reasons={["이 질문은 실험 정책(경로 비교 실험)으로 나갔다"]} /> : null}
+      {a.sdpn ? <SdpnLine s={a.sdpn} routed={a.routed_dest ?? null} /> : null}
       {a.explain.length ? (
         <ul className="tu-codes" aria-label="판정 코드와 설명">
           {a.explain.map((e) => (
