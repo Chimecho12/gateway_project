@@ -70,10 +70,7 @@ fn default_one() -> f64 {
 }
 
 fn termui_html() -> String {
-    TERMUI_TEMPLATE
-        .replace("%%ENGINE_TAG%%", "TEST MODE")
-        .replace("%%SYSTEM_META%%", "SYSTEM · TEST MODE")
-        .replace("%%SYSTEM_NOTE%%", "Docker 없이 내장 ML 모델(ml-logreg-l2-v1.0)과 SDPN 정책 엔진으로 즉시 시연할 수 있습니다.")
+    TERMUI_TEMPLATE.replace("%%ENGINE_TAG%%", "TEST MODE")
 }
 
 /// 단말이 질의에 붙인 첨부 한 건과 게이트웨이(테스트 모드)의 등급 판정.
@@ -2183,14 +2180,29 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
                 .map(|(a, item)| (a.name.clone(), item["text"].as_str().unwrap_or("").to_string()))
                 .collect();
             let link = answer_lab::link();
-            let names = (link.pick("ext-ai").name, link.pick("int-ai").name);
+            let tag = match req.get("external_model") {
+                None => None,
+                Some(v) if requested == "ext" && v == "gemma-3-270m-it" => Some("gemma3:270m"),
+                Some(v) if requested == "ext" && v == "gpt2" => Some("gpt2"),
+                _ => {
+                    write_json(&mut stream, 400, &json!({ "ok": false, "error": { "code": "bad_external_model", "message": "외부 AI 모델을 확인하세요." } }));
+                    return;
+                }
+            };
+            let ext = link.pick_tag("ext-ai", tag);
+            if tag.is_some() && ext.backend != "ollama" {
+                write_json(&mut stream, 400, &json!({ "ok": false, "error": { "code": "model_missing", "message": "선택한 모델을 사용할 수 없습니다. Ollama 설치 상태를 확인하세요." } }));
+                return;
+            }
+            let int = link.pick("int-ai");
+            let names = (ext.name.clone(), int.name.clone());
             let (res, job) = {
                 let mut st = state.lock().unwrap();
                 st.model_names = names;
                 st.decide(terminal, grade, requested, prompt, kind, &attachments)
             };
             let model_prompt = answer_lab::compose_prompt(prompt, &texts);
-            let out = job.route.filter(|_| job.reached).map(|r| link.generate(r, &model_prompt));
+            let out = job.route.filter(|_| job.reached).map(|r| link.generate(r, &model_prompt, if r == "ext-ai" { ext } else { int }));
             let res = state.lock().unwrap().finish(res, &job, out.as_ref(), prompt, &attachments, &model_prompt);
             write_json(&mut stream, 200, &res);
         }
@@ -2574,6 +2586,19 @@ mod tests {
         for bad in [r#"{"prompt":"a","attachments":[{"name":"C_x.txt","text":"\ud83d"}]}"#, "[1]", "{"] {
             let (code, v) = http(&st, &post("/test/submit", bad));
             assert_eq!((code, v["error"]["code"].as_str()), (400, Some("bad_json")), "{bad}");
+        }
+
+        // 테스트용 모의 응답으로 명시적인 모델 선택을 대체하지 않는다.
+        let before = st.lock().unwrap().decisions.len();
+        for (fields, expected) in [
+            (json!({"external_model": "gpt2"}), "model_missing"),
+            (json!({"external_model": "gemma-3-270m-it"}), "model_missing"),
+            (json!({"external_model": "gpt2", "requested": "int"}), "bad_external_model"),
+            (json!({"external_model": "other"}), "bad_external_model"),
+        ] {
+            let (status, body) = http(&st, &post("/test/submit", &fields.to_string()));
+            assert_eq!((status, body["error"]["code"].as_str()), (400, Some(expected)));
+            assert_eq!(st.lock().unwrap().decisions.len(), before);
         }
 
         // 첨부 11건은 400, 요청이 기록되지 않는다

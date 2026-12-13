@@ -31,7 +31,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     id: "rrn",
-    label: "주민등록번호 형태 포함",
+    label: "주민등록번호 형식 예시",
     text: "민원인 850615-2345678 건 회신 문안을 작성해 주세요.",
     docs: [],
     declare: "O",

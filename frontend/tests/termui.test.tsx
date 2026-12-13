@@ -1,5 +1,7 @@
 // 업무 단말 화면: 모델 응답을 HTML 로 해석하지 않고, 판정 위치·코드 설명·반입 라벨을 보이며, 토큰이 없거나 만료면 안내하고,
 // 로그인하지 않았으면 로그인 칸을 보이고 보내기를 막고, 예시 버튼은 입력창만 채운다(보내지 않는다). 템플릿은 정해진 칸 값만.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App, LOGIN_MESSAGE, TOKEN_MESSAGE, progressSteps } from "../termui/src/App";
@@ -117,6 +119,9 @@ function mockTerm(
       } else if (path === "/api/logout" && init?.method === "POST") {
         current = { ...current, session: { state: "none", account: null, expires_at: null, experimenter: false } };
         body = { session: current.session };
+      } else if (path === "/api/document" && init?.method === "POST") {
+        const { doc_id } = JSON.parse(String(init.body));
+        body = { ...info.documents.find((d) => d.doc_id === doc_id), text: HOSTILE };
       } else if (path === "/api/ask" && init?.method === "POST") {
         const sent = JSON.parse(String(init.body)) as Record<string, unknown>;
         posted.push({ body: sent, credentials: init.credentials });
@@ -159,8 +164,8 @@ describe("업무 단말 화면", () => {
     expect(posted[0]?.body).toEqual({ text: "Summarize the training program.", docs: [], declare: "O", model: "ext-ai", transport: "ohttp" });
     expect(posted[0]?.credentials).toBe("same-origin"); // 세션 쿠키만 같은 출처로
     const label = screen.getByTestId("response-label");
-    expect(label.textContent).toContain("요청 등급 상속(하향 금지)");
-    expect(label.textContent).toContain("세션 하한 S");
+    expect(label.textContent).toContain("요청 등급 유지 · 하향 불가");
+    expect(label.textContent).toContain("세션 최저 등급 S");
     // 지난 질의 목록(이 탭에서만)
     expect(screen.getByRole("region", { name: "지난 질의(이 탭에서만)" }).textContent).toContain("Summarize the training program.");
   });
@@ -239,14 +244,14 @@ describe("업무 단말 화면", () => {
   it("로그인 실패 문구를 그대로 보이고 비밀번호 칸을 비운다", async () => {
     mockTerm({ ...INFO, session: { state: "none", account: null, expires_at: null, experimenter: false } }, () => ({ body: PASS }), () => ({
       status: 401,
-      body: { error: { code: "login_failed", message: "계정 또는 비밀번호가 맞지 않는다" } },
+      body: { error: { code: "login_failed", message: "계정 또는 비밀번호를 확인하세요." } },
     }));
     render(<App />);
     const form = await screen.findByTestId("login");
     const pw = within(form).getByLabelText("비밀번호") as HTMLInputElement;
     fireEvent.change(pw, { target: { value: "wrong" } });
     fireEvent.click(within(form).getByRole("button", { name: "로그인" }));
-    expect(await within(form).findByText(/계정 또는 비밀번호가 맞지 않는다/)).toBeTruthy();
+    expect(await within(form).findByText(/계정 또는 비밀번호를 확인하세요/)).toBeTruthy();
     expect(pw.value).toBe("");
   });
 
@@ -256,7 +261,7 @@ describe("업무 단말 화면", () => {
     await screen.findByText("대외비 시험 문서(합성)");
     fireEvent.change(screen.getByLabelText("템플릿"), { target: { value: "TPL-SUMMARY-01" } });
     fireEvent.change(screen.getByLabelText("질문"), { target: { value: "일정 위주로" } });
-    expect(screen.getByText("이 템플릿은 자료를 하나 이상 고른다")).toBeTruthy();
+    expect(screen.getByText("이 템플릿을 쓰려면 자료를 한 개 이상 첨부하세요.")).toBeTruthy();
     expect((screen.getByRole("button", { name: "보내기" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("checkbox", { name: /D-1001/ }));
     fireEvent.change(screen.getByLabelText("언어"), { target: { value: "영어로" } });
@@ -265,7 +270,7 @@ describe("업무 단말 화면", () => {
     expect(posted[0]?.body).toMatchObject({ template: "TPL-SUMMARY-01", slots: { length: "3문장", lang: "영어로" }, docs: ["D-1001"] });
   });
 
-  it("예시 버튼은 입력창(과 자료·등급 선언)만 채우고 보내지 않는다", async () => {
+  it("예시 버튼은 입력창(과 자료·신고 등급)만 채우고 보내지 않는다", async () => {
     const posted = mockTerm(INFO, () => ({ body: PASS }));
     render(<App />);
     await screen.findByText("대외비 시험 문서(합성)");
@@ -308,6 +313,11 @@ describe("업무 단말 화면", () => {
 });
 
 describe("분할 시연 업무 단말", () => {
+  // Use the same reader the native webview injects. Keep the login form and unsent drafts out of this contract.
+  const selection = readFileSync(resolve(import.meta.dirname, "../../desktop/sdpn-console/src-tauri/src/vm_selection.js"), "utf8");
+  const selected = new Function("document", "location", "return (\n" + selection + "\n)")(
+    document, { href: "http://127.0.0.1:8090/?panel=1" },
+  );
   beforeEach(() => {
     const url = window.location.href;
     window.history.replaceState(null, "", "?panel=1");
@@ -322,8 +332,8 @@ describe("분할 시연 업무 단말", () => {
     fireEvent.click(screen.getByRole("button", { name: "정상 질문(한국어)" }));
     const text = box.value;
     expect(text).toBe(EXAMPLES.find((ex) => ex.id === "ko")?.text);
-    fireEvent.change(screen.getByLabelText("등급 선언"), { target: { value: "S" } });
-    fireEvent.change(screen.getByLabelText("목적지"), { target: { value: "int-ai" } });
+    fireEvent.change(screen.getByLabelText("신고 등급"), { target: { value: "S" } });
+    fireEvent.change(screen.getByLabelText("요청 목적지"), { target: { value: "int-ai" } });
     fireEvent.click(screen.getByRole("button", { name: "첨부" }));
     fireEvent.click(screen.getByRole("checkbox", { name: /D-1001/ }));
     fireEvent.keyDown(box, { key: "Enter", isComposing: true });
@@ -340,6 +350,53 @@ describe("분할 시연 업무 단말", () => {
     });
     expect(box.value).toBe("");
     expect(screen.getByRole("region", { name: /지난 질의/ }).textContent).toContain(text);
+    fireEvent.change(box, { target: { value: "전송 전 초안" } });
+    expect(selected(false)).toBe("0123456789ab");
+    expect(selected(true)).toEqual({ id: "0123456789ab", action: "PASS", docs: ["D-1001"], question: text, answer: HOSTILE });
+  });
+
+  it("본문을 안전하게 열고 첨부한 뒤 이력에서 다시 열어도 질문은 한 번만 전송한다", async () => {
+    const posted = mockTerm(INFO, () => ({ body: PASS }));
+    render(<App />);
+    await screen.findByTestId("session");
+    fireEvent.click(screen.getByRole("button", { name: "등록 자료 보기" }));
+    const doc = INFO.documents[0]!;
+    fireEvent.click(screen.getByRole("button", { name: doc.title + " 보기" }));
+    const dialog = await screen.findByRole("dialog");
+    await within(dialog).findByText(HOSTILE);
+    expect(dialog.querySelector("img,script")).toBeNull();
+    expect(posted).toHaveLength(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "질문에 첨부" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "선택 완료" }));
+    fireEvent.change(screen.getByLabelText("질문"), { target: { value: "요약" } });
+    fireEvent.click(screen.getByRole("button", { name: "전송" }));
+    await screen.findByTestId("answer");
+    expect(posted[0]!.body.docs).toEqual([doc.doc_id]);
+    expect(JSON.stringify(posted[0])).not.toContain(HOSTILE);
+    fireEvent.click(document.querySelector<HTMLButtonElement>(".tu-request .tu-open")!);
+    fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(posted).toHaveLength(1);
+  });
+
+  it.each(["gpt2", "gemma-3-270m-it"])("외부 AI 모델 %s 지정은 내부 경로에 전파하지 않는다", async (id) => {
+    const posted = mockTerm({ ...INFO, external_models: ["gemma-3-270m-it", "gpt2"] }, () => ({ body: { ...PASS, model_id: id } }));
+    render(<App />);
+    await screen.findByTestId("session");
+    fireEvent.change(screen.getByLabelText("모델"), { target: { value: id } });
+    const submit = () => {
+      fireEvent.change(screen.getByLabelText("질문"), { target: { value: "자료 안내" } });
+      fireEvent.click(screen.getByRole("button", { name: "전송" }));
+    };
+    submit();
+    expect((await screen.findByTestId("answer-model")).textContent).toContain(id);
+    expect(posted[0]!.body.external_model).toBe(id);
+    fireEvent.change(screen.getByLabelText("요청 목적지"), { target: { value: "int-ai" } });
+    expect(screen.queryByLabelText("모델")).toBeNull();
+    submit();
+    await waitFor(() => expect(posted).toHaveLength(2));
+    expect(posted[1]!.body).not.toHaveProperty("external_model");
   });
 
   it("서버 상한인 4건을 고른 뒤 하나를 교체하면 최종 선택한 4건만 전송한다", async () => {
@@ -373,6 +430,7 @@ describe("분할 시연 업무 단말", () => {
     render(<App />);
     const form = await screen.findByTestId("login");
     expect((screen.getByRole("button", { name: "전송" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(selected(true)).toBeNull();
     const signIn = async (f: HTMLElement) => {
       fireEvent.change(within(f).getByLabelText("비밀번호"), { target: { value: "synthetic-pw" } });
       fireEvent.click(within(f).getByRole("button", { name: "로그인" }));
@@ -383,6 +441,7 @@ describe("분할 시연 업무 단말", () => {
     fireEvent.click(screen.getByRole("button", { name: "전송" }));
     expect((await screen.findByTestId("result")).getAttribute("data-action")).toBe("BLOCK");
     expect(posted[0]?.body.docs).toEqual(["D-3001"]);
+    expect(selected(true)).toMatchObject({ action: "BLOCK", docs: ["D-3001"], answer: null });
     fireEvent.change(screen.getByLabelText("질문"), { target: { value: "전송 전 초안" } });
     fireEvent.click(screen.getByRole("button", { name: "로그아웃" }));
     await signIn(await screen.findByTestId("login"));

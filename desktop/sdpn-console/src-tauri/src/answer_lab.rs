@@ -301,11 +301,15 @@ impl ModelLink {
     }
 
     pub fn pick(&self, route: &str) -> ModelPick {
+        self.pick_tag(route, None)
+    }
+
+    pub fn pick_tag(&self, route: &str, tag: Option<&str>) -> ModelPick {
         let (models, reachable) = self.tags();
-        let want = if route == "int-ai" { &self.want_int } else { &self.want_ext };
+        let want = if route == "int-ai" { self.want_int.as_deref() } else { tag.or(self.want_ext.as_deref()) };
         let name_of = |m: &Value| m["name"].as_str().unwrap_or("").to_string();
         let chosen = match want {
-            Some(w) => models.iter().find(|m| name_of(m) == *w || name_of(m) == format!("{w}:latest")),
+            Some(w) => models.iter().find(|m| name_of(m) == w || name_of(m) == format!("{w}:latest")),
             None => {
                 let prefs: &[&str] = if route == "int-ai" { &INT_PREFS } else { &EXT_PREFS };
                 prefs.iter().find_map(|p| models.iter().find(|m| name_of(m).to_lowercase().contains(p))).or(models.first())
@@ -338,8 +342,7 @@ impl ModelLink {
         ModelOut { pick: Self::mock_pick(route, reason), text: mock_answer(route, prompt), ms: 0.0, tokens_in: None, tokens_out: None, error: None }
     }
 
-    pub fn generate(&self, route: &str, prompt: &str) -> ModelOut {
-        let m = self.pick(route);
+    pub fn generate(&self, route: &str, prompt: &str, m: ModelPick) -> ModelOut {
         if m.backend != "ollama" {
             return Self::mock_generate(route, prompt, m.reason);
         }
@@ -776,7 +779,9 @@ mod tests {
             }
         });
         let link = ModelLink::new(Some(&format!("http://127.0.0.1:{port}")), None, None, false);
-        let out = link.generate("ext-ai", "질의");
+        let pick = link.pick_tag("ext-ai", Some("gemma3:270m"));
+        assert_eq!(link.pick_tag("ext-ai", Some("gpt2")).reason, Some("model_missing"));
+        let out = link.generate("ext-ai", "질의", pick);
         server.join().unwrap();
         assert_eq!((out.pick.name.as_str(), out.pick.backend, out.text.as_str()), ("gemma3:270m", "ollama", "진짜 답"));
         assert_eq!((out.pick.digest.as_str(), out.tokens_out), ("sha256:ab", Some(7)));
