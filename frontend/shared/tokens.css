@@ -3,18 +3,18 @@
   --font-sans: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
   --font-mono: "D2Coding", "Consolas", "Menlo", ui-monospace, monospace;
 
-  --c-bg: #f4f5f7;
+  --c-bg: #f7f9fc;
   --c-surface: #ffffff;
-  --c-surface-2: #f9fafb;
-  --c-border: #d6dae1;
-  --c-text: #1b2130;
-  --c-muted: #5a6475;
-  --c-accent: #2453c7;
-  --c-accent-bg: #e8eefc;
+  --c-surface-2: #f4f7fb;
+  --c-border: #e1e6ee;
+  --c-text: #192638;
+  --c-muted: #536478;
+  --c-accent: #2155c9;
+  --c-accent-bg: #edf3ff;
   --c-focus: #1a46b8;
 
-  --c-ok: #1d7347;
-  --c-ok-bg: #e2f3e9;
+  --c-ok: #0b7661;
+  --c-ok-bg: #e5f5ef;
   --c-warn: #8f5a00;
   --c-warn-bg: #fff2d1;
   --c-bad: #b3261e;
@@ -38,7 +38,7 @@
   --space-5: 20px;
   --space-6: 24px;
 
-  --radius: 6px;
+  --radius: 10px;
   --text-xs: 12px;
   --text-sm: 13px;
   --text-md: 14px;

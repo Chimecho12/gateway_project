@@ -34,7 +34,7 @@ window.createVmPanel = function createVmPanel(invoke, $) {
       } catch (error) {
         window.vmAnalysis?.setActive(false);
         last = undefined;
-        status.textContent = "단말을 표시하지 못했습니다. 새로고침하거나 별도 창을 열어 주세요.";
+        status.textContent = "업무 단말을 열 수 없습니다. 새로고침하거나 별도 창에서 열어 주세요.";
         console.warn("업무 단말 패널", error);
       }
     }
@@ -79,7 +79,7 @@ window.createVmPanel = function createVmPanel(invoke, $) {
       if (online && !available) reload = true;
       online = available;
       $("vmReload").disabled = !online || !input;
-      if (!online) status.textContent = "업무 단말 연결을 기다리고 있습니다. 연결 상태에서 단말을 확인해 주세요.";
+      if (!online) status.textContent = "단말 연결을 기다리고 있습니다. ‘연결 상태’ 탭을 확인해 주세요.";
       return sync();
     },
   };

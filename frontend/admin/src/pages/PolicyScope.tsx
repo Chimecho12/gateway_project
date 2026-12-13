@@ -52,7 +52,7 @@ export function ScopeStatus() {
                         판정 {s.usage.records}건 중 {s.usage.with_defaults}건
                       </span>
                     ) : (
-                      <span className="muted">core 판정 기록 색인에 닿지 않아 건수 없음</span>
+                      <span className="muted">판정 기록을 조회할 수 없어 건수를 표시하지 못했습니다.</span>
                     ),
                   ],
                 ]}
@@ -91,7 +91,7 @@ export function PolicyVersionsCard() {
         <Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />
       </div>
       <p className="small">
-        control 이 적재한 판마다 서명 묶음과 그때 범위표를 보존한다. 판정 기록의 정책 판·범위표 판으로 그 당시 기준을 다시 찾을 수 있다(GOV-POL-02).
+        판정 당시 적용한 정책과 검사 범위표를 버전별로 확인할 수 있습니다.
       </p>
       <Loadable state={state}>
         {(v) => (

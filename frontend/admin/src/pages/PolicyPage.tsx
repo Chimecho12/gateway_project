@@ -29,11 +29,11 @@ export function ProvenanceLine({ p }: { p: Provenance | null | undefined }): Rea
 
 function LoaderStatus({ p }: { p: PolicyView }) {
   const l = p.loader;
-  if (!l?.last_rejection) return <span className="badge tone-ok">정상 적재(거부 없음)</span>;
+  if (!l?.last_rejection) return <span className="badge tone-ok">최근 정책 적용 거부 기록이 없습니다.</span>;
   const r = l.last_rejection;
   return (
     <ErrorBanner
-      message={`정책 묶음 거부(Rejected, ${fmtTime(r.at)}): ${r.kind === "rollback" ? "더 낮은 발행 번호(롤백)" : "서명·형식 검증 실패"}${r.issue !== null ? ` · 발행 번호 ${r.issue}` : ""}${r.draft_id ? ` · 초안 ${r.draft_id}` : ""}. 이전 판(${l.policy_version}, 발행 번호 ${l.issue})을 그대로 쓴다. 누적 거부 ${l.rejected}건`}
+      message={`정책 적용 거부(${fmtTime(r.at)}): ${r.kind === "rollback" ? "더 낮은 발행 번호(롤백)" : "서명·형식 검증 실패"}${r.issue !== null ? ` · 발행 번호 ${r.issue}` : ""}${r.draft_id ? ` · 초안 ${r.draft_id}` : ""}. 기존 정책(${l.policy_version}, 발행 번호 ${l.issue})을 유지합니다. 누적 거부 ${l.rejected}건`}
     />
   );
 }
@@ -72,7 +72,7 @@ export function PolicyPage() {
                         <span className="mono">{p.approval.approver_ref}</span> · {fmtTime(p.approval.approved_at)} · {p.approval.key_id ?? "-"}
                       </span>
                     ) : (
-                      "기준 판(프로비저닝, 승인서 없음)"
+                      "초기 배포 정책 · 별도 승인서 없음"
                     ),
                   ],
                   ["전송 방식", p.transport.mode],
@@ -166,7 +166,7 @@ export function PolicyPage() {
       <PolicyDrafts onChanged={state.reload} />
       <PolicyVersionsCard />
       <ScopeStatus />
-      <LaterBanner what="범위표 기본값 칸을 기관이 채우는 기입 화면과 역할별 허용 템플릿·목적지 편집 화면은 뒤에 한다. 지금은 초안 편집기(JSON)로 바꾸고 2인 승인을 거친다." />
+      <LaterBanner what="범위표 기본값과 역할별 템플릿, 목적지는 JSON 초안에서 변경할 수 있습니다. 다른 관리자의 승인이 필요합니다." />
     </>
   );
 }

@@ -31,12 +31,12 @@ const STATE_TONE: Record<TerminalState, string> = { allowed: "ok", unknown: "bad
 export const REASON_LABEL: Record<string, string> = {
   ok: "정상 보고",
   no_report: "보고 없음",
-  heartbeat_timeout: "heartbeat 시한 초과",
-  rules_mismatch: "방화벽 규칙이 적용할 프로필과 다름",
+  heartbeat_timeout: "단말의 정기 상태 보고가 지연되고 있습니다.",
+  rules_mismatch: "적용된 방화벽 규칙이 지정된 설정과 다릅니다.",
   self_check: "에이전트 자체 점검 실패",
-  cert_mismatch: "다른 인증서의 보고",
+  cert_mismatch: "상태 보고에 사용한 인증서가 등록된 인증서와 다릅니다.",
   registry_error: "등록부 읽기 오류",
-  policy_isolated: "서명 단말 정책으로 격리",
+  policy_isolated: "서명된 단말 정책에 따라 격리했습니다.",
   policy_revoked: "서명 단말 정책으로 인증서 폐기",
 };
 
@@ -127,7 +127,7 @@ export function TerminalsPage() {
   return (
     <>
       <PageHead
-        title="단말"
+        title="단말 관리"
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       {message ? (
@@ -179,10 +179,9 @@ export function TerminalsPage() {
               <div className="card" data-testid="terminal-suggestions">
                 <h2>격리 제안</h2>
                 <p className="small">
-                  최근 {Math.round(advisor.window_seconds / 60)}분 동안 {advisor.codes.join("·")} 판정이 {advisor.threshold}건 이상인 단말(시작값, 단말 정책
-                  advisor 칸에서 바꾼다). 제안은 자동으로 격리하지 않고 초안만 만든다.
+                  최근 {Math.round(advisor.window_seconds / 60)}분 동안 {advisor.codes.join("·")} 판정이 {advisor.threshold}건 이상인 단말입니다. 격리 초안을 작성해도 즉시 적용되지는 않습니다.
                 </p>
-                {v.suggestions_error ? <ErrorBanner message="core 판정 색인을 읽지 못해 제안을 만들지 못했다" /> : null}
+                {v.suggestions_error ? <ErrorBanner message="판정 기록을 불러올 수 없어 격리 대상을 제안하지 못했습니다." /> : null}
                 <DataTable<TerminalSuggestion>
                   rows={v.suggestions ?? []}
                   rowKey={(s) => s.terminal_ref}
@@ -252,9 +251,8 @@ export function TerminalsPage() {
                     단말 <span className="mono">{shortRef(row.terminal_ref)}</span> 고정 동작 초안
                   </h2>
                   <p className="small">
-                    초안은 작성자와 다른 관리자가 승인해야 하고(GOV-POL-01), 관리 PC 도구가 승인서를 확인한 뒤에만 단말 정책을 서명·배포한다. 격리하면 그 단말은
-                    에이전트 수신(관리 보고)만 남고 core 요청은 B-DEV 로 막힌다.
-                    {row.pending_draft ? ` 이 단말에는 승인 대기 초안 ${row.pending_draft} 가 있다.` : ""}
+                    다른 관리자가 승인한 뒤 관리 PC에서 서명하고 배포해야 적용됩니다. 격리된 단말은 상태 보고만 가능하며 게이트웨이 요청이 차단됩니다.
+                    {row.pending_draft ? ` 승인 대기 중인 초안 ${row.pending_draft}` : ""}
                   </p>
                   <div className="row">
                     <label className="field">

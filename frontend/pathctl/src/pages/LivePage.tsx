@@ -1,5 +1,5 @@
 // 실시간 관제(시연). 1초마다 pathmon 의 증분 조회(/v1/pathmon/live?since&epoch)로 바뀐 요청만 받아 맨 위에 강조한다.
-// 가장 최근 요청은 단계 줄에서 지난 단계와 멈춘 단계(내용 판정·확인서·송신·반입 판정 등)를 색으로 보이고,
+// 가장 최근 요청은 단계 줄에서 앞서 거친 단계와 멈춘 단계(내용 판정·확인서·송신·반입 판정 등)를 색으로 보이고,
 // 판정 코드와 한국어 설명, OHTTP 여부, 목적지 상태(정상·정지와 정지 사유), 최근 1분 요청·차단 수를 크게 보인다.
 // 원문은 없다(pathmon 이 원문을 받지 않는다). 자료가 끊기면 '연결 끊김'을 맨 위에 보인다.
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -79,7 +79,7 @@ export function useLive(interval = LIVE_INTERVAL, keep = LIVE_KEEP): LiveState {
   return state;
 }
 
-const BY_LABEL: Record<string, string> = { auto: "자동 정지(닫는 방향)", admin: "관리자" };
+const BY_LABEL: Record<string, string> = { auto: "시스템 자동 정지", admin: "관리자" };
 
 function outcomeOf(r: LiveRequest): { result: string; stoppedAt: string | null } {
   const stopped = stoppedRow(traceRows(r.steps));
@@ -116,10 +116,10 @@ function Latest({ r }: { r: LiveRequest }) {
       <p className="live-where">
         {stoppedAt ? (
           <>
-            멈춘 단계: <strong>{stoppedAt}</strong>({RESULT_LABEL[result] ?? result}). 지난 단계: {reached.filter((n) => n !== stoppedAt).join(" → ") || "없음"}
+            멈춘 단계: <strong>{stoppedAt}</strong>({RESULT_LABEL[result] ?? result}). 앞서 거친 단계: {reached.filter((n) => n !== stoppedAt).join(" → ") || "없음"}
           </>
         ) : (
-          <>지난 단계: {reached.join(" → ") || "아직 없음"}</>
+          <>앞서 거친 단계: {reached.join(" → ") || "아직 없음"}</>
         )}
       </p>
       <div className="live-flow">
@@ -135,7 +135,7 @@ function Latest({ r }: { r: LiveRequest }) {
           ))}
         </ul>
       ) : (
-        <p className="muted">판정 코드 없음(통과)</p>
+        <p className="muted">표시할 판정 코드가 없습니다.</p>
       )}
     </div>
   );
@@ -172,8 +172,7 @@ export function LivePage() {
         <div className="banner banner-error banner-down" role="alert" data-testid="live-down">
           <strong>연결 끊김</strong>
           <span>
-            관제 자료를 {ago !== null ? `${ago}초째` : "처음부터"} 받지 못하고 있다({describeError(live.error)}). 화면의 숫자는 마지막으로 받은 값이다. 관제 수신이 멈춘 것이며 판정
-            경로와는 무관하다.
+            {ago !== null ? `관제 자료가 ${ago}초 동안 갱신되지 않아 마지막 수신값을 표시합니다.` : "아직 관제 자료를 받지 못했습니다."} 판정 서비스 상태는 별도로 확인해 주세요. ({describeError(live.error)})
           </span>
         </div>
       ) : null}
@@ -209,7 +208,7 @@ export function LivePage() {
           </div>
         </div>
       </div>
-      {latest ? <Latest r={latest} /> : <div className="card muted">{v ? "pathmon 이 받은 요청이 아직 없다." : "불러오는 중…"}</div>}
+      {latest ? <Latest r={latest} /> : <div className="card muted">{v ? "수신한 요청이 없습니다." : "불러오는 중…"}</div>}
       <div className="card">
         <h2>최근 요청(새 요청이 맨 위)</h2>
         <DataTable

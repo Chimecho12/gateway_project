@@ -73,7 +73,7 @@ function SideBySide({ data }: { data: ObservationsView }) {
   const summary = (id: string): ReactNode => {
     const s = data.summary[id];
     if (!s) return <span className="muted">기록 없음</span>;
-    return `기록 ${s.records ?? 0} · 평문 보임 ${s.plaintext_visible ?? 0} · 기관 식별 필드 ${s.inst_fields_present ?? 0} · OHTTP ${s.path_ohttp ?? 0} · 평문 경로 ${s.path_plain ?? 0}`;
+    return `관측 ${s.records ?? 0}건 중 평문 노출 ${s.plaintext_visible ?? 0}건 · 기관 식별 필드 ${s.inst_fields_present ?? 0} · OHTTP ${s.path_ohttp ?? 0} · 평문 경로 ${s.path_plain ?? 0}`;
   };
   return (
     <div className="grid-2" data-testid="side-by-side">
@@ -94,7 +94,7 @@ function SideBySide({ data }: { data: ObservationsView }) {
             { key: "p", header: "경로", render: (r) => PATH_LABEL[r.path] ?? r.path },
             { key: "c", header: "Content-Type", render: (r) => <span className="mono small">{r.content_type ?? "-"}</span> },
             { key: "b", header: "바이트", render: (r) => r.bytes },
-            { key: "v", header: "평문 보임", render: (r) => <span className={`badge tone-${r.plaintext_visible ? "bad" : "ok"}`}>{r.plaintext_visible ? "보임" : "암호문"}</span> },
+            { key: "v", header: "평문 노출", render: (r) => <span className={`badge tone-${r.plaintext_visible ? "bad" : "ok"}`}>{r.plaintext_visible ? "보임" : "암호문"}</span> },
           ]}
         />
       </div>
@@ -139,7 +139,7 @@ function BytesCompare({ rows }: { rows: BytesRow[] }) {
       {rows.map((r) => (
         <div key={r.path} style={{ marginBottom: 8 }}>
           <div className="small">
-            <strong>{PATH_LABEL[r.path] ?? r.path}</strong> · {r.count}건 · 평균 {fmtBytes(r.mean)} (최소 {r.min} · 최대 {r.max}) · 평문 보임 {r.plaintext}건
+            <strong>{PATH_LABEL[r.path] ?? r.path}</strong> · {r.count}건 · 평균 {fmtBytes(r.mean)} (최소 {r.min} · 최대 {r.max}) · 평문 노출 {r.plaintext}건
           </div>
           <div className="bar">
             <div className="bar-track">
@@ -159,17 +159,17 @@ function O01Table({ paths }: { paths: O01Path[] }) {
       rowKey={(p) => p.path}
       columns={[
         { key: "p", header: "경로", render: (p) => p.label },
-        { key: "r", header: "릴레이", render: (p) => `${p.relay.records}건, 평문 보임 ${p.relay.plaintext_visible}건 · ${p.relay.content_types.join(", ") || "-"}` },
+        { key: "r", header: "릴레이", render: (p) => `${p.relay.records}건, 평문 노출 ${p.relay.plaintext_visible}건 · ${p.relay.content_types.join(", ") || "-"}` },
         { key: "n", header: "노드", render: (p) => `${p.node.records}건, 기관 식별 필드 있음 ${p.node.inst_fields_present}건` },
         { key: "e", header: "기대", render: (p) => <span className="small">{p.expect}</span> },
         { key: "o", header: "관측", render: (p) => <span className="small">{p.observed}</span> },
         {
           key: "v",
-          header: "판정(2판)",
+          header: "변경된 기준에 따른 판정(2판)",
           render: (p) => (
             <>
               <Judge v={p.verdict} />
-              {p.path === "ohttp" ? <div className="small muted">라이브 N=1 · 공용 키 ID 가림은 N≥2에서</div> : null}
+              {p.path === "ohttp" ? <div className="small muted">이번 실험에는 한 기관만 참여했습니다. 공용 키 ID로 기관을 구별하기 어려워지는지 확인하려면 두 곳 이상이 참여해야 합니다.</div> : null}
             </>
           ),
         },
@@ -197,7 +197,7 @@ function Cell({ r, name }: { r: WilsonResult | undefined; name: string }) {
     return (
       <div data-cell={name}>
         <strong>{name}</strong>
-        <div className="small muted">12/7 뒤</div>
+        <div className="small muted">표시할 실험 결과가 없습니다.</div>
       </div>
     );
   }
@@ -207,7 +207,7 @@ function Cell({ r, name }: { r: WilsonResult | undefined; name: string }) {
       <div className="small">{r.label}</div>
       <div className="stat">a = {r.accuracy.toFixed(2)}</div>
       <div className="small">
-        95% 신뢰구간 [{r.ci_low.toFixed(2)}, {r.ci_high.toFixed(2)}] · n = {r.n} · 우연 수준 1/N = {r.chance.toFixed(2)}
+        95% 신뢰구간 [{r.ci_low.toFixed(2)}, {r.ci_high.toFixed(2)}] · n = {r.n} · 무작위로 맞힐 확률(1/N) = {r.chance.toFixed(2)}
       </div>
       <div className="small muted">기대: {r.expect}</div>
       {r.inst_fields_seen_prev ? (
@@ -250,9 +250,9 @@ export function ObservationPage() {
   return (
     <>
       <ObservationBanner serverText={obs.data?.banner ?? exp.data?.banner ?? null} />
-      <PageHead title="시험 관측" right={<Refresh onClick={obs.reload} updatedAt={obs.updatedAt} loading={obs.loading} />} />
+      <PageHead title="실험 결과" right={<Refresh onClick={obs.reload} updatedAt={obs.updatedAt} loading={obs.loading} />} />
       {!token ? (
-        <p className="notice">시험 관측은 실험자 전용 자원이라 관리망 control 에서 연 화면에서 관리자 토큰으로만 본다.</p>
+        <p className="notice">시험 관측 자료를 보려면 관리망에서 관리자 토큰으로 인증하세요.</p>
       ) : (
         <>
           <Loadable state={obs}>
@@ -330,7 +330,7 @@ export function ObservationPage() {
               <p className="muted small">아직 없음</p>
             )}
           </div>
-          <LaterBanner what="AT02·AT03·LK01, AN02~AN05, 귀속 혼동 행렬은 발표 뒤에 채운다." />
+          <LaterBanner what="추가 실험과 기관별 분류 결과는 아직 제공하지 않습니다." />
         </>
       )}
     </>

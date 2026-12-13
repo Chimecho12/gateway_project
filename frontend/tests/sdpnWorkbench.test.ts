@@ -40,18 +40,25 @@ async function dashboard(query = "&workbench=1", initial: object = snapshot) {
 
 afterEach(() => document.body.replaceChildren());
 
-it("VM 분할 시연은 무결성·감사 아래 NetFlow·OIDC를 유지하며 선택 요청과 최신 요청을 구분한다", async () => {
+it("VM 분할 시연은 무결성과 감사, NetFlow, OIDC, 산정 근거를 전환하며 선택 요청과 최신 요청을 구분한다", async () => {
   const { get, visible, panes, push } = await dashboard();
   expect(visible(get(".wb-request"))).toBe(true);
-  expect(panes()).toEqual(["dockIntegrity", "dockNetflow", "dockGov"]);
+  expect(panes()).toEqual(["dockIntegrity"]);
+  for (const [dock, pane] of Object.entries({ netflow: "dockNetflow", gov: "dockGov", calc: "dockCalc", chart: "dockChart", trace: "dockTrace", integrity: "dockIntegrity" })) {
+    const button = get(`#dockTabs [data-dock=${dock}]`);
+    expect(visible(button)).toBe(true);
+    button.click();
+    expect(panes()).toEqual([pane]);
+    expect(button.getAttribute("aria-pressed")).toBe("true");
+  }
   expect(get("#intReqTag").textContent).toBe("VM-01");
   expect(get("#intSteps").querySelectorAll(".s-ok")).toHaveLength(6);
   expect(get("#dpState").textContent).toBe("켜짐");
-  expect(get("#dpSampled").textContent).toBe("1 · 0");
+  expect(get("#dpSampled").textContent).toBe("1건 · 0건");
   expect(visible(get("#dpAuditLink"))).toBe(true);
   const rows = [decision, { request: "VM-02", action: "BLOCK", integrity: null }];
   push({ ...snapshot, last_seq: 4, decisions: rows });
-  expect(get("#intLayers").textContent).toContain("보내지 않은 요청");
+  expect(get("#checkSummary").textContent).toBe("AI로 전송하지 않아 검사할 응답이 없습니다.");
   const picker = get("#wbRequest") as HTMLSelectElement;
   const select = (value: string) => {
     picker.value = value;
@@ -64,7 +71,7 @@ it("VM 분할 시연은 무결성·감사 아래 NetFlow·OIDC를 유지하며 �
   expect(get("#intSteps").childElementCount).toBe(6);
   select("");
   expect(get("#intReqTag").textContent).toBe("VM-03");
-  expect(panes()).toEqual(["dockIntegrity", "dockNetflow", "dockGov"]);
+  expect(panes()).toEqual(["dockIntegrity"]);
   push({ ...snapshot, last_seq: 0, decisions: [] });
   expect(get("#intSteps").childElementCount).toBe(0);
   expect(get("#intReqTag").textContent).toBe("—");
@@ -75,8 +82,8 @@ it("VM 분할 시연은 무결성·감사 아래 NetFlow·OIDC를 유지하며 �
 
 it("구버전 스냅샷은 무결성과 감사 필드 미지원을 알린다", async () => {
   const { get, visible } = await dashboard("&workbench=1", { decisions: [{ request: "old", action: "PASS" }] });
-  expect(get("#intLayers").textContent).toContain("미지원");
-  expect(get("#dpState").textContent).toContain("미지원");
+  expect(get("#checkSummary").textContent).toContain("무결성 관측 정보가 없습니다");
+  expect(get("#dpState").textContent).toContain("감사 정보 없음");
   expect(get("#dpSampled").textContent).toBe("—");
   expect(visible(get("#dpAuditLink"))).toBe(false);
 });
@@ -93,8 +100,10 @@ it("테스트 모드에서는 모의 결과를 구별하고 감사자 링크를 
 
 it("일반 관제는 요청 추적을 먼저 열고 기존 탭으로 전환한다", async () => {
   const { get, visible, panes } = await dashboard("");
-  expect(visible(get(".wb-request"))).toBe(false);
+  expect(visible(get("#calcToggle"))).toBe(false);
   expect(panes()).toEqual(["dockTrace"]);
   get("#dockTabs [data-dock=integrity]").click();
+  expect(visible(get(".wb-request"))).toBe(true);
+  expect(get("#wbRequest").textContent).toContain("VM-01");
   expect(panes()).toEqual(["dockIntegrity"]);
 });

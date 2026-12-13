@@ -473,7 +473,7 @@ pub const STEPS: &[StepDef] = &[
     StepDef { id: "E-5", group: "실험", title: "지시 주입 두 번 → B-RSK", expect: "B-RSK ×2 · TS 0.44 → 0.29", cmds: &[&["sdpn", "ask", "INJ", "term1"], &["sdpn", "ask", "INJ2", "term1"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "E-6", group: "실험", title: "θ2 미만 + 위험 확인 → 격리(S-QRN)", expect: "S-QRN 두 번(격리 집행 → 본문 보기 전 차단) · TS 0.30", cmds: &[&["sdpn", "ask", "O", "term1"], &["sdpn", "ask", "Q", "term1"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "E-7", group: "실험", title: "다른 단말(term2)은 영향 없음", expect: "term2 PASS · ALLOW_EXT · TS 1.00, 단말 두 줄", cmds: &[&["sdpn", "ask", "O", "term2"], &["sdpn", "status"]], finally: &[], gate: Gate::None, confirm: None },
-    StepDef { id: "E-8", group: "실험", title: "2인 해제 뒤 term1 다시 질문", expect: "관제 04 카드 A 요청 → B 승인(관측) 뒤 PASS · ALLOW_EXT", cmds: &[&["sdpn", "ask", "O", "term1"]], finally: &[], gate: Gate::NotQuarantined, confirm: None },
+    StepDef { id: "E-8", group: "실험", title: "2인 해제 뒤 term1 다시 질문", expect: "격리 관리에서 A가 요청하고 B가 승인한 뒤 외부 AI 전송 허용", cmds: &[&["sdpn", "ask", "O", "term1"]], finally: &[], gate: Gate::NotQuarantined, confirm: None },
     StepDef { id: "E-9", group: "선택", title: "외부 경로 이상(R01) → ext-ai 자동 정지", expect: "BLOCK(D-DRF)·ext-ai 정지 → 다음 O 질문 내부 처리", cmds: &[&["sdpn", "reset"], &["attack", "R01"], &["sdpn", "ask", "O", "term1"], &["attack", "off"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: Some("E-9 는 ext-ai 를 자동 정지시킵니다(재개는 control 재개 화면에서 2인 승인). 진행할까요?") },
     // 응답 무결성(실시간): 중계자·노드 쪽 변조를 전송·처리 증거 층이 잡는지. 단계마다 초기화로 시작하고 끝나면 훅을 끈다
     StepDef { id: "I-1", group: "무결성", title: "중계자 응답 캡슐 변조(C04) → 전송 층 차단", expect: "BLOCK · B-TRN, T-RES · 관측 무결성 실패(전송)", cmds: &[&["sdpn", "reset"], &["attack", "C04"], &["sdpn", "ask", "O", "term1"]], finally: &[&["attack", "off"]], gate: Gate::None, confirm: None },
@@ -490,8 +490,8 @@ pub const STEPS: &[StepDef] = &[
     StepDef { id: "R-1", group: "마무리", title: "서비스 끄기(VM 은 켜 둠)", expect: "attack off, down 종료 코드 0", cmds: &[&["attack", "off"], &["down"]], finally: &[], gate: Gate::None, confirm: Some("다섯 VM 의 서비스를 내립니다. 진행할까요?") },
     // 보조(큐시트 밖): 관리자 토큰 준비·클립보드(값은 찍지 않음)·상태 보기
     StepDef { id: "U-TOKEN", group: "보조", title: "관리자 토큰 준비(A·B 파일)", expect: "관리자 토큰 파일 두 개(값은 찍지 않음)", cmds: &[&["token"]], finally: &[], gate: Gate::None, confirm: None },
-    StepDef { id: "U-CLIP-A", group: "보조", title: "관리자 A 토큰 → 클립보드", expect: "관제 04 카드 A 칸에 Ctrl+V", cmds: &[&["clip", "A"]], finally: &[], gate: Gate::None, confirm: None },
-    StepDef { id: "U-CLIP-B", group: "보조", title: "관리자 B 토큰 → 클립보드", expect: "관제 04 카드 B 칸에 Ctrl+V", cmds: &[&["clip", "B"]], finally: &[], gate: Gate::None, confirm: None },
+    StepDef { id: "U-CLIP-A", group: "보조", title: "관리자 A 토큰 → 클립보드", expect: "격리 관리의 관리자 A 입력란에 붙여넣기", cmds: &[&["clip", "A"]], finally: &[], gate: Gate::None, confirm: None },
+    StepDef { id: "U-CLIP-B", group: "보조", title: "관리자 B 토큰 → 클립보드", expect: "격리 관리의 관리자 B 입력란에 붙여넣기", cmds: &[&["clip", "B"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "U-CLIP-CLEAR", group: "보조", title: "클립보드 비우기", expect: "클립보드를 비웠다", cmds: &[&["clip", "clear"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "U-ATTACK", group: "보조", title: "공격 훅 상태 보기", expect: "relay·node 모드 normal", cmds: &[&["attack", "status"]], finally: &[], gate: Gate::None, confirm: None },
     StepDef { id: "U-OFF", group: "보조", title: "공격 훅 모두 끄기", expect: "relay·relay_b·node normal", cmds: &[&["attack", "off"]], finally: &[], gate: Gate::None, confirm: None },
@@ -1383,8 +1383,8 @@ pub fn run_step_in(s: Arc<Session>, def: &'static StepDef, ps: PathBuf, path_env
     if def.gate == Gate::NotQuarantined {
         match s.quarantined_now() {
             Some(n) if n > 0 => {
-                s.record("app", "step.refused", json!({"step": def.id, "reason": "격리 중인 단말이 있다", "detail": "관제 04 카드에서 관리자 A '해제 요청' → 관리자 B '승인' 을 먼저 하세요. 해제 이벤트(approve_resume)가 관측되면 실행할 수 있습니다"}));
-                return Err(format!("격리된 단말이 {n}대 있습니다. 관제 04 카드에서 관리자 A 해제 요청 → 관리자 B 승인을 먼저 하세요(해제가 관측되면 실행 가능)"));
+                s.record("app", "step.refused", json!({"step": def.id, "reason": "격리 중인 단말이 있다", "detail": "격리 관리에서 관리자 A가 해제를 요청하고 관리자 B가 승인하세요. 해제가 확인되면 실행할 수 있습니다."}));
+                return Err(format!("격리된 단말이 {n}대 있습니다. 격리 관리에서 관리자 A가 해제를 요청하고 관리자 B가 승인한 뒤 다시 시도하세요."));
             }
             None => return Err("아직 gw 관측값이 없습니다. 관리망 연결을 확인하세요".into()),
             _ => {}

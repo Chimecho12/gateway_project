@@ -1,15 +1,15 @@
 /* CUSTODY N2SF Desktop Shell — Swiss Editorial Light (Mockup B) */
 :root {
   --bg: #ffffff;
-  --subtle: #f8fafc;
+  --subtle: #f7f9fc;
   --hover: #f1f5f9;
-  --ink: #0f172a;
-  --sub: #475569;
-  --muted: #64748b;
-  --line: #e2e8f0;
+  --ink: #192638;
+  --sub: #43546a;
+  --muted: #536478;
+  --line: #e1e6ee;
   --line-soft: #eef2f6;
-  --blue: #2563eb;
-  --green: #16a34a;
+  --blue: #2155c9;
+  --green: #0b7661;
   --amber: #d97706;
   --red: #dc2626;
   --mono: ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
@@ -26,7 +26,6 @@ body.maximized { border: 0; }
 @media (max-width: 1200px) {
   body.vm-mode .unified-bar { gap: 6px; padding-left: 10px; }
   body.vm-mode .brand { width: auto; }
-  body.vm-mode .mtab { padding: 0 7px; }
 }
 
 /* 일체형 스위스 라이트 커스텀 타이틀바 (44px) */
@@ -40,14 +39,24 @@ body.maximized { border: 0; }
 .brand { display: flex; align-items: center; gap: 8px; flex-shrink: 0; width: 176px; }
 .brand strong { font-size: 13px; font-weight: 800; letter-spacing: .04em; color: var(--ink); }
 
-.mode-tabs { display: flex; align-items: stretch; gap: 4px; flex-shrink: 0; }
-.mtab {
-  background: transparent; color: var(--sub); border: 0;
-  border-bottom: 2px solid transparent; margin-bottom: -1px;
-  padding: 0 11px; font-size: 12.5px; font-weight: 500; cursor: pointer; white-space: nowrap;
-}
-.mtab:hover:not(:disabled) { color: var(--ink); }
-.mtab.active { color: var(--ink); font-weight: 700; border-bottom-color: var(--blue); }
+.brand strong em { color: var(--blue); font-style: normal; }
+#pageName { align-self: center; padding-left: 16px; border-left: 1px solid var(--line); color: var(--sub); font-weight: 600; }
+.console-layout { display: flex; flex: 1; min-height: 0; }
+.console-body { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.mode-tabs { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 14px 10px; width: 180px; flex: none; border-right: 1px solid var(--line); overflow-y: auto; }
+.rail-group { color: var(--muted); padding: 9px 11px; font-size: 11px; }
+.mtab + .rail-group { margin-top: 10px; padding-top: 17px; border-top: 1px solid var(--line); }
+.mtab, #toggleRail { background: transparent; color: var(--sub); border: 0; border-radius: 8px; padding: 11px; font: inherit; font-weight: 550; cursor: pointer; white-space: nowrap; display: flex; gap: 10px; align-items: center; }
+.mtab svg, #toggleRail svg { flex: none; }
+.mtab:hover:not(:disabled), #toggleRail:hover { background: var(--subtle); color: var(--ink); }
+.mtab.active { color: var(--blue); font-weight: 700; background: #edf3ff; }
+#toggleRail { margin-top: auto; }
+.rail-folded .mode-tabs { width: 58px; padding: 12px 8px; }
+.rail-folded .mode-tabs button { justify-content: center; padding-inline: 0; }
+.rail-folded .mode-tabs button span, .rail-folded .rail-group:first-child { display: none; }
+.rail-folded #toggleRail svg { transform: rotate(180deg); }
+.rail-folded .mtab + .rail-group { font-size: 0; padding: 0; margin: 8px 4px; }
+:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 .mtab:disabled { opacity: .38; cursor: not-allowed; }
 
 .drag-spacer { flex: 1; min-width: 16px; }
@@ -64,7 +73,7 @@ body.maximized { border: 0; }
 .win-controls { display: flex; align-items: stretch; border-left: 1px solid var(--line-soft); flex-shrink: 0; }
 .win-btn {
   width: 44px; display: grid; place-items: center;
-  background: transparent; color: #475569; border: 0; cursor: pointer;
+  background: transparent; color: #43546a; border: 0; cursor: pointer;
   transition: background .12s ease, color .12s ease;
 }
 .win-btn:hover { background: var(--hover); color: var(--ink); }
@@ -77,7 +86,7 @@ body.maximized { border: 0; }
   border-bottom: 1px solid var(--line); flex-shrink: 0;
 }
 .banner-btns { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.banner.info { background: #f8fafc; color: var(--sub); }
+.banner.info { background: #f7f9fc; color: var(--sub); }
 .banner.ok { background: #f0fdf4; color: #166534; }
 .banner.warn { background: #fffbeb; color: #92400e; }
 .banner.bad { background: #fef2f2; color: #991b1b; }
@@ -86,8 +95,7 @@ body.maximized { border: 0; }
 .iframe-pane { overflow: hidden; display: flex; }
 .iframe-pane iframe { width: 100%; height: 100%; border: 0; background: var(--bg); }
 
-.split-pane { display: grid; grid-template-columns: 310px minmax(0, 1fr); gap: 1px; background: var(--line); overflow: hidden; }
-.vm-mode .split-pane { grid-template-columns: clamp(320px, 25vw, 390px) minmax(0, 1fr); }
+.split-pane { display: grid; grid-template-columns: clamp(330px, 29vw, 420px) minmax(0, 1fr); gap: 1px; background: var(--line); overflow: hidden; }
 #vmSplitPane { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 #vmPanelSlot { flex: 1; min-height: 0; display: grid; place-items: center; }
 #vmPanelStatus { padding: 18px; line-height: 1.65; font-size: 13px; word-break: keep-all; }
@@ -100,7 +108,7 @@ body.maximized { border: 0; }
 .split-head { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; background: var(--subtle); border-bottom: 1px solid var(--line); font-family: var(--mono); font-size: 11px; color: var(--sub); gap: 8px; }
 .split-left iframe, .split-right iframe { flex: 1; width: 100%; border: 0; background: #fff; }
 
-.left-switch { display: flex; gap: 2px; background: #e2e8f0; padding: 2px; border-radius: 6px; }
+.left-switch { display: flex; gap: 2px; background: #e1e6ee; padding: 2px; border-radius: 6px; }
 .sw-btn { background: transparent; color: var(--sub); border: 0; padding: 3px 9px; border-radius: 4px; font-size: 11px; font-weight: 600; cursor: pointer; }
 .sw-btn.active { background: #fff; color: var(--ink); box-shadow: 0 1px 2px rgba(15, 23, 42, .08); }
 
@@ -218,3 +226,31 @@ body.maximized { border: 0; }
 #vmSplitChecks .dot { display: none; }
 #vmSplitChecks .ok .state { color: var(--green, #047857); }
 #vmSplitChecks .bad .state { color: var(--red); }
+
+/* The native terminal follows #vmPanelSlot via ResizeObserver. Keep its parent in flow. */
+#viewEnv { background: var(--subtle); padding: 18px; }
+.env-split { gap: 14px; border-bottom: none; grid-template-columns: repeat(2,minmax(0,1fr)); }
+#viewEnv .flat-pane { background: white; border: 1px solid var(--line); border-radius: 12px; min-width: 0; overflow: hidden; }
+#viewEnv .log-pane { margin-top: 14px; }
+#viewEnv h2, .split-head { font-family: inherit; letter-spacing: normal; }
+.console-body .split-head { padding: 9px 13px; min-height: 44px; background: white; font-family: inherit; font-weight: 600; }
+.split-left, .split-right { min-width: 0; }
+.split-head .left-switch { background: none; padding: 0; gap: 10px; }
+.split-left .sw-btn, #vmSplitPane .sw-btn { color: var(--sub); border-bottom: 2px solid transparent; border-radius: 0; padding: 7px 2px; font-size: 13px; }
+.split-left .sw-btn.active { color: var(--blue); box-shadow: none; border-bottom-color: var(--blue); }
+.sc-steps li small { font: inherit; font-size: 12px; color: var(--muted); }
+.sc-steps li { background: white; padding: 12px; border-radius: 10px; }
+.btn { border-radius: 8px; }
+.bar-actions .btn.test-btn { background: #fff8e4; border-color: #f7d78a; color: #8f510b; }
+.bar-actions .btn.test-btn:hover { background: #ffefbc; }
+.banner.ok, .banner.info { color: var(--sub); background: var(--subtle); }
+.banner, .banner-btns { flex-wrap: wrap; }
+.banner { padding: 6px 14px; font-size: 12px; }
+@media (max-width: 1070px) {
+  .brand { width: auto; }
+  .unified-bar { gap: 8px; }
+  .env-split { grid-template-columns: minmax(0,1fr); }
+  #viewEnv { padding: 12px; }
+  .split-pane { grid-template-columns: 310px minmax(0,1fr); }
+}
+@media (max-width: 870px) { #pageName { display:none; } }

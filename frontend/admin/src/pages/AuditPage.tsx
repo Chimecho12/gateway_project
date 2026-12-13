@@ -1,4 +1,4 @@
-// 조작 기록(FR-LOG-08, GOV-PRV-02). control 이 추가 전용 HMAC 사슬에 남긴 관리 조작(정지·재개 요청·승인·거절, 정책 판 적재)과
+// 조작 기록(FR-LOG-08, GOV-PRV-02). control 이 추가 전용 HMAC 사슬에 남긴 관리 조작(정지·재개 요청·승인·거절, 정책 버전 적용)과
 // 조회(판정 기록 조회·열람, 요청 추적, 증적 내보내기, 이 화면 열람), 권한 없는 요청을 최근 것부터 보인다.
 // 행위자는 HMAC 참조값만 있다. 사슬 검증 결과를 함께 보인다. 이 화면을 여는 것도 기록에 남으므로 자동으로 다시 읽지 않는다.
 import { useState } from "react";
@@ -13,25 +13,25 @@ const KIND_LABEL: Record<string, string> = {
   suspend: "목적지 정지",
   request_resume: "재개 요청",
   approve: "재개 승인",
-  approve_rejected: "승인 거부(GOV-POL-01)",
+  approve_rejected: "승인 처리 거부",
   reject: "재개 거절",
-  policy_loaded: "정책 판 적재",
-  policy_rejected: "정책 묶음 거부(이전 판 유지)",
+  policy_loaded: "정책 버전 적용",
+  policy_rejected: "새 정책 적용 거부 · 기존 정책 유지",
   policy_draft: "정책 초안 작성",
   policy_draft_approve: "정책 초안 승인",
-  policy_draft_approve_rejected: "정책 초안 승인 거부(GOV-POL-01)",
+  policy_draft_approve_rejected: "정책 초안 승인 처리 거부",
   policy_draft_reject: "정책 초안 거절",
   verdict_query: "판정 기록 조회",
   verdict_read: "판정 기록 열람",
   trace_read: "요청 추적 열람",
   evidence_export: "증적 내보내기",
-  audit_view: "조작 기록 열람",
+  audit_view: "관리자 작업 기록 열람",
   terminal_view: "단말 상태 열람",
   terminal_draft: "단말 초안 작성",
   terminal_draft_approve: "단말 초안 승인",
-  terminal_draft_approve_rejected: "단말 초안 승인 거부(GOV-POL-01)",
+  terminal_draft_approve_rejected: "단말 초안 승인 처리 거부",
   terminal_draft_reject: "단말 초안 거절",
-  terminal_policy_loaded: "단말 정책 판 적재",
+  terminal_policy_loaded: "단말 정책 버전 적용",
   access_denied: "권한 없는 요청",
 };
 const SKIP = new Set(["trail_version", "seq", "ts", "kind", "kid", "prev", "mac", "actor_ref", "policy_version"]);
@@ -56,7 +56,7 @@ export function AuditPage() {
   return (
     <>
       <PageHead
-        title="조작 기록"
+        title="관리자 작업 기록"
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       <div className="card row">

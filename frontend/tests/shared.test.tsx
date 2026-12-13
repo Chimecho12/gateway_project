@@ -1,4 +1,4 @@
-// 공용 부품: 등급 표지, 판정 코드 배지(사전 생성물에서 의미·통제 ID), 배너(실험 정책·시험 관측·12/7 뒤), 흐름도.
+// 공용 부품: 등급 표지, 판정 코드 배지(사전 생성물에서 의미·통제 ID), 배너(실험 정책·시험 관측·준비 중), 흐름도.
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ExperimentBanner, LaterBanner, OBSERVATION_BANNER, ObservationBanner, experimentReasons } from "../shared/components/Banner";
@@ -75,13 +75,13 @@ describe("배너", () => {
     rerender(<ExperimentBanner reasons={experimentReasons({ transport_mode: "plain_allowed", experiments: { ohttp_only: true } })} />);
     expect(experimentReasons({ experiments: { ohttp_only: false, current_certificate: true } }).join(" ")).toContain("현행 확인서(O1)");
     const note = screen.getByRole("note", { name: "실험 정책 배너" });
-    expect(note.textContent).toContain("평문 허용");
+    expect(note.textContent).toContain("평문 전송을 허용");
     expect(note.textContent).toContain("경로 ②");
   });
 
-  it("12/7 뒤 배너", () => {
+  it("준비 중 배너", () => {
     render(<LaterBanner what="단말 화면" />);
-    expect(screen.getByText("12/7 뒤")).toBeTruthy();
+    expect(screen.getByText("준비 중")).toBeTruthy();
   });
 });
 
@@ -121,7 +121,7 @@ describe("모델 이름 표시", () => {
     expect(approvedModelsOf("p-2026-12-04-lab-1-gpt2")).toBe("GPT-2 124M");
     expect(approvedModelsOf("p-2026-12-04-lab-1-gemma3")).toBe("Gemma 3 270M-it");
     expect(approvedModelsOf("p-2026-12-04-lab-1-ohttp-only-gemma3")).toBe("Gemma 3 270M-it");
-    expect(approvedModelsOf("p-2026-12-04-lab-1-gpt2-gemma3")).toBe("GPT-2 124M·Gemma 3 270M-it(바꾸는 중)");
+    expect(approvedModelsOf("p-2026-12-04-lab-1-gpt2-gemma3")).toBe("GPT-2 124M · Gemma 3 270M-it");
     expect(approvedModelsOf("p-2026-12-04-lab-1")).toBe("모의 모델");
     expect(approvedModelsOf(null)).toBe("-");
   });

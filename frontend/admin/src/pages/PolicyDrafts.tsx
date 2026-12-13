@@ -12,7 +12,7 @@ import { useApi } from "../../../shared/useApi";
 
 export const DRAFT_STATUS: Record<PolicyDraft["status"], { tone: string; label: string }> = {
   pending: { tone: "warn", label: "승인 대기" },
-  approved: { tone: "info", label: "승인됨(서명 대기)" },
+  approved: { tone: "info", label: "승인 완료 · 관리 PC 서명 대기" },
   deployed: { tone: "ok", label: "배포됨" },
   superseded: { tone: "idle", label: "지난 판" },
   rejected: { tone: "idle", label: "거절" },
@@ -96,8 +96,7 @@ export function PolicyDrafts({ onChanged }: { onChanged?: () => void }) {
         <Refresh onClick={list.reload} updatedAt={list.updatedAt} loading={list.loading} />
       </div>
       <p className="small">
-        초안은 작성한 관리자와 다른 관리자가 승인해야 한다(GOV-POL-01). 승인하면 control 이 승인서(POL-APPROVE-01)를 서명하고, 관리 PC 도구가 그 승인서를
-        확인한 뒤에만 정책 서명 키로 묶음을 서명·배포한다. 서명 키는 이 화면과 컨테이너 어디에도 없다.
+        초안은 작성자와 다른 관리자가 승인해야 합니다. 관리 PC에서 승인서를 확인한 뒤 정책에 서명하고 배포합니다.
       </p>
       {message ? (
         message.ok ? (
@@ -144,7 +143,7 @@ export function PolicyDrafts({ onChanged }: { onChanged?: () => void }) {
           <DataTable
             caption={
               d.changes_total > d.changes.length
-                ? `차이 ${d.changes_total}건 중 앞 ${d.changes.length}건(상한을 넘어 승인할 수 없다. 초안을 나눠 낸다)`
+                ? `차이 ${d.changes_total}건 중 앞 ${d.changes.length}건만 표시합니다. 승인하려면 초안을 나누세요.`
                 : `차이 ${d.changes_total}건`
             }
             rows={d.changes}
@@ -198,8 +197,7 @@ export function PolicyDrafts({ onChanged }: { onChanged?: () => void }) {
       <details>
         <summary>새 초안 작성(JSON 편집기)</summary>
         <p className="small">
-          지금 적재된 판의 초안 틀에서 시작한다. 내용을 바꾸면 policy_version 도 바꾼다. 새 승인 노드·모델은 provenance.source(출처)만 적고 등록자·승인자는
-          비워 둔다(control 이 작성자·승인자 참조값과 초안 번호로 채운다, GOV-REF-01).
+          정책을 수정하면 policy_version도 변경하세요. 새 노드와 모델은 provenance.source에 출처만 입력하세요. 등록자와 승인자는 자동으로 기록됩니다.
         </p>
         <div className="row">
           <button type="button" className="btn" onClick={() => void loadTemplate()}>

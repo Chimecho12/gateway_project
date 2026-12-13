@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const LIVE_ORIGIN = "http://127.0.0.1:8087";
   const VM_ORIGIN = "http://192.168.60.10:8087";
-  const LIVE_TERM_URL = "http://127.0.0.1:8090/";
+  const LIVE_TERM_URL = "http://127.0.0.1:8090/?panel=1";
 
   const S = {
     report: null, running: null, auto: true, switched: false, upTried: false,
@@ -14,10 +14,10 @@
     view: "env", subtab: "live", consoleLoaded: false, splitLoaded: false,
     testMode: false, testBase: "", vm: false, checking: false,
   };
-  const ACTION_LABEL = { start_docker: "Docker Desktop 실행", setup: "환경 준비", up: "게이트웨이 구동", choose_repo: "폴더 입력" };
+  const ACTION_LABEL = { start_docker: "Docker Desktop 실행", setup: "환경 준비", up: "게이트웨이 시작", choose_repo: "폴더 입력" };
 
   function activeOrigin() { return S.vm ? VM_ORIGIN : S.testMode && S.testBase ? S.testBase : LIVE_ORIGIN; }
-  function activeDashUrl() { return `${activeOrigin()}/sdpn/?embedded=1${S.testMode ? "&testmode=1" : ""}`; }
+  function activeDashUrl() { return `${activeOrigin()}/sdpn/?embedded=1&shell=1${S.testMode ? "&testmode=1" : ""}`; }
   function activeTermUrl() { return S.testMode && S.testBase ? `${S.testBase}/termui/` : LIVE_TERM_URL; }
   function isReady() { return S.testMode || Boolean(S.report && S.report.stack_ready); }
   const vmPanel = window.createVmPanel(invoke, $);
@@ -45,12 +45,38 @@
     pre.scrollTop = pre.scrollHeight;
   }
 
+  const folded = { split: true };
+  function sizeRail() {
+    const fold = Boolean(folded[S.view]);
+    document.body.classList.toggle("rail-folded", fold);
+    const btn = $("toggleRail");
+    btn.title = fold ? "메뉴 펼치기" : "메뉴 접기";
+    btn.setAttribute("aria-label", btn.title);
+    btn.setAttribute("aria-expanded", String(!fold));
+  }
+  $("toggleRail").addEventListener("click", () => {
+    folded[S.view] = !folded[S.view];
+    sizeRail();
+  });
+
+  function syncDashboardTab() {
+    if (!S.consoleLoaded || S.view !== "console") return;
+    $("consoleFrame").contentWindow?.postMessage({ type: "n2sf-switch-tab", tab: S.subtab }, activeOrigin());
+  }
+  // On a slow connection the user may select another page before the frame can listen.
+  $("consoleFrame").addEventListener("load", syncDashboardTab);
+
   function switchView(view, subtab) {
     S.view = view;
+    sizeRail();
     if (subtab) S.subtab = subtab;
     document.querySelectorAll(".mtab").forEach((b) => {
       const match = b.dataset.view === view && (!b.dataset.subtab || b.dataset.subtab === S.subtab);
       b.classList.toggle("active", match);
+      if (match) {
+        b.setAttribute("aria-current", "page");
+        $("pageName").textContent = b.title;
+      } else b.removeAttribute("aria-current");
     });
     $("viewEnv").classList.toggle("hidden", view !== "env");
     $("viewConsole").classList.toggle("hidden", view !== "console");
@@ -68,9 +94,7 @@
       if (!S.consoleLoaded) {
         frame.src = `${activeDashUrl()}#${S.subtab}`;
         S.consoleLoaded = true;
-      } else if (frame.contentWindow) {
-        frame.contentWindow.postMessage({ type: "n2sf-switch-tab", tab: S.subtab }, activeOrigin());
-      }
+      } else syncDashboardTab();
     }
     if (view === "split" && !S.splitLoaded) {
       if (!S.vm) $("termFrame").src = activeTermUrl();
@@ -86,7 +110,7 @@
     ul.replaceChildren();
     for (const c of checks) {
       const li = el("li", c.ok ? "ok" : "bad");
-      li.append(el("span", "dot"), el("span", "label", c.label), el("span", "state", c.ok ? "정상" : "필요"));
+      li.append(el("span", "dot"), el("span", "label", c.label), el("span", "state", c.ok ? "정상" : "확인 필요"));
       li.append(el("span", "detail", c.detail || ""));
       if (!c.ok) {
         const fix = el("div", "fix", c.fix || "");
@@ -112,9 +136,9 @@
       renderList("stackList", stack);
       const envBad = env.filter((c) => !c.ok).length;
       $("envBadge").className = `status-tag ${envBad ? "bad" : "ok"}`;
-      $("envBadge").textContent = envBad ? `${envBad}개 필요` : "모두 정상";
+      $("envBadge").textContent = envBad ? `${envBad}개 항목 확인 필요` : "모두 정상";
       $("stackBadge").className = `status-tag ${S.testMode ? "warn" : r.stack_ready ? "ok" : "warn"}`;
-      $("stackBadge").textContent = S.testMode ? "테스트 모드" : r.stack_ready ? "구동 중" : "구동 안 됨";
+      $("stackBadge").textContent = S.testMode ? "테스트 모드" : r.stack_ready ? "실행 중" : "중지됨";
       if (r.repo && document.activeElement !== $("repoInput")) $("repoInput").value = r.repo;
     }
 
@@ -127,7 +151,7 @@
     const envTBtn = $("enterTestMode");
     if (envTBtn) {
       envTBtn.classList.toggle("active", S.testMode);
-      envTBtn.textContent = S.testMode ? "테스트 모드 종료 (실제 환경 복귀)" : "테스트 모드 시작 (Docker 없이 실행)";
+      envTBtn.textContent = S.testMode ? "테스트 모드 종료" : "테스트 모드 시작";
     }
     $("scSteps").classList.toggle("clickable", S.testMode);
 
@@ -141,7 +165,7 @@
         b.disabled = busy || S.testMode || !r || (t !== "setup" && !r.engine_ready) || (t === "down" && !r.stack_ready);
       }
     });
-    for (const id of ["tabLive", "tabGw", "tabEval", "tabSplit", "enterConsole", "enterSplit"]) {
+    for (const id of ["tabLive", "tabTerms", "tabGw", "tabEval", "tabHealth", "tabSplit", "enterConsole", "enterSplit"]) {
       const n = $(id);
       if (n) n.disabled = !ready;
     }
@@ -170,7 +194,7 @@
       S.consoleLoaded = false;
       S.splitLoaded = false;
       log(`[테스트 모드] 내장 루프백 엔진 시작 (${S.testBase}) — Docker·컨테이너 없이 ML·NetFlow·n2sf_guard·OIDC 시연 가능`);
-      banner(`테스트 모드 실행 중 (${S.testBase}) — Docker 없이 내장 ML·NetFlow·n2sf_guard·OIDC 엔진으로 동작합니다.`, "warn");
+      banner(`테스트 모드에서는 게이트웨이와 네트워크 동작을 모의합니다.`, "warn");
       render();
       switchView(targetView, targetSubtab);
     } catch (e) {
@@ -261,27 +285,27 @@
       return;
     }
     if (r.stack_ready) {
-      banner("게이트웨이가 정상 구동 중입니다.", "ok");
+      banner("게이트웨이가 연결되었습니다.", "ok");
       if (!S.switched && S.view !== "vm") { S.switched = true; switchView("console", "live"); }
       return;
     }
     const missing = r.checks.filter((c) => c.group === "env" && !c.ok && c.id !== "engine");
     if (missing.length) {
       banner(
-        `환경 구성이 부족합니다(${missing.map((c) => c.label).join(", ")}). Docker 없이 확인하려면 '테스트 모드'를 실행하세요.`,
+        `실행 환경을 확인해 주세요(${missing.map((c) => c.label).join(", ")}). Docker 없이 확인하려면 '테스트 모드'를 실행하세요.`,
         "bad",
         { showTestCta: true }
       );
       return;
     }
-    if (!S.auto) { banner("자동 구동을 멈췄습니다. 직접 구동하거나 '테스트 모드'로 바로 실행하세요.", "warn", { showTestCta: true }); return; }
+    if (!S.auto) { banner("자동 시작을 취소했습니다. 실행 환경에서 다시 시작할 수 있습니다.", "warn", { showTestCta: true }); return; }
     if (!r.engine_ready) {
       const dd = r.checks.find((c) => c.id === "engine");
       if (!S.dockerStarted && dd && dd.action === "start_docker") {
         countdown("환경이 갖춰져 있습니다. Docker Desktop 을 실행합니다", () => doAction("start_docker"));
       } else {
         const waited = S.dockerWaitSince ? Math.round((Date.now() - S.dockerWaitSince) / 1000) : 0;
-        banner(`Docker 엔진 기동 대기 중… ${waited}초`, "warn", { cancellable: true, showTestCta: true });
+        banner(`Docker 시작 대기 중 ${waited}초`, "warn", { cancellable: true, showTestCta: true });
         schedule(5000);
       }
       return;
@@ -289,7 +313,7 @@
     if (!S.upTried) {
       countdown("환경이 갖춰져 있습니다. 게이트웨이를 구동합니다(처음에는 5~10분)", () => { S.upTried = true; runTask("up", "자동"); });
     } else {
-      banner("게이트웨이 구동이 끝나지 않았습니다. 작업 기록을 확인하거나 '테스트 모드'로 시연하세요.", "bad", { showTestCta: true });
+      banner("게이트웨이를 시작하지 못했습니다. 작업 기록을 확인하거나 '테스트 모드'로 시연하세요.", "bad", { showTestCta: true });
     }
   }
 
@@ -302,7 +326,7 @@
         await invoke("run_test_scenario");
         S.running = "scenario";
         if (S.view === "env") switchView("console", "live");
-        banner("테스트 모드: 7단계 공격·방어 시연 시나리오 실행 중…", "warn");
+        banner("테스트 모드에서 시나리오를 실행하고 있습니다.", "warn");
         render();
       } catch (e) { banner(`시나리오 시작 못 함: ${e}`, "bad"); }
       return;
@@ -323,7 +347,7 @@
         await invoke("start_docker");
         S.dockerStarted = true; S.dockerWaitSince = Date.now();
         log("Docker Desktop 을 실행했습니다.");
-        banner("Docker 엔진 기동 대기 중…", "warn", { cancellable: true, showTestCta: true });
+        banner("Docker 시작 대기 중", "warn", { cancellable: true, showTestCta: true });
         schedule(5000);
       } catch (e) { banner(`Docker Desktop 실행 실패: ${e}`, "bad", { showTestCta: true }); }
     } else if (action === "choose_repo") { $("repoInput").focus(); $("repoInput").select(); }
@@ -335,17 +359,17 @@
     const { task, code, test_mode: isTm } = e.payload;
     S.running = null;
     log(`— ${task} 끝(종료 코드 ${code})`);
-    if (code !== 0) banner(`${task} 실패(종료 코드 ${code}). 작업 기록을 확인하세요.`, "bad", { showTestCta: true });
+    if (code !== 0) banner(`${({ up: "게이트웨이 시작", down: "게이트웨이 중지", setup: "환경 준비", scenario: "시나리오 실행" })[task] || task}에 실패했습니다. 작업 기록에서 원인을 확인하세요. (종료 코드 ${code})`, "bad", { showTestCta: true });
     else if (task === "down") {
       S.switched = false; S.consoleLoaded = false; S.splitLoaded = false; S.auto = false;
       $("consoleFrame").src = "about:blank";
       switchView("env");
-      banner("게이트웨이를 내렸습니다.", "warn", { showTestCta: true });
+      banner("게이트웨이를 중지했습니다.", "warn", { showTestCta: true });
     } else if (task === "scenario") {
       banner(
         isTm
-          ? "테스트 모드 7단계 시나리오 완료 — 하단 'n2sf_guard · OIDC 2인 승인' 탭에서 관리자 A 요청 → 관리자 B 승인을 시연하세요."
-          : "7단계 시연 시나리오 완료 — 하단 'n2sf_guard · OIDC 2인 승인' 탭에서 격리를 해제할 수 있습니다.",
+          ? "시나리오를 마쳤습니다. ‘격리 관리’에서 관리자 A가 해제를 요청하고 관리자 B가 승인하세요."
+          : "시나리오를 마쳤습니다. 격리 해제는 ‘격리 관리’에서 요청하세요.",
         "ok"
       );
       syncScenarioSteps();
@@ -444,7 +468,7 @@
     } catch (e) { banner(`폴더 저장 실패: ${e}`, "bad", { showTestCta: true }); }
   });
   document.querySelectorAll("[data-task]").forEach((b) => b.addEventListener("click", () => {
-    if (b.dataset.task === "down" && !window.confirm("게이트웨이 컨테이너를 모두 내릴까요?")) return;
+    if (b.dataset.task === "down" && !window.confirm("게이트웨이의 모든 컨테이너를 중지할까요?")) return;
     runTask(b.dataset.task, "버튼");
   }));
   $("vmTerminal").addEventListener("click", () => invoke("open_terminal_ui").catch((e) => banner(String(e), "bad")));
@@ -454,7 +478,7 @@
     clearTimeout(S.pollTimer);
     S.auto = false;
     try {
-      if (VM.running || VM.active) throw new Error("실행 단계와 녹화를 마친 다음 전환하세요.");
+      if (VM.running || VM.active) throw new Error("진행 중인 단계와 기록을 마친 뒤 전환하세요.");
       if (S.vm) await vmPanel.setSplit(false);
       await invoke("vm_mode", { enabled: !S.vm });
       rememberMode("local");
@@ -568,7 +592,7 @@
       const info = el("div");
       const head = el("div");
       head.append(el("b", "", st.id), el("span", "", st.title));
-      info.append(head, el("small", "", `기대: ${st.expect}`), el("code", "", st.cmds.map((c) => `n2sf ${c}`).join(" → ")));
+      info.append(head, el("small", "", `예상 결과 · ${st.expect}`), el("code", "", st.cmds.map((c) => `n2sf ${c}`).join(" → ")));
       const b = el("button", "btn small", VM.running === st.id ? "실행 중" : "실행");
       b.type = "button";
       b.disabled = !!VM.running || S.testMode;
@@ -583,7 +607,7 @@
   async function vmRun(st) {
     if (VM.running) return;
     if (st.confirm && !window.confirm(st.confirm)) return;
-    if (VM.probe && !VM.probe.ready && !window.confirm("환경 점검에 ‘준비 안 됨’ 항목이 있습니다. 그래도 실행할까요? (실패도 그대로 녹화됩니다)")) return;
+    if (VM.probe && !VM.probe.ready && !window.confirm("점검을 통과하지 못한 항목이 있습니다. 실패해도 결과가 기록됩니다. 계속할까요?")) return;
     try {
       if (!VM.active) VM.tracker.beginLive();
       await invoke("live_run_step", { id: st.id });
@@ -600,8 +624,8 @@
 
   function vmRenderRec() {
     $("vmRecBadge").className = `status-tag ${VM.active ? "bad" : ""}`;
-    $("vmRecBadge").textContent = VM.active ? "● 녹화 중" : "꺼짐";
-    $("vmRecToggle").textContent = VM.active ? "녹화 마치기" : "추적·녹화 시작";
+    $("vmRecBadge").textContent = VM.active ? "기록 중" : "꺼짐";
+    $("vmRecToggle").textContent = VM.active ? "기록 종료" : "기록 시작";
     $("vmRecToggle").className = `btn small ${VM.active ? "danger" : "primary"}`;
     const t = VM.tick;
     $("vmRecInfo").textContent = VM.active
@@ -614,14 +638,14 @@
     try {
       if (VM.active) {
         const r = await invoke("live_stop");
-        vmMsg(`녹화를 마쳤습니다: ${r.file} (${r.records}줄)`, "ok");
+        vmMsg(`기록을 저장했습니다 · ${r.file} (${r.records}줄)`, "ok");
       } else {
         VM.tracker.beginLive();
         await invoke("live_start", { label: $("vmLabel").value || "vm", probe: VM.probe });
         if (VM.tracker.mode() !== "live") VM.tracker.backToLive();
       }
     } catch (e) {
-      vmMsg(`녹화 ${VM.active ? "마치기" : "시작"} 실패: ${e}`, "bad");
+      vmMsg(`기록 ${VM.active ? "마치기" : "시작"} 실패: ${e}`, "bad");
     }
     $("vmRecToggle").disabled = false;
     vmLoadRecs();
@@ -632,11 +656,11 @@
     try { res = await invoke("rec_list"); } catch (e) { return; }
     const ul = $("vmRecs");
     ul.replaceChildren();
-    if (!res.items.length) { ul.append(el("li", "vm-mute", "녹화 없음")); return; }
+    if (!res.items.length) { ul.append(el("li", "vm-mute", "저장된 기록이 없습니다.")); return; }
     for (const it of res.items) {
       const li = el("li", it.active ? "active" : "");
       const dur = `${Math.floor(it.duration_ms / 60000)}분 ${Math.round((it.duration_ms % 60000) / 1000)}초`;
-      li.append(el("b", "", `${it.label || "(이름 없음)"}${it.active ? " · 녹화 중" : it.complete ? "" : " · 끝 표시 없음"}`), el("small", "", `${it.name} · ${dur} · 요청 ${it.requests} · 기록 ${it.records}줄`));
+      li.append(el("b", "", `${it.label || "(이름 없음)"}${it.active ? " · 기록 중" : it.complete ? "" : " · 종료 기록 없음"}`), el("small", "", `${it.name} · ${dur} · 요청 ${it.requests} · 기록 ${it.records}줄`));
       const row = el("div", "vm-row");
       const play = el("button", "btn xs", "재생");
       play.type = "button";
@@ -644,15 +668,15 @@
         try {
           const rec = await invoke("rec_load", { name: it.name });
           VM.tracker.loadRecording(rec.records || [], it.name);
-          vmMsg(`녹화 재생: ${it.name} (▶ 를 누르면 기록된 시각 그대로 재생)`, "info");
-        } catch (e) { vmMsg(`녹화를 열지 못함: ${e}`, "bad"); }
+          vmMsg(`기록 재생 · ${it.name} (재생 버튼을 누르면 기록을 시간순으로 볼 수 있습니다.)`, "info");
+        } catch (e) { vmMsg(`기록을 열 수 없습니다: ${e}`, "bad"); }
       });
       const exp = el("button", "btn xs", "HTML 내보내기");
       exp.type = "button";
       exp.addEventListener("click", async () => {
         try {
           const path = await invoke("rec_export", { name: it.name });
-          vmMsg(`혼자 열리는 재생 파일을 만들었습니다: ${path}`, "ok");
+          vmMsg(`기록과 재생기를 HTML 파일 하나로 저장했습니다.: ${path}`, "ok");
           invoke("rec_reveal", { name: path.split(/[\\/]/).pop() }).catch(() => {});
         } catch (e) { vmMsg(`내보내기 실패: ${e}`, "bad"); }
       });
@@ -677,7 +701,7 @@
     const { step, ok, cancelled } = e.payload;
     VM.running = null;
     vmRenderSteps();
-    vmMsg(`${step} ${cancelled ? "취소됨" : ok ? "끝(종료 코드 모두 0)" : "끝(실패 있음 · 녹화와 PC 도구 출력을 확인)"}`, ok ? "ok" : "warn");
+    vmMsg(`${step} ${cancelled ? "취소됨" : ok ? "완료" : "일부 실패 · 기록과 PC 작업 로그를 확인하세요."}`, ok ? "ok" : "warn");
     vmLoadRecs();
   });
   listen("live-session", (e) => { VM.active = !!e.payload.active; VM.file = e.payload.file || VM.file; vmRenderRec(); });
@@ -715,16 +739,18 @@
       $("switchVm").textContent = "PC 모드로 전환";
       $("vmSplitPane").hidden = false;
       vmPanel.setSplit(S.view === "split");
-      $("tabEnv").textContent = "VM 연결 상태";
+      $("tabEnv").querySelector("span").textContent = "실행 환경";
+      $("tabEnv").title = "실행 환경";
+      $("tabEnv").setAttribute("aria-label", "실행 환경");
       $("vmDashboard").hidden = false;
     }
     if (lastMode === "vm" && !S.vm) {
       S.auto = false;
       switchView("vm");
-      banner("실환경(5-VM) 모드로 열었습니다. 로컬 Docker 게이트웨이는 자동으로 켜지 않습니다.", "info");
+      banner("VM 추적을 시작합니다. PC의 Docker 서비스는 자동으로 시작되지 않습니다.", "info");
     }
     invoke("login_hint").then((p) => {
-      if (p) $("loginHint").textContent = `업무 단말 로그인: lab-user / 비밀번호: ${p} (N2SF_KC_PW_LAB_USER)`;
+      if (p) $("loginHint").textContent = `업무 단말 계정 정보는 ${p} 파일에서 확인하세요.`;
     }).catch(() => {});
     await refresh();
   }

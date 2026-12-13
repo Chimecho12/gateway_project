@@ -1,5 +1,5 @@
 // 화면은 원문 필드가 없는 응답만 그린다. 원문 칸이 있거나 JSON 이 아닌 응답은 그리지 않고 오류로 보인다.
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { App as AdminApp } from "../admin/src/App";
 import { ApiError, apiGet, findRawFields } from "../shared/api";
@@ -40,7 +40,11 @@ describe("원문 없는 응답만", () => {
     login();
     mockFetch();
     render(<AdminApp />);
+    expect((await screen.findAllByRole("button", { name: /^요청 .* 선택$/ })).length).toBe(FIXTURES.verdicts.records.length);
+    fireEvent.click(screen.getByRole("button", { name: "세부 항목 보기" }));
     const rows = await screen.findAllByRole("button", { name: /상세 보기/ });
+    expect(screen.getByRole("columnheader", { name: "통제 ID" })).toBeTruthy();
+    expect(screen.getByRole("columnheader", { name: "판정 코드" })).toBeTruthy();
     expect(rows.length).toBe(FIXTURES.verdicts.records.length);
     expect(document.body.textContent).toContain(FIXTURES.verdicts.records[0]?.policy_version ?? "없음");
   });

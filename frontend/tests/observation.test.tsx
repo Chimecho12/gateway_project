@@ -35,7 +35,7 @@ describe("시험 관측 탭", () => {
     screen.getByRole("button", { name: /토큰 없이 보기/ }).click();
     return screen.findByRole("note", { name: "시험 관측 배너" }).then((banner) => {
       expect(banner.textContent).toContain("실제 운영에서는 볼 수 없음");
-      expect(screen.getByText(/관리망 control 에서 연 화면/)).toBeTruthy();
+      expect(screen.getByText(/관리망에서 관리자 토큰으로 인증하세요/)).toBeTruthy();
     });
   });
 

@@ -34,7 +34,7 @@ export function v3Rows(r: VerdictRecord): [string, ReactNode][] {
       "반입 라벨",
       label ? (
         <span data-testid="detail-label">
-          <GradeMark grade={label.grade} /> 요청 등급 상속(하향 금지) · 세션 하한 {label.floor_before} → {label.floor_after}
+          <GradeMark grade={label.grade} /> 요청 등급 유지 · 세션 최저 등급 {label.floor_before} → {label.floor_after}
         </span>
       ) : (
         "전달하지 않음"
@@ -84,7 +84,7 @@ export function VerdictDetail({ requestRef }: { requestRef: string }) {
   return (
     <>
       <PageHead title="판정 기록 상세" lead={<a href={href("verdicts")}>판정 기록 목록으로</a>} />
-      {!valid ? <ErrorBanner message="요청 참조값은 64자리 16진수다." /> : null}
+      {!valid ? <ErrorBanner message="요청 참조값을 16진수 64자리로 입력해 주세요." /> : null}
       {valid ? (
         <Loadable state={state}>
           {(r) => {

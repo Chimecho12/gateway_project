@@ -22,24 +22,17 @@
         <path d="M12 2L4 5.6v5.7c0 5.1 3.4 9.8 8 11.2 4.6-1.4 8-6.1 8-11.2V5.6L12 2z" fill="#0f172a"/>
         <path d="M12 6.2L7.5 8.3v3.3c0 2.9 1.9 5.6 4.5 6.6V6.2z" fill="#ffffff"/>
       </svg>
-      <strong data-tauri-drag-region>CUSTODY N2SF</strong>
+      <strong data-tauri-drag-region>CUSTODY <em>N2SF</em></strong>
     </div>
 
-    <nav class="mode-tabs" aria-label="통합 워크스페이스">
-      <button class="mtab" data-view="console" data-subtab="live" id="tabLive" type="button" disabled>실시간 관제</button>
-      <button class="mtab" data-view="console" data-subtab="gateway" id="tabGw" type="button" disabled>게이트웨이 · 경로</button>
-      <button class="mtab" data-view="console" data-subtab="eval" id="tabEval" type="button" disabled>정량 평가</button>
-      <button class="mtab active" data-view="env" id="tabEnv" type="button">환경 · 구동</button>
-      <button class="mtab" data-view="split" id="tabSplit" type="button" disabled>분할 시연</button>
-      <button class="mtab" data-view="vm" id="tabVm" type="button" title="실제 5-VM(VirtualBox) 환경에서 시나리오를 실행하고 관측을 실시간 추적·녹화">실환경 추적 · 녹화</button>
-    </nav>
+    <span id="pageName" data-tauri-drag-region>실행 환경</span>
 
     <div class="drag-spacer" data-tauri-drag-region></div>
 
     <div class="bar-actions">
       <span class="status-inline" data-tauri-drag-region><i id="stackDot" class="sdot sdot-muted"></i><span id="stackPill">점검 중</span></span>
       <button id="toggleTestMode" class="btn test-btn small" type="button" title="Docker 없이 내장 ML·NetFlow·OIDC 엔진으로 테스트 모드 실행">테스트 모드</button>
-      <button class="btn primary small" data-task="scenario" type="button" title="7단계 라이브 시연 시나리오 실행">▶ 시연 시나리오</button>
+      <button class="btn primary small" data-task="scenario" type="button" title="7단계 라이브 시연 시나리오 실행">시나리오 실행</button>
       <button id="recheck" class="btn ghost small" type="button">다시 점검</button>
     </div>
 
@@ -56,6 +49,21 @@
     </div>
   </header>
 
+  <div class="console-layout">
+    <nav class="mode-tabs" id="deskRail" aria-label="주 메뉴">
+      <span class="rail-group">관제</span>
+      <button class="mtab" data-view="console" data-subtab="live" id="tabLive" type="button" title="실시간 관제" aria-label="실시간 관제" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"/></svg><span>실시간 관제</span></button>
+      <button class="mtab" data-view="console" data-subtab="terms" id="tabTerms" type="button" title="단말 신뢰도" aria-label="단말 신뢰도" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM12 18v3m-4 0h8"/></svg><span>단말 신뢰도</span></button>
+      <button class="mtab" data-view="console" data-subtab="gateway" id="tabGw" type="button" title="게이트웨이·경로" aria-label="게이트웨이·경로" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 16v-2a3 3 0 0 1 3-3h10a3 3 0 0 0 3-3V6M3 5h5v4H3zM16 15h5v4h-5zM8 7h3m2 10h3M4 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM20 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg><span>게이트웨이·경로</span></button>
+      <button class="mtab" data-view="console" data-subtab="eval" id="tabEval" type="button" title="성능 평가" aria-label="성능 평가" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 20v-6M11 20V4M18 20V9"/></svg><span>성능 평가</span></button>
+      <button class="mtab" data-view="console" data-subtab="env" id="tabHealth" type="button" title="시스템 상태" aria-label="시스템 상태" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 3h18v7H3zM3 14h18v7H3zM7 6.5h.2m-.2 11h.2"/></svg><span>시스템 상태</span></button>
+      <span class="rail-group">시연 및 설정</span>
+      <button class="mtab" data-view="split" id="tabSplit" type="button" title="분할 시연" aria-label="분할 시연" disabled><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M4 3h16a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM10 3v18M10 13h11"/></svg><span>분할 시연</span></button>
+      <button class="mtab active" data-view="env" id="tabEnv" type="button" title="실행 환경" aria-label="실행 환경"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h10m4 0h4M3 18h4m4 0h10M7 4h4v4H7zM13 10h4v4h-4zM7 16h4v4H7z"/></svg><span>실행 환경</span></button>
+      <button class="mtab" data-view="vm" id="tabVm" type="button" title="VM 추적·기록" aria-label="VM 추적·기록"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 6v5h5M3 11a9 9 0 1 1 2 7M12 7v5l4 2"/></svg><span>VM 추적·기록</span></button>
+      <button id="toggleRail" type="button" aria-label="메뉴 접기" title="메뉴 접기" aria-expanded="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.7" aria-hidden="true"><path d="M3 3h18v18H3zM9 3v18m7-12-3 3 3 3"/></svg><span>메뉴 접기</span></button>
+    </nav>
+    <main class="console-body">
   <section id="banner" class="banner info" role="status" aria-live="polite">
     <span id="bannerText">환경을 점검하는 중…</span>
     <div class="banner-btns">
@@ -69,7 +77,7 @@
   <div id="viewEnv" class="view-pane">
     <div class="env-split">
       <section class="flat-pane">
-        <div class="pane-head"><h2>설치 · 구성 점검</h2><span id="envBadge" class="status-tag">점검 중</span></div>
+        <div class="pane-head"><h2>설치 상태</h2><span id="envBadge" class="status-tag">점검 중</span></div>
         <ul id="envList" class="checks"></ul>
         <div class="repo">
           <label for="repoInput">게이트웨이 코드 폴더</label>
@@ -81,17 +89,17 @@
       </section>
 
       <section class="flat-pane">
-        <div class="pane-head"><h2>스택 구동 · 시연 제어</h2><span id="stackBadge" class="status-tag">점검 중</span></div>
+        <div class="pane-head"><h2>서비스 관리</h2><span id="stackBadge" class="status-tag">점검 중</span></div>
         <ul id="stackList" class="checks"></ul>
         <div class="actions">
-          <button class="btn primary" data-task="up" type="button">게이트웨이 구동</button>
-          <button class="btn test-btn" id="enterTestMode" type="button">테스트 모드 시작 (Docker 없이 실행)</button>
-          <button class="btn" data-task="scenario" type="button">▶ 시연 시나리오 실행</button>
+          <button class="btn primary" data-task="up" type="button">게이트웨이 시작</button>
+          <button class="btn test-btn" id="enterTestMode" type="button">테스트 모드 시작</button>
+          <button class="btn" data-task="scenario" type="button">시나리오 실행</button>
           <button class="btn" id="enterConsole" type="button">실시간 관제 열기</button>
           <button id="vmDashboard" class="btn" type="button" hidden>관제 별도 창 열기</button>
           <button class="btn" id="enterSplit" type="button">분할 시연 열기</button>
           <button class="btn" data-task="setup" type="button">환경 준비</button>
-          <button class="btn danger" data-task="down" type="button">게이트웨이 내리기</button>
+          <button class="btn danger" data-task="down" type="button">게이트웨이 중지</button>
         </div>
         <p id="loginHint" class="hint"></p>
       </section>
@@ -108,7 +116,7 @@
     <iframe id="consoleFrame" title="CUSTODY N2SF 통합 관제" src="about:blank"></iframe>
   </div>
 
-  <!-- VIEW 3: 시안 C 기반 3-Pane 라이브 시연 워크벤치 (좌: 단말·시나리오 러너 | 우상: 실시간 토폴로지 | 우하: ML 수식 + NetFlow/OIDC) -->
+  <!-- VIEW 3: 시안 C 기반 3-Pane 라이브 시연 워크벤치 (좌: 단말·시나리오 | 우상: 실시간 토폴로지 | 우하: ML 수식 + NetFlow/OIDC) -->
   <div id="viewSplit" class="view-pane split-pane hidden">
     <aside class="split-left">
       <section id="vmSplitPane" aria-label="VirtualBox 업무 단말" hidden>
@@ -117,11 +125,11 @@
             <button id="vmInputTab" class="sw-btn active" aria-pressed="true" type="button">업무 단말 입력</button>
             <button id="vmChecksTab" class="sw-btn" aria-pressed="false" type="button">연결 상태</button>
           </div>
-          <button id="vmTerminal" class="btn ghost xs" type="button" disabled>별도 창 ↗</button>
+          <button id="vmTerminal" class="btn ghost xs" type="button" disabled title="단말을 새 창에서 열기" aria-label="단말을 새 창에서 열기">새 창 ↗</button>
           <button id="vmReload" class="btn ghost xs" type="button" aria-label="업무 단말 새로고침" title="업무 단말 새로고침">↻</button>
         </div>
         <div id="vmPanelSlot">
-          <p id="vmPanelStatus" class="hint" role="status">업무 단말을 연결하고 있습니다.</p>
+          <p id="vmPanelStatus" class="hint" role="status">업무 단말에 연결하는 중입니다.</p>
         </div>
         <div class="scenario-pane" id="vmChecksPane" hidden>
           <ul id="vmSplitChecks" class="checks"></ul>
@@ -129,7 +137,7 @@
       </section>
       <div class="split-head">
         <div class="left-switch">
-          <button id="swScenario" class="sw-btn active" type="button">시나리오 러너</button>
+          <button id="swScenario" class="sw-btn active" type="button">시나리오</button>
           <button id="swTerm" class="sw-btn" type="button">업무 단말 입력</button>
         </div>
         <button id="reloadTerm" class="btn ghost xs" type="button" title="새로고침">↻</button>
@@ -138,22 +146,22 @@
       <!-- 좌측 모드 A: 실시간 연동 7단계 시나리오 체크리스트 (시안 C) -->
       <div id="leftScenarioPane" class="scenario-pane">
         <div class="sc-intro">
-          <b>라이브 공격·방어 시나리오</b>
+          <b>시연 순서</b>
         </div>
         <ol class="sc-steps" id="scSteps">
-          <li data-sc="ext"><span class="sc-dot"></span><div><b>1. O 등급 질의 → 외부 AI</b><small>OHTTP · 확인서 · 처리 증거 6/6 (모의)</small></div></li>
-          <li data-sc="sint"><span class="sc-dot"></span><div><b>2. S 등급 문서 → 내부 전환</b><small>D-2001 상한 초과 → int-ai (S-INT)</small></div></li>
-          <li data-sc="rthr"><span class="sc-dot"></span><div><b>3. 외부 응답 오염 → 위협 탐지</b><small>응답 위협 차단(R-THR) + ML 하향</small></div></li>
-          <li data-sc="rst"><span class="sc-dot"></span><div><b>4. TS &lt; θ1 → Restrict 하향</b><small>O 등급 외부 차단, 내부 전환 (S-RST)</small></div></li>
-          <li data-sc="brsk"><span class="sc-dot"></span><div><b>5. 프롬프트 주입 ×2 → B-RSK</b><small>결정적 차단 + TS &lt; θ2 도달</small></div></li>
-          <li data-sc="qrn"><span class="sc-dot"></span><div><b>6. S-QRN 격리 + n2sf_guard</b><small>core 차단 + nftables TP-ISO-1 잠금</small></div></li>
-          <li data-sc="rel"><span class="sc-dot"></span><div><b>7. OIDC 2인 승인 격리 해제</b><small>Admin A 요청 → Admin B 승인 복구</small></div></li>
-          <li data-sc="tres"><span class="sc-dot"></span><div><b>I-1. 응답 캡슐 변조 → 전송 층 차단</b><small>B-TRN · T-RES (모의)</small></div></li>
-          <li data-sc="evi"><span class="sc-dot"></span><div><b>I-2. 서명과 다른 응답 → 처리 증거 차단</b><small>D-EVI · 6단계 중 응답 해시 (모의)</small></div></li>
+          <li data-sc="ext"><span class="sc-dot"></span><div><b>O등급 질문을 외부 AI로 전송</b><small>확인서와 응답 서명을 검사합니다.</small></div></li>
+          <li data-sc="sint"><span class="sc-dot"></span><div><b>S등급 문서를 내부 AI로 전환</b><small>외부 AI에 보낼 수 없는 자료입니다.</small></div></li>
+          <li data-sc="rthr"><span class="sc-dot"></span><div><b>외부 응답에서 위험 탐지</b><small>전달을 차단하고 단말 신뢰도를 다시 계산합니다.</small></div></li>
+          <li data-sc="rst"><span class="sc-dot"></span><div><b>신뢰도 하락으로 외부 전송 제한</b><small>공개 자료도 내부 AI에서 처리합니다.</small></div></li>
+          <li data-sc="brsk"><span class="sc-dot"></span><div><b>프롬프트 주입 두 차례 차단</b><small>반복된 위반을 단말 신뢰도에 반영합니다.</small></div></li>
+          <li data-sc="qrn"><span class="sc-dot"></span><div><b>업무 단말 격리</b><small>게이트웨이와 단말 방화벽의 상태를 확인합니다.</small></div></li>
+          <li data-sc="rel"><span class="sc-dot"></span><div><b>관리자 두 명이 격리 해제</b><small>요청자와 승인자가 달라야 합니다.</small></div></li>
+          <li data-sc="tres"><span class="sc-dot"></span><div><b>변조된 응답 차단</b><small>전송 검사에서 차단하는 모의 사례입니다.</small></div></li>
+          <li data-sc="evi"><span class="sc-dot"></span><div><b>서명과 다른 응답 차단</b><small>처리 증거와 응답 해시를 대조하는 모의 사례입니다.</small></div></li>
         </ol>
         <div class="sc-footer">
-          <button class="btn primary" data-task="scenario" type="button" style="width:100%">▶ 7단계 시나리오 실행</button>
-          <button id="openTermDirect" class="btn" type="button" style="width:100%">업무 단말 직접 질의 전환</button>
+          <button class="btn primary" data-task="scenario" type="button" style="width:100%">7단계 시나리오 실행</button>
+          <button id="openTermDirect" class="btn" type="button" style="width:100%">업무 단말 열기</button>
         </div>
       </div>
 
@@ -162,45 +170,48 @@
     </aside>
 
     <div class="split-right">
-      <div class="split-head"><span>실시간 관제 · 토폴로지 / ML 계산 / NetFlow · OIDC / 응답 무결성 · 감사</span><span class="split-btns"><button id="openIntegrity" class="btn ghost xs" type="button" hidden>무결성 분석</button><button id="reloadSplitDash" class="btn ghost xs" type="button">새로고침</button></span></div>
-      <iframe id="splitDashFrame" title="실시간 SDPN 3-Pane 워크벤치" src="about:blank"></iframe>
+      <div class="split-head"><span>실시간 관제</span><span class="split-btns"><button id="openIntegrity" class="btn ghost xs" type="button" hidden>무결성 분석</button><button id="reloadSplitDash" class="btn ghost xs" type="button">새로고침</button></span></div>
+      <iframe id="splitDashFrame" title="요청 처리 경로 및 검증 결과" src="about:blank"></iframe>
     </div>
   </div>
 
-  <!-- VIEW 4: 실제 5-VM 환경 실시간 추적 · 녹화 · 재생 (관측 기반만, 연출 애니메이션 없음) -->
+  <!-- VIEW 4: 실제 5-VM 환경 실시간 실시간 기록 · 재생 (관측 기반만, 연출 애니메이션 없음) -->
   <div id="viewVm" class="view-pane vm-pane hidden">
     <aside class="vm-left">
       <section class="vm-sec">
-        <div class="vm-sec-h"><b>실제 5-VM 환경 점검</b><span id="vmReady" class="status-tag">점검 전</span></div>
+        <div class="vm-sec-h"><b>VM 연결 상태</b><span id="vmReady" class="status-tag">점검 전</span></div>
         <ul id="vmChecks" class="vm-checks"></ul>
         <div class="vm-row">
           <button id="vmProbe" class="btn small" type="button">환경 점검</button>
-          <button id="vmOpenDash" class="btn small" type="button" title="관리망 control 의 SDPN 관제 화면(04 카드: 2인 해제)">VM 관제 화면</button>
-          <button id="vmOpenDpAudit" class="btn small" type="button" title="control 관리 화면의 사후 감사(감사자 토큰)">사후 감사 화면</button>
+          <button id="vmOpenDash" class="btn small" type="button" title="격리 해제는 관제 화면의 격리 관리에서 요청하세요.">VM 관제 화면</button>
+          <button id="vmOpenDpAudit" class="btn small" type="button" title="사후 감사에는 감사자 인증이 필요합니다.">사후 감사 화면</button>
         </div>
       </section>
       <section class="vm-sec">
-        <div class="vm-sec-h"><b>추적 · 녹화</b><span id="vmRecBadge" class="status-tag">꺼짐</span></div>
+        <div class="vm-sec-h"><b>실시간 기록</b><span id="vmRecBadge" class="status-tag">꺼짐</span></div>
         <div class="vm-row">
-          <input id="vmLabel" type="text" value="E1-E10" spellcheck="false" maxlength="40" title="녹화 이름(파일 이름에는 영문·숫자·- 만 남는다)" />
-          <button id="vmRecToggle" class="btn primary small" type="button">추적·녹화 시작</button>
+          <input id="vmLabel" type="text" value="E1-E10" spellcheck="false" maxlength="40" title="기록 이름에 영문, 숫자, 붙임표를 쓸 수 있습니다." />
+          <button id="vmRecToggle" class="btn primary small" type="button">기록 시작</button>
         </div>
         <p id="vmRecInfo" class="hint"></p>
         <div class="vm-row">
-          <input id="vmNote" type="text" placeholder="운영자 메모(녹화에 시각과 함께 남김)" maxlength="300" />
-          <button id="vmNoteBtn" class="btn small" type="button">남기기</button>
+          <input id="vmNote" type="text" placeholder="메모를 입력하세요" maxlength="300" />
+          <button id="vmNoteBtn" class="btn small" type="button">메모 저장</button>
         </div>
       </section>
       <section class="vm-sec vm-sec-grow">
-        <div class="vm-sec-h"><b>실험 큐시트 · 실제 실행</b><button id="vmCancel" class="btn danger xs" type="button" hidden>실행 취소</button></div>
+        <div class="vm-sec-h"><b>VM 실험 단계</b><button id="vmCancel" class="btn danger xs" type="button" hidden>실행 취소</button></div>
         <div id="vmSteps" class="vm-steps"></div>
       </section>
       <section class="vm-sec">
-        <div class="vm-sec-h"><b>녹화 목록</b><span><button id="vmRecRefresh" class="btn ghost xs" type="button">새로고침</button><button id="vmRecDir" class="btn ghost xs" type="button">폴더 열기</button></span></div>
+        <div class="vm-sec-h"><b>기록 목록</b><span><button id="vmRecRefresh" class="btn ghost xs" type="button">새로고침</button><button id="vmRecDir" class="btn ghost xs" type="button">폴더 열기</button></span></div>
         <ul id="vmRecs" class="vm-recs"></ul>
       </section>
     </aside>
     <div id="trackerRoot" class="vm-main"></div>
+  </div>
+
+    </main>
   </div>
 
   <script src="tracker.js"></script>

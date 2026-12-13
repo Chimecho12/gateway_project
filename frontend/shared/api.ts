@@ -67,10 +67,10 @@ function errorFrom(status: number, data: unknown): ApiError {
     code = typeof e.code === "string" ? e.code : null;
     message = [code, typeof e.message === "string" ? e.message : null, typeof e.reason === "string" ? e.reason : null].filter(Boolean).join(": ");
   }
-  if (status === 401) return new ApiError("auth", status, message || "토큰이 없거나 만료됨", code);
+  if (status === 401) return new ApiError("auth", status, message || "인증 정보가 없거나 만료되었습니다.", code);
   if (status === 403) return new ApiError("forbidden", status, message || "권한 없음", code);
   if (status === 404) return new ApiError("not_found", status, message || "없음", code);
-  if (status === 502) return new ApiError("upstream", status, message || "중계 대상 응답 없음", code);
+  if (status === 502) return new ApiError("upstream", status, message || "연결된 서비스에서 응답하지 않습니다.", code);
   return new ApiError("http", status, message, code);
 }
 
@@ -125,7 +125,7 @@ export async function apiDownload(path: string): Promise<Download> {
   try {
     res = await fetch(path, { method: "GET", headers, credentials: "omit", cache: "no-store", redirect: "error" });
   } catch {
-    throw new ApiError("network", 0, "서버에 닿지 않음");
+    throw new ApiError("network", 0, "서버에 연결할 수 없습니다.");
   }
   if (!res.ok) {
     let data: unknown = null;
@@ -140,7 +140,7 @@ export async function apiDownload(path: string): Promise<Download> {
   }
   const disposition = res.headers.get("content-disposition") ?? "";
   const m = /^attachment; filename="(n2sf-evidence-[0-9TZ]+\.(?:json|csv))"$/.exec(disposition);
-  if (!m?.[1]) throw new ApiError("http", res.status, "내려받기 응답 형식이 아니다");
+  if (!m?.[1]) throw new ApiError("http", res.status, "응답에 내려받을 파일이 없습니다.");
   return { blob: await res.blob(), filename: m[1], sha256: res.headers.get("x-n2sf-export-sha256") };
 }
 
@@ -180,20 +180,20 @@ async function exchange<T>(path: string, opts: RequestOptions): Promise<Conditio
     });
   } catch (e) {
     if (e instanceof DOMException && e.name === "AbortError") throw e;
-    throw new ApiError("network", 0, "서버에 닿지 않음");
+    throw new ApiError("network", 0, "서버에 연결할 수 없습니다.");
   }
   if (res.status === 304 && opts.etag) {
     return { data: null, etag: res.headers.get("etag") ?? opts.etag, notModified: true };
   }
   const type = res.headers.get("content-type") ?? "";
   if (!type.toLowerCase().startsWith("application/json")) {
-    throw new ApiError(res.ok ? "not_json" : errorFrom(res.status, null).kind, res.status, "JSON 이 아닌 응답은 그리지 않는다");
+    throw new ApiError(res.ok ? "not_json" : errorFrom(res.status, null).kind, res.status, "응답이 JSON 형식이 아니어서 표시할 수 없습니다.");
   }
   let data: unknown;
   try {
     data = JSON.parse(await res.text());
   } catch {
-    throw new ApiError("not_json", res.status, "JSON 으로 읽을 수 없는 응답");
+    throw new ApiError("not_json", res.status, "서버의 JSON 응답을 읽을 수 없습니다.");
   }
   if (!res.ok) {
     const err = errorFrom(res.status, data);
@@ -202,7 +202,7 @@ async function exchange<T>(path: string, opts: RequestOptions): Promise<Conditio
   }
   const raw = findRawFields(data);
   if (raw.length) {
-    throw new ApiError("raw_fields", res.status, `원문 필드가 있는 응답은 그리지 않는다: ${raw.join(", ")}`);
+    throw new ApiError("raw_fields", res.status, "원문이 포함된 응답은 표시할 수 없습니다.");
   }
   return { data: data as T, etag: res.headers.get("etag"), notModified: false };
 }
@@ -220,19 +220,19 @@ export function describeError(e: unknown): string {
   if (!(e instanceof ApiError)) return "알 수 없는 오류";
   switch (e.kind) {
     case "auth":
-      return "토큰이 없거나 만료되었다. 관리자 토큰을 다시 넣는다.";
+      return "관리자 인증 정보가 없거나 만료되었습니다. 토큰을 다시 입력하세요.";
     case "forbidden":
-      return e.code === "GOV-POL-01" ? "작성자와 승인자가 같은 계정이다(GOV-POL-01). 다른 관리자 토큰으로 승인한다." : `권한 없음(${e.message})`;
+      return e.code === "GOV-POL-01" ? "작성자는 직접 승인할 수 없습니다. 다른 관리자가 승인해야 합니다." : `이 작업을 수행할 권한이 없습니다. (${e.message})`;
     case "not_found":
-      return "이 자료가 없다. 경로 관제 서버(pathmon)에서 연 화면이면 관리망 control 에서 연 화면에서만 보이는 자료다.";
+      return "자료를 찾을 수 없습니다. 관리자 전용 자료는 관리망에서 확인하세요.";
     case "upstream":
-      return "중계 대상(core 또는 pathmon)에서 응답을 받지 못했다. 관제 이벤트 수신이 멈춘 상태이며 판정 경로와는 무관하다.";
+      return "관제 데이터를 불러오지 못했습니다. 게이트웨이의 요청 처리 상태는 별도로 확인하세요.";
     case "raw_fields":
       return e.message;
     case "not_json":
       return e.message;
     case "network":
-      return "서버에 닿지 않는다.";
+      return "서버에 연결할 수 없습니다. 연결 상태를 확인하세요.";
     default:
       return e.message;
   }
