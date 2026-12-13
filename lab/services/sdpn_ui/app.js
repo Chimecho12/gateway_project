@@ -117,6 +117,11 @@
   function render() {
     const s = S.snap;
     if (!s) return;
+    const isTm = Boolean(s.test_mode || params.get("testmode") === "1");
+    $("testModeTag")?.classList.toggle("hidden", !isTm);
+    $("tmScenarioBtn")?.classList.toggle("hidden", !isTm);
+    $("tmTermLink")?.classList.toggle("hidden", !isTm);
+    if (isTm) $("sidebarMode").textContent = "TEST MODE";
     $("th1").textContent = fmt(s.theta_1);
     $("th2").textContent = fmt(s.theta_2);
     $("modelBadge").textContent = s.model_kind || "ml-logreg-l2-v1.0";
@@ -845,6 +850,13 @@
     toast(okA || okB ? "OIDC JWT 서명 및 n2sf-admin 역할 검증 완료" : "유효한 OIDC 관리자 JWT 가 없습니다.");
   });
   $("refreshHealthBtn").addEventListener("click", () => loadSystemHealth());
+  $("tmScenarioBtn")?.addEventListener("click", async () => {
+    try {
+      const r = await fetch("/test/scenario", { method: "POST" });
+      const data = await r.json().catch(() => ({}));
+      toast(r.ok ? "테스트 모드 7단계 시연 시나리오를 시작했습니다." : (data.message || "이미 실행 중입니다."));
+    } catch (err) { toast(`실행 오류: ${err.message}`); }
+  });
   $("export").addEventListener("click", () => {
     const blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), snapshot: S.snap, events: S.events }, null, 2)], { type: "application/json" });
     const a = document.createElement("a");
