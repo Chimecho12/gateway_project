@@ -1783,7 +1783,7 @@ mod tests {
         raw["control_url"] = json!(url);
         let cfg_file = out.join("n2sf.standin.config.json");
         std::fs::write(&cfg_file, raw.to_string()).unwrap();
-        std::env::set_var("N2SF_CONFIG", &cfg_file);
+        cfg.config_path = cfg_file;
 
         let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let seen2 = seen.clone();
