@@ -159,49 +159,45 @@
                 <g id="nodeTerminal" class="t-node" transform="translate(20,106)">
                   <rect id="fwShieldRect" x="-5" y="-5" width="154" height="82" rx="11" class="fw-halo"/>
                   <rect width="144" height="72" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">Terminal mTLS</text>
-                  <text id="svgTerminalId" x="12" y="40" class="n-sub">단말 대기</text>
+                  <text x="12" y="22" class="n-title">업무 단말</text>
+                  <text id="svgTerminalId" x="12" y="40" class="n-val">—</text>
                   <text id="svgFwTag" x="12" y="58" class="n-state n-em">n2sf_guard: base</text>
                 </g>
 
-                <!-- 노드 2: Core Pipeline -->
+                <!-- 노드 2: 게이트웨이 검사(core) -->
                 <g id="nodeCore" class="t-node" transform="translate(222,106)">
                   <rect width="144" height="72" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">Core Pipeline</text>
-                  <text id="svgCoreSub" x="12" y="40" class="n-sub">Auth · Posture · DLP</text>
-                  <text id="svgGradeBadge" x="12" y="58" class="n-state">등급 대기</text>
+                  <text x="12" y="30" class="n-title">게이트웨이 검사</text>
+                  <text id="svgGradeBadge" x="12" y="50" class="n-state">등급 대기</text>
                 </g>
 
-                <!-- 노드 3: SDPN ML -->
+                <!-- 노드 3: SDPN 신뢰도 모델 -->
                 <g id="nodeSdpn" class="t-node" transform="translate(418,106)">
                   <rect width="132" height="72" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">SDPN ML</text>
-                  <text id="svgTrustVal" x="12" y="40" class="n-sub">TS — · L2 LogReg</text>
+                  <text x="12" y="22" class="n-title">SDPN 신뢰도 모델</text>
+                  <text id="svgTrustVal" x="12" y="40" class="n-val">TS —</text>
                   <text id="svgRuleTag" x="12" y="58" class="n-state n-blue">추론 대기</text>
                 </g>
 
-                <!-- 노드 4: External AI (OHTTP) -->
+                <!-- 노드 4: 외부 AI 서비스(OHTTP) -->
                 <g id="nodeExt" class="t-node" transform="translate(614,24)">
                   <rect width="132" height="68" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">External AI</text>
-                  <text x="12" y="38" class="n-sub">OHTTP · Relay</text>
-                  <text id="svgExtState" x="12" y="56" class="n-state">IDLE</text>
+                  <text x="12" y="28" class="n-title">외부 AI 서비스</text>
+                  <text id="svgExtState" x="12" y="48" class="n-state">IDLE</text>
                 </g>
 
-                <!-- 노드 5: Internal AI -->
+                <!-- 노드 5: 사내 LLM -->
                 <g id="nodeInt" class="t-node" transform="translate(614,108)">
                   <rect width="132" height="68" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">Internal AI</text>
-                  <text x="12" y="38" class="n-sub">int-ai · S 상한</text>
-                  <text id="svgIntState" x="12" y="56" class="n-state">IDLE</text>
+                  <text x="12" y="28" class="n-title">사내 LLM</text>
+                  <text id="svgIntState" x="12" y="48" class="n-state">IDLE</text>
                 </g>
 
-                <!-- 노드 6: Quarantine / Block -->
+                <!-- 노드 6: 격리·차단 -->
                 <g id="nodeBlk" class="t-node" transform="translate(614,192)">
                   <rect width="132" height="68" rx="8" class="n-rect"/>
-                  <text x="12" y="22" class="n-title">Quarantine</text>
-                  <text x="12" y="38" class="n-sub">BLOCK · R-THR · S-QRN</text>
-                  <text id="svgBlkState" x="12" y="56" class="n-state">IDLE</text>
+                  <text x="12" y="28" class="n-title">격리·차단</text>
+                  <text id="svgBlkState" x="12" y="48" class="n-state">IDLE</text>
                 </g>
 
                 <!-- 실시간 패킷 애니메이션 레이어 -->
