@@ -117,6 +117,18 @@ foreach ($call in $calls) {
     assert r.returncode == 0, r.stdout + r.stderr
 
 
+def test_pc_tool_sdpn_reset_sends_an_admin_token_and_ask_binds_the_vm_terminal():
+    # control 의 /sdpn/api/gov 는 OIDC 관리자 JWT 를 검증한다(토큰 없이 보내면 401). term2 의 질문은 TERM-LAB-002 결속 토큰으로
+    text = PS1.read_text(encoding="utf-8-sig")
+    body = text[text.index("function Cmd-Sdpn"):text.index("function Cmd-Send")]
+    reset = body[body.index('"reset" {'):body.index('"ask" {')]
+    assert 'Get-Tokens "admin"' in reset and re.search(r'Invoke-Api "POST" "/sdpn/api/gov" \$t\.admin ', reset)
+    assert "$t = $null" in reset  # 토큰 값을 오래 들고 있지 않는다
+    ask = body[body.index('"ask" {'):]
+    assert '"--terminal-id", $TermIds[$vm]' in ask
+    assert re.search(r'\$TermIds = @\{ "term1" = "TERM-LAB-001"; "term2" = "TERM-LAB-002" \}', text)
+
+
 def test_pc_tool_ssh_without_input_does_not_inherit_the_console():
     # 실제 콘솔에서 push 의 ssh -t(설치) 뒤 입력 없는 ssh 가 콘솔 입력을 물려받아 끝나지 않았다. -n 으로 막는다.
     script = """
@@ -527,6 +539,15 @@ def test_tokens_come_from_pc_state_and_admin_tokens_are_never_printed(dist, tmp_
     assert all(0 < c["exp"] - time.time() <= 120 for c in (ca, cb))
     r = _tool("token", "--pc-state", str(pc), "--kinds", "user,admin-root")
     assert r.returncode != 0 and "알 수 없는 토큰 종류" in r.stderr
+    # term2(인증서 신원 TERM-LAB-002)에서 보내는 sdpn ask 는 그 단말에 결속된 토큰이어야 core 가 받는다(아니면 B-AUT)
+    default = dict(line.split("=", 1) for line in _tool("token-env", "--pc-state", str(pc), "--ttl", "60").stdout.splitlines())
+    assert _claims(default["N2SF_TOKEN"])["n2sf_tid"] == "TERM-LAB-001"
+    r = _tool("token-env", "--pc-state", str(pc), "--ttl", "60", "--terminal-id", "TERM-LAB-002")
+    bound = dict(line.split("=", 1) for line in r.stdout.splitlines())
+    assert r.returncode == 0 and set(bound) == {"N2SF_TOKEN", "N2SF_TOKEN_EXPERIMENTER"}
+    assert all(_claims(v)["n2sf_tid"] == "TERM-LAB-002" for v in bound.values())
+    r = _tool("token-env", "--pc-state", str(pc), "--terminal-id", "TERM-LAB-002;rm")
+    assert r.returncode != 0 and "단말 ID 형식" in r.stderr and "eyJ" not in r.stdout
 
 
 def _gw_control(dist: Path, pc: Path, tmp_path: Path, monkeypatch):

@@ -176,20 +176,14 @@
     }
   }
 
-  // ---- 스위스 라이트 토폴로지 패킷 애니메이션 --------------------------------------------
-  function pointOn(pathId, t) {
-    const p = $(pathId);
-    if (!p || !p.getTotalLength) return { x: 484, y: 142 };
-    return p.getPointAtLength(Math.max(0, Math.min(1, t)) * p.getTotalLength());
-  }
-
+  // ---- 스위스 라이트 토폴로지: 실측 경로 강조 ---------------------------------------------
   function setPath(id, colorClass, flowing = false) {
     const el = $(id);
     if (!el) return;
     el.classList.remove("act-blue", "act-green", "act-amber", "act-red", "flowing");
     const markerMap = { "act-blue": "url(#arrBlue)", "act-green": "url(#arrGreen)", "act-amber": "url(#arrAmber)", "act-red": "url(#arrRed)" };
     if (colorClass) el.classList.add(colorClass);
-    if (flowing) el.classList.add("flowing");
+    void flowing;  // 끝난 요청에 끝없이 흐르는 점선을 붙이지 않는다(진행 중처럼 보이는 연출 금지). 굵기·색으로만 실제 경로를 표시
     if (el.hasAttribute("marker-end")) el.setAttribute("marker-end", markerMap[colorClass] || "url(#arrGray)");
   }
 
@@ -255,109 +249,24 @@
     }
   }
 
-  function animateHop(orbEl, pathId, ms, token) {
-    return new Promise((resolve) => {
-      const t0 = performance.now();
-      function frame(now) {
-        if (S.animId !== token) { resolve(false); return; }
-        const u = Math.min(1, (now - t0) / ms);
-        const e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-        const pt = pointOn(pathId, e);
-        orbEl.setAttribute("transform", `translate(${pt.x.toFixed(1)},${pt.y.toFixed(1)})`);
-        if (u < 1) requestAnimationFrame(frame);
-        else resolve(true);
-      }
-      requestAnimationFrame(frame);
-    });
+  // 실측 결과 표시: 끝난 요청을 고정 시간 애니메이션으로 다시 연출하지 않는다. core 가 기록한 실제 경로·결정과
+  // 파이프라인이 perf_counter 로 잰 단계 시간만 보인다(움직임은 새 결정 행이 도착했을 때 한 번 바뀌는 강조뿐).
+  const STAGE_KO = { auth: "인증", posture: "단말", format: "형식", dlp: "DLP", certificate: "확인서", send: "송신", import: "반입", deliver: "전달", record: "기록" };
+
+  function measuredSummary(d) {
+    const stages = (d.stages || []).filter((s) => s.result !== "not_reached" && Number(s.latency_ms) > 0);
+    const top = stages.slice().sort((a, b) => Number(b.latency_ms) - Number(a.latency_ms)).slice(0, 2)
+      .map((s) => `${STAGE_KO[s.stage] || s.stage} ${fmt(s.latency_ms, 1)} ms`);
+    return `실측 · 총 ${fmt(d.latency_ms, 1)} ms${top.length ? ` (${top.join(" · ")})` : ""} · 목적지 ${d.route || "없음(차단)"}`;
   }
 
-  function triggerShockwave(cx, cy) {
-    const sw = $("shockwave");
-    sw.setAttribute("cx", cx); sw.setAttribute("cy", cy);
-    sw.classList.remove("hidden", "boom");
-    void sw.getBoundingClientRect();
-    sw.classList.add("boom");
-  }
-
-  async function playRuntimeAnimation(d) {
+  function playRuntimeAnimation(d) {
     if (!d) return;
-    const token = ++S.animId;
-    clearTopology();
-    const dec = decisionOf(d);
-    const blocked = d.action !== "PASS";
-    const threat = (d.codes || []).some((c) => ["R-THR", "D-EVI", "D-FNO", "D-DRF", "D-SWP", "D-RPL", "N-RPL", "N-DIG", "T-RES"].includes(c));
-    const orb = $("packetOrb");
-    const fwOrb = $("fwOrb");
-    const st = $("animStatus");
-
-    orb.className.baseVal = "p-orb";
-    orb.classList.remove("hidden");
-    $("packetLabel").textContent = `${d.grade || "?"} · ${(d.request || "").slice(0, 6)}`;
-
-    st.textContent = "1/4 · mTLS 인증 · 단말 상태 · DLP 검사";
-    $("nodeTerminal").classList.add("hi-blue");
-    setPath("pathTermCore", "act-blue", true);
-    if (!(await animateHop(orb, "pathTermCore", 480, token))) return;
-    $("nodeCore").classList.add("hi-blue");
-    setPath("pathNetflow", "act-blue", true);
-
-    st.textContent = `2/4 · SDPN ML 추론 (TS ${fmt(d.trust_before ?? d.trust_after)})`;
-    setPath("pathCoreSdpn", "act-blue", true);
-    if (!(await animateHop(orb, "pathCoreSdpn", 440, token))) return;
-    $("nodeSdpn").classList.add(dec === "RESTRICT_INT" ? "hi-amber" : blocked ? "hi-red" : "hi-blue");
-
-    if (d.route === "ext-ai" && !blocked) {
-      st.textContent = "3/4 · OHTTP 캡슐화 → 외부 AI(ext-ai)";
-      setPath("pathSdpnExt", "act-blue", true);
-      if (!(await animateHop(orb, "pathSdpnExt", 560, token))) return;
-      $("nodeExt").classList.add("hi-blue");
-      st.textContent = "4/4 · 반입 증거 대조 + R-THR 통과";
-      orb.classList.add("p-green");
-      setPath("pathExtReturn", "act-green", true);
-      if (!(await animateHop(orb, "pathExtReturn", 500, token))) return;
-    } else if (d.route === "ext-ai" && threat) {
-      st.textContent = "3/4 · 외부 AI 응답 수신";
-      setPath("pathSdpnExt", "act-blue", true);
-      if (!(await animateHop(orb, "pathSdpnExt", 480, token))) return;
-      $("nodeExt").classList.add("hi-red");
-      st.textContent = "4/4 · 외부 응답 위협(R-THR) 차단 + ML 신뢰도 하향";
-      orb.classList.add("p-red");
-      $("packetLabel").textContent = "R-THR!";
-      setPath("pathExtReturn", "act-red", true);
-      if (!(await animateHop(orb, "pathExtReturn", 500, token))) return;
-      triggerShockwave(550, 134);
-      setPath("pathSdpnBlk", "act-red", true);
-      $("nodeBlk").classList.add("hi-red");
-    } else if (d.route === "int-ai" && !blocked) {
-      const isRst = dec === "RESTRICT_INT";
-      st.textContent = isRst ? "3/4 · TS < θ1 → 외부 차단, 내부 AI(Restrict) 전환" : "3/4 · S 등급 → 내부 AI(int-ai) 배정";
-      orb.classList.add(isRst ? "p-amber" : "p-green");
-      setPath("pathSdpnInt", isRst ? "act-amber" : "act-green", true);
-      if (!(await animateHop(orb, "pathSdpnInt", 560, token))) return;
-      $("nodeInt").classList.add(isRst ? "hi-amber" : "hi-green");
-      st.textContent = "4/4 · 내부 AI 처리 완료";
-    } else {
-      st.textContent = dec === "QUARANTINE" ? "3/4 · TS < θ2 + q(u)=1 → S-QRN 격리" : `3/4 · 게이트웨이 차단 (${(d.codes || []).join(",")})`;
-      orb.classList.add("p-red");
-      setPath("pathSdpnBlk", "act-red", true);
-      if (!(await animateHop(orb, "pathSdpnBlk", 520, token))) return;
-      $("nodeBlk").classList.add("hi-red");
-      triggerShockwave(614, 226);
-      if (dec === "QUARANTINE") {
-        st.textContent = "4/4 · n2sf_guard 커널 방화벽(TP-ISO-1) 자동 격리";
-        fwOrb.classList.remove("hidden");
-        setPath("pathFwEnforce", "act-red", true);
-        if (!(await animateHop(fwOrb, "pathFwEnforce", 700, token))) return;
-        triggerShockwave(92, 142);
-      }
-    }
-
-    if (S.animId === token) {
-      orb.classList.add("hidden");
-      fwOrb.classList.add("hidden");
-      st.textContent = `완료 · ${fmt(d.latency_ms, 1)} ms`;
-      applyStaticTopology(d);
-    }
+    S.animId += 1;
+    $("packetOrb").classList.add("hidden");
+    $("fwOrb").classList.add("hidden");
+    applyStaticTopology(d);
+    $("animStatus").textContent = measuredSummary(d);
   }
 
   // ---- 선택 요청 상세 + Explainable ML 인스펙터 -----------------------------------------
@@ -831,7 +740,7 @@
   $("replayBtn").addEventListener("click", () => {
     const ds = (S.snap && S.snap.decisions) || [];
     const sel = ds.find((d) => d.request === S.selected) || ds[ds.length - 1];
-    if (!sel) { toast("재생할 요청이 아직 없습니다."); return; }
+    if (!sel) { toast("표시할 요청이 아직 없습니다."); return; }
     playRuntimeAnimation(sel);
   });
   $("suspendDest").addEventListener("click", () => gov("suspend_ext", "A"));

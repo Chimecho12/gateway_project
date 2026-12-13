@@ -18,7 +18,10 @@ PC 에 파이썬을 따로 깔지 않도록 서비스 이미지 컨테이너에�
   terminal-sign --pc-state P --draft-file F     control 의 승인된 단말 제어 초안(F)을 승인서 확인 뒤 서명 → P/terminal_policy_live/terminal_policy.json
                                                 (n2sf.ps1 terminal 이 gw 의 운영 중 단말 정책 폴더로 보낸다. FR-OPS-05)
   token   --pc-state P --kinds user,experimenter --ttl N   토큰 JSON({"user": ...})을 표준 출력으로(PowerShell 이 받아 화면에 찍지 않고 넘긴다)
-  token-env --pc-state P --ttl N                 회귀·한 요청용 사용자·실험자 토큰 'NAME=값' 두 줄(표준 출력, 화면에 찍지 않는다)
+  token-env --pc-state P --ttl N [--terminal-id TERM-LAB-002]
+                                                회귀·한 요청용 사용자·실험자 토큰 'NAME=값' 두 줄(표준 출력, 화면에 찍지 않는다).
+                                                사용자 토큰의 단말 결속(n2sf_tid)은 --terminal-id(기본 TERM-LAB-001). term2 는 단말
+                                                인증서 신원이 TERM-LAB-002 라 그 값으로 발급해야 core 가 받는다(아니면 B-AUT)
   admin-tokens --pc-state P --ttl N              관리자 A(작성자)·B(승인자) 토큰을 P/tokens/admin-{a,b}.txt 로(값은 출력하지 않음)
   regress-plan                                  22건 회귀 순서(scripts/suite.sh 와 같은 순서, JSON)
 
@@ -496,11 +499,11 @@ def regress_plan() -> dict:
     return {"steps": steps, "finally": final, "expect": 22}
 
 
-def _mint(pc: Path, kind: str, ttl: int) -> str:
+def _mint(pc: Path, kind: str, ttl: int, terminal_id: str | None = None) -> str:
     from lab.tools import issuer
     from lab.tools.token import mint_kind
 
-    return mint_kind(issuer.load_private(pc / "issuer"), kind, ttl=ttl)
+    return mint_kind(issuer.load_private(pc / "issuer"), kind, ttl=ttl, terminal_id=terminal_id)
 
 
 def _secure_write(path: Path, text: str) -> None:
@@ -554,6 +557,7 @@ def main() -> None:
     s = sub.add_parser("token-env")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--ttl", type=int, default=900)
+    s.add_argument("--terminal-id", default=None, help="사용자 토큰의 단말 결속(n2sf_tid). 기본 TERM-LAB-001, term2 는 TERM-LAB-002")
     s = sub.add_parser("admin-tokens")
     s.add_argument("--pc-state", required=True, type=Path)
     s.add_argument("--ttl", type=int, default=10800)
@@ -605,8 +609,11 @@ def main() -> None:
             sys.exit(f"알 수 없는 토큰 종류: {','.join(bad) or '(없음)'}")
         print(json.dumps({k: _mint(a.pc_state, k, a.ttl) for k in kinds}))
     elif a.cmd == "token-env":
+        tid = a.terminal_id
+        if tid is not None and not re.fullmatch(r"TERM-[A-Z0-9-]{1,40}", tid):
+            sys.exit(f"단말 ID 형식이 아니다: {tid} (예: TERM-LAB-002)")
         for kind in ("user", "experimenter"):
-            print(f"{config.TOKEN_ENV[kind]}={_mint(a.pc_state, kind, a.ttl)}")
+            print(f"{config.TOKEN_ENV[kind]}={_mint(a.pc_state, kind, a.ttl, tid)}")
     elif a.cmd == "admin-tokens":
         for name, kind in (("admin-a.txt", "admin-author"), ("admin-b.txt", "admin")):
             _secure_write(a.pc_state / "tokens" / name, _mint(a.pc_state, kind, a.ttl))
