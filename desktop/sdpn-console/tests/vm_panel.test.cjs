@@ -73,3 +73,28 @@ test("생성 도중 관제로 돌아가면 생성 응답 뒤 패널을 숨긴다
   await Promise.all([opening, closing]);
   assert.deepEqual(calls.map(c => Boolean(c.bounds)), [false, true, false]);
 });
+
+test("최소화로 높이가 0이 되면 숨기고 복원된 영역에서 기존 단말을 다시 표시한다", async () => {
+  const { panel, calls, rect, window } = setup();
+  await panel.setOnline(true);
+  await panel.setSplit(true);
+  Object.assign(rect, { width: 320, height: 0 });
+  window.resize();
+  await tick();
+  assert.deepEqual(calls.at(-1), { bounds: null, reload: false });
+  Object.assign(rect, { width: 390, height: 892.5 });
+  window.resize();
+  await tick();
+  assert.deepEqual(calls.at(-1), { bounds: rect, reload: false });
+  assert.equal(calls.length, 4);
+});
+
+test("관제 탭만 재연결되는 동안 단말이 정상이면 새로고침하지 않는다", async () => {
+  const { panel, calls, rect } = setup();
+  await panel.setOnline(true);
+  await panel.setSplit(true);
+  await panel.setSplit(false);
+  await panel.setOnline(true);
+  await panel.setSplit(true);
+  assert.deepEqual(calls.slice(-2), [{ bounds: null, reload: false }, { bounds: rect, reload: false }]);
+});

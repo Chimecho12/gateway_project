@@ -147,7 +147,8 @@
     }
     if (S.vm) {
       const term = r?.checks.some((c) => c.id === "termui" && c.ok);
-      vmPanel.setOnline(Boolean(ready && term));
+      // 관제만 재연결될 때 단말 초안과 응답 이력은 그대로 둔다.
+      vmPanel.setOnline(Boolean(term));
       $("vmTerminal").disabled = !term;
       renderList("vmSplitChecks", r?.checks || []);
       $("vmDashboard").disabled = !ready;
@@ -208,7 +209,7 @@
       S.checking = false;
     }
     render();
-    const bad = S.report.checks.filter((c) => !c.ok && c.id !== "termui").map((c) => c.label);
+    const bad = S.report.checks.filter((c) => !c.ok && (S.vm || c.id !== "termui")).map((c) => c.label);
     const summary = bad.length ? `점검: 필요 ${bad.join(", ")}` : "점검: 모두 정상";
     if (summary !== S.lastSummary) { S.lastSummary = summary; log(summary); }
     autoFlow();

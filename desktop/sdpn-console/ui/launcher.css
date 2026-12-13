@@ -22,7 +22,7 @@ body.maximized { border: 0; }
 .hidden { display: none !important; }
 .vm-mode .split-left > .split-head, .vm-mode #leftScenarioPane,
 [hidden], .vm-mode [data-task], .vm-mode .repo, .vm-mode #toggleTestMode,
-.vm-mode #enterTestMode, .vm-mode .actions + .hint { display: none !important; }
+.vm-mode #enterTestMode { display: none !important; }
 @media (max-width: 1200px) {
   body.vm-mode .unified-bar { gap: 6px; padding-left: 10px; }
   body.vm-mode .brand { width: auto; }
