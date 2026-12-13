@@ -8,6 +8,7 @@
 
 mod live_vm;
 mod test_mode;
+mod vm;
 
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -201,12 +202,15 @@ fn find_python(repo: &Path) -> Option<PathBuf> {
     which("python").or_else(|| which("py"))
 }
 
-/// 127.0.0.1 HTTP GET(외부 라이브러리 없이). (상태 코드, 본문)
 fn http_get(port: u16, path: &str) -> Option<(u16, String)> {
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    get_from(SocketAddr::from(([127, 0, 0, 1], port)), path)
+}
+
+// 호출 주소와 경로는 앱 안에서만 정한다. WebView가 URL을 넘겨서 요청할 수 없다.
+fn get_from(addr: SocketAddr, path: &str) -> Option<(u16, String)> {
     let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).ok()?;
     s.set_read_timeout(Some(Duration::from_secs(6))).ok()?;
-    write!(s, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAccept: */*\r\nConnection: close\r\n\r\n").ok()?;
+    write!(s, "GET {path} HTTP/1.1\r\nHost: {addr}\r\nAccept: */*\r\nConnection: close\r\n\r\n").ok()?;
     let mut buf = Vec::new();
     let _ = s.take(4_000_000).read_to_end(&mut buf);
     let text = String::from_utf8_lossy(&buf).into_owned();
@@ -220,6 +224,9 @@ fn first_line(s: &str) -> String {
 }
 
 fn run_checks(app: &AppHandle) -> Report {
+    if vm::active() {
+        return vm::check();
+    }
     let mut checks = Vec::new();
     let repo = find_repo(app);
 
@@ -439,6 +446,7 @@ async fn set_repo(app: AppHandle, path: String) -> Result<String, String> {
 
 #[tauri::command]
 fn start_docker() -> Result<(), String> {
+    vm::require_local()?;
     let exe = find_docker_desktop().ok_or("Docker Desktop 실행 파일을 찾지 못함")?;
     Command::new(exe).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -446,6 +454,7 @@ fn start_docker() -> Result<(), String> {
 /// 작업(scripts/hybrid_demo.sh <task>)을 Git Bash 로 돌리고 출력 줄을 task-log 이벤트로, 끝을 task-done 으로 보낸다.
 #[tauri::command]
 fn run_task(app: AppHandle, task: String) -> Result<(), String> {
+    vm::require_local()?;
     if !TASKS.contains(&task.as_str()) {
         return Err("알 수 없는 작업".into());
     }
@@ -530,27 +539,36 @@ fn open_window(app: &AppHandle, label: &str, url: &str, title: &str) -> Result<(
 
 #[tauri::command]
 async fn open_dashboard(app: AppHandle) -> Result<(), String> {
+    if vm::active() {
+        return open_window(&app, "vm-dashboard", vm::DASHBOARD, "SDPN 관제 · VirtualBox");
+    }
     open_window(&app, "dashboard", DASHBOARD_URL, "SDPN 하이브리드 AI 게이트웨이 관제")
 }
 
 #[tauri::command]
 async fn open_terminal_ui(app: AppHandle) -> Result<(), String> {
+    if vm::active() {
+        return open_window(&app, "vm-terminal", TERMUI_URL, "업무 단말 · VirtualBox");
+    }
     open_window(&app, "terminal", TERMUI_URL, "업무 단말 화면(시연)")
 }
 
 /// 업무 단말 화면 로그인 비밀번호가 든 파일의 위치만 알려 준다(값은 읽지 않는다).
 #[tauri::command]
 fn login_hint(app: AppHandle) -> Option<String> {
+    if vm::active() {
+        return Some(r"dist\pc-state\login\terminal.env".into());
+    }
     find_repo(&app).map(|r| r.join(r".run\hybrid\state\iam\keycloak.env").display().to_string())
 }
 
 #[tauri::command]
-fn win_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+fn win_minimize(window: tauri::Window) -> Result<(), String> {
     window.minimize().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+fn win_toggle_maximize(window: tauri::Window) -> Result<bool, String> {
     if window.is_maximized().unwrap_or(false) {
         window.unmaximize().map_err(|e| e.to_string())?;
         Ok(false)
@@ -561,17 +579,21 @@ fn win_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn win_is_maximized(window: tauri::WebviewWindow) -> bool {
+fn win_is_maximized(window: tauri::Window) -> bool {
     window.is_maximized().unwrap_or(false)
 }
 
 #[tauri::command]
-fn win_close(window: tauri::WebviewWindow) -> Result<(), String> {
+fn win_close(window: tauri::Window) -> Result<(), String> {
     window.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn start_test_mode() -> Result<serde_json::Value, String> {
+    vm::require_local()?;
+    if live_vm::status()["step"].is_string() {
+        return Err("실제 VM 명령이 끝난 후 테스트 모드를 시작하세요.".into());
+    }
     test_mode::start()
 }
 
@@ -634,6 +656,9 @@ fn live_status() -> serde_json::Value {
 
 #[tauri::command]
 async fn live_run_step(app: AppHandle, id: String) -> Result<serde_json::Value, String> {
+    if test_mode::status()["active"] == true {
+        return Err("실제 VM 명령은 테스트 모드를 종료한 뒤 실행하세요.".into());
+    }
     let repo = need_repo(&app)?;
     let path = path_with_docker();
     let a = app.clone();
@@ -688,9 +713,25 @@ fn rec_reveal(app: AppHandle, name: Option<String>) -> Result<(), String> {
     live_vm::reveal(&app, name)
 }
 
+// 같은 창에 있는 업무 단말을 포함해 실행기 외의 웹뷰는 앱 명령을 쓰지 못한다.
+fn launcher_only(
+    handler: impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+    move |invoke| {
+        if invoke.message.webview().label() != "main" {
+            invoke.resolver.reject("실행기에서만 사용할 수 있습니다.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
 fn main() {
+    vm::init();
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![
+        .invoke_handler(launcher_only(tauri::generate_handler![
+            vm::vm_mode,
+            vm::vm_terminal_panel,
             check_env,
             set_repo,
             start_docker,
@@ -721,7 +762,7 @@ fn main() {
             rec_load,
             rec_export,
             rec_reveal
-        ])
+        ]))
         .run(tauri::generate_context!())
         .expect("앱을 시작하지 못함");
 }

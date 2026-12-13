@@ -138,6 +138,7 @@ pub fn parse_http_url(url: &str) -> Option<HostPort> {
 pub fn config_file(repo: &Path) -> PathBuf {
     match std::env::var("N2SF_CONFIG") {
         Ok(p) if !p.trim().is_empty() => resolve_local(p.trim(), repo),
+        _ if repo.join(".run/project.json").is_file() => repo.join(".run/project.json"),
         _ => repo.join("deploy").join("virtualbox").join("n2sf.config.json"),
     }
 }
@@ -1295,6 +1296,7 @@ fn run_cmd(s: &Arc<Session>, ps: &Path, path_env: &std::ffi::OsStr, args: &[&str
         .args(args)
         .current_dir(plain_path(&s.repo))
         .env("PATH", path_env)
+        .env("N2SF_CONFIG", plain_path(&s.cfg.config_path))
         .env("N2SF_NO_BROWSER", "1")
         .env("PYTHONIOENCODING", "utf-8")
         .stdin(Stdio::null())
@@ -1595,7 +1597,8 @@ mod tests {
     #[test]
     fn parses_the_repo_config() {
         let repo = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..");
-        let cfg = load_config(&repo).expect("deploy/virtualbox/n2sf.config.json");
+        let file = repo.join("deploy/virtualbox/n2sf.config.json");
+        let cfg = parse_config(&std::fs::read_to_string(&file).unwrap(), &repo, &file).unwrap();
         assert_eq!(cfg.control_url, "http://192.168.60.10:8087");
         assert_eq!(cfg.vms.iter().map(|v| (v.name.as_str(), v.port)).collect::<Vec<_>>(), vec![("gw", 2231), ("relay", 2234), ("node", 2235), ("term1", 2232), ("term2", 2233)]);
         assert_eq!(cfg.vms[0].vbox, "n2sf-gw");
@@ -1780,7 +1783,7 @@ mod tests {
         raw["control_url"] = json!(url);
         let cfg_file = out.join("n2sf.standin.config.json");
         std::fs::write(&cfg_file, raw.to_string()).unwrap();
-        std::env::set_var("N2SF_CONFIG", &cfg_file);
+        cfg.config_path = cfg_file;
 
         let seen: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
         let seen2 = seen.clone();

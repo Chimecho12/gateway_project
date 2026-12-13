@@ -9,7 +9,8 @@
   // Tauri 일체형 프레임리스 창 임베드 시 중복 상단바 자동 제거 + 시안 C 3-Pane 워크벤치 지원
   const params = new URLSearchParams(location.search);
   if (params.get("embedded") === "1") document.body.classList.add("embedded");
-  if (params.get("workbench") === "1") document.body.classList.add("workbench");
+  const workbench = params.get("workbench") === "1";
+  if (workbench) document.body.classList.add("workbench");
 
   const S = {
     snap: null,
@@ -182,8 +183,9 @@
     $("statEnforcement").textContent = `방화벽: ${fw.applied_profile || fw.wanted_profile || "base"} · 차단 ${(k.block || 0) + (k.quarantine || 0)} · 위협 ${k.threat || 0}`;
 
     renderDonut(k);
-    if (decisions.length && (S.follow || !decisions.find((d) => d.request === S.selected))) {
-      S.selected = decisions[decisions.length - 1].request;
+    if (S.follow || !decisions.some((d) => d.request === S.selected)) {
+      S.follow = true;
+      S.selected = decisions.at(-1)?.request ?? null;
     }
     const sel = decisions.find((d) => d.request === S.selected);
     renderRequests(decisions);
@@ -297,7 +299,13 @@
 
   // ---- 선택 요청 상세 + Explainable ML 인스펙터 -----------------------------------------
   function renderSelected(d) {
-    if (!d) return;
+    renderIntegrity(d);
+    if (!d) {
+      $("requestBadge").textContent = "요청 대기";
+      $("animStatus").textContent = "실시간 스트림 대기";
+      S.lastAnimatedReq = null;
+      return;
+    }
     const dec = decisionOf(d);
     const meta = DECISION[dec] || DECISION.BLOCK;
     const blocked = d.action !== "PASS";
@@ -346,7 +354,6 @@
     renderCandidates(d);
     renderMathInspector(d);
     renderTimeline(d);
-    renderIntegrity(d);
   }
 
   // ---- 응답 무결성: 요청마다 실시간 층(확인서·전송·노드 사전 확인·처리 증거 6단계) ---------------
@@ -359,7 +366,9 @@
     const iv = d && d.integrity;
     $("intReqTag").textContent = d ? `${d.request || "-"}${iv && iv.simulated ? " · 모의" : ""}` : "—";
     if (!iv) {
-      $("intLayers").innerHTML = `<tr><td colspan="3" class="empty">${d ? "AI 로 보내지 않은 요청" : "선택된 요청이 없습니다."}</td></tr>`;
+      const message = !d ? "선택된 요청이 없습니다." : d.integrity === undefined
+        ? "무결성 관측 미지원 · 게이트웨이 버전을 확인하세요." : "AI로 보내지 않은 요청";
+      $("intLayers").innerHTML = `<tr><td colspan="3" class="empty">${message}</td></tr>`;
       $("intSteps").innerHTML = "";
       return;
     }
@@ -385,21 +394,21 @@
     const dp = (s.integrity || {}).dp || {};
     const sum = s.dp_audit || {};
     const failed = (counts.transport_fail || 0) + (counts.precheck_fail || 0) + (counts.evidence_fail || 0);
-    $("intCountTag").textContent = counts.checked || 0;
-    $("intCounts").textContent = `${counts.checked || 0}건 · 통과 ${counts.evidence_ok || 0} · 실패 ${failed}`;
+    $("intCountTag").textContent = counts.checked ?? "—";
+    $("intCounts").textContent = !s.integrity ? "무결성 관측 미지원" : `${counts.checked || 0}건 · 통과 ${counts.evidence_ok || 0} · 실패 ${failed}`;
     $("intCounts").className = failed ? "bad" : "";
-    const state = !sum.available ? "감사 열쇠 없음" : !sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : "켜짐";
-    $("dpAuditLink").classList.toggle("hidden", Boolean(s.test_mode));  // 테스트 모드 서버에는 관리 화면이 없다
+    const state = !s.dp_audit ? "사후 감사 관측 미지원" : !sum.available ? "감사 열쇠 없음" : !sum.enabled ? "꺼짐" : sum.force ? "강제 표본" : "켜짐";
+    $("dpAuditLink").classList.toggle("hidden", Boolean(s.test_mode) || !s.dp_audit);
     $("dpState").textContent = `${state}${sum.simulated ? " · 모의" : ""}`;
     $("dpRate").textContent = sum.available ? `${fmt((sum.rate || 0) * 100, 1)}% · ${sum.daily_cap ?? "-"}건` : "—";
     const reg = sum.registry || [];
     $("dpRegistry").textContent = sum.available ? `${sum.registry_active ?? 0}/${reg.length}${reg.length ? " · " + reg.map((r) => r.dp_reg_id + (r.active ? "" : "(대기)")).join(", ") : ""}` : "—";
     $("dpRegistry").className = sum.available && !sum.registry_active ? "bad" : "";
-    $("dpSampled").textContent = `${dp.sampled || 0} · ${dp.exported || 0}`;
+    $("dpSampled").textContent = s.integrity?.dp ? `${dp.sampled || 0} · ${dp.exported || 0}` : "—";
     const ex = Object.entries(dp.excluded_by || {});
-    $("dpExcluded").textContent = `${dp.excluded || 0}${ex.length ? " · " + ex.map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ") : ""}`;
+    $("dpExcluded").textContent = s.integrity?.dp ? `${dp.excluded || 0}${ex.length ? " · " + ex.map(([k, n]) => `${DP_REASON_KO[k] || k} ${n}`).join(", ") : ""}` : "—";
     const res = Object.entries(dp.results || {});
-    $("dpResults").textContent = res.length ? res.map(([k, n]) => `${k} ${n}`).join(" · ") : "없음";
+    $("dpResults").textContent = !s.integrity?.dp ? "—" : res.length ? res.map(([k, n]) => `${k} ${n}`).join(" · ") : "없음";
     $("dpResults").className = res.some(([k]) => k !== "A-OK") ? "bad" : res.length ? "ok" : "";
     const recent = S.events.filter((e) => e.type.startsWith("audit.")).slice(-6).reverse();
     $("dpEvents").innerHTML = recent.length ? recent.map((e) => {
@@ -480,9 +489,25 @@
   }
 
   function renderRequests(decisions) {
+    const rows = decisions.slice().reverse();
+    // 분할 시연은 요청 추적 탭이 숨겨져 있어 무결성 패널에서 같은 요청을 선택한다.
+    if (workbench) {
+      const picker = $("wbRequest");
+      if (picker.options.length !== rows.length + 1 || rows.some((d, i) => picker.options[i + 1].value !== d.request)) {
+        picker.options.length = 1;
+        for (const d of rows) {
+          const item = document.createElement("option");
+          item.value = d.request;
+          item.textContent = `${timeStr(d.ts)} · ${d.request} · ${d.action}`;
+          picker.add(item);
+        }
+      }
+      picker.disabled = !rows.length;
+      picker.value = S.follow ? "" : S.selected;
+    }
     const list = $("requestList");
     if (!decisions.length) { list.innerHTML = '<p class="empty">아직 요청이 없습니다.</p>'; return; }
-    list.innerHTML = decisions.slice().reverse().map((d) => {
+    list.innerHTML = rows.map((d) => {
       const dec = decisionOf(d);
       const chip = d.action === "PASS" ? ((DECISION[dec] || {}).chip || dec) : `${d.action} · ${(d.codes || [])[0] || ""}`;
       return `<button class="request-item${d.request === S.selected ? " selected" : ""}" data-req="${esc(d.request)}" type="button">` +
@@ -870,6 +895,11 @@
   });
 
   const initialHash = (location.hash || "").replace("#", "");
+  if (workbench) $("wbRequest").addEventListener("change", (ev) => {
+    S.selected = ev.target.value;
+    S.follow = !S.selected;
+    render();
+  });
   if (["live", "gateway", "eval", "terms", "env"].includes(initialHash)) switchTab(initialHash);
 
   loadDemoTokens(true);

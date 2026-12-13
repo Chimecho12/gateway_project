@@ -41,7 +41,7 @@ body.workbench .kpi-strip,
 body.workbench .dock-tabs { display: none !important; }
 body.workbench .studio-split {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-template-rows: minmax(310px, 49%) minmax(310px, 51%);
   height: 100vh;
 }
@@ -92,6 +92,19 @@ body.workbench #dockTrace,
 body.workbench #dockChart { display: none !important; }
 body.workbench .int-grid { gap: 12px; }
 body.workbench .int-events { max-height: 96px; }
+.wb-request { display: none; }
+body.workbench .wb-request {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+  font-size: 12px; font-weight: 700;
+}
+.wb-request select {
+  flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line);
+  border-radius: 5px; background: var(--bg); color: var(--ink); font: 11px var(--mono);
+}
+body.workbench .int-col { overflow-wrap: anywhere; }
+@media (max-width: 1250px) {
+  body.workbench .int-grid { grid-template-columns: minmax(0, 1fr); }
+}
 body.workbench .gov-grid { grid-template-columns: 1fr; gap: 10px; }
 body.workbench .tbl-scroll { max-height: 125px; }
 body.workbench #dockNetflow .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }

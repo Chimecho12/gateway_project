@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "launcher",
-  "description": "환경 점검 창만 앱 명령·이벤트를 쓴다. 관제 대시보드 창(원격 127.0.0.1)은 IPC 권한이 없다.",
-  "windows": ["main"],
+  "description": "로컬 실행기 웹뷰만 앱 명령·이벤트를 쓴다. 같은 창의 VM 단말과 원격 관제에는 권한을 주지 않는다.",
+  "webviews": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",

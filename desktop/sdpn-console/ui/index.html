@@ -55,6 +55,7 @@
   <section id="banner" class="banner info" role="status" aria-live="polite">
     <span id="bannerText">환경을 점검하는 중…</span>
     <div class="banner-btns">
+      <button id="switchVm" class="btn small" type="button" disabled>VirtualBox VM 연결</button>
       <button id="bannerTestBtn" class="btn test-btn small" type="button" hidden>테스트 모드로 바로 실행</button>
       <button id="cancelAuto" class="btn small" type="button" hidden>자동 구동 취소</button>
     </div>
@@ -83,6 +84,7 @@
           <button class="btn test-btn" id="enterTestMode" type="button">테스트 모드 시작 (Docker 없이 실행)</button>
           <button class="btn" data-task="scenario" type="button">▶ 시연 시나리오 실행</button>
           <button class="btn" id="enterConsole" type="button">실시간 관제 열기</button>
+          <button id="vmDashboard" class="btn" type="button" hidden>관제 별도 창 열기</button>
           <button class="btn" id="enterSplit" type="button">분할 시연 열기</button>
           <button class="btn" data-task="setup" type="button">환경 준비</button>
           <button class="btn danger" data-task="down" type="button">게이트웨이 내리기</button>
@@ -105,6 +107,22 @@
   <!-- VIEW 3: 시안 C 기반 3-Pane 라이브 시연 워크벤치 (좌: 단말·시나리오 러너 | 우상: 실시간 토폴로지 | 우하: ML 수식 + NetFlow/OIDC) -->
   <div id="viewSplit" class="view-pane split-pane hidden">
     <aside class="split-left">
+      <section id="vmSplitPane" aria-label="VirtualBox 업무 단말" hidden>
+        <div class="split-head">
+          <div class="left-switch">
+            <button id="vmInputTab" class="sw-btn active" aria-pressed="true" type="button">업무 단말 입력</button>
+            <button id="vmChecksTab" class="sw-btn" aria-pressed="false" type="button">연결 상태</button>
+          </div>
+          <button id="vmTerminal" class="btn ghost xs" type="button" disabled>별도 창 ↗</button>
+          <button id="vmReload" class="btn ghost xs" type="button" aria-label="업무 단말 새로고침" title="업무 단말 새로고침">↻</button>
+        </div>
+        <div id="vmPanelSlot">
+          <p id="vmPanelStatus" class="hint" role="status">업무 단말을 연결하고 있습니다.</p>
+        </div>
+        <div class="scenario-pane" id="vmChecksPane" hidden>
+          <ul id="vmSplitChecks" class="checks"></ul>
+        </div>
+      </section>
       <div class="split-head">
         <div class="left-switch">
           <button id="swScenario" class="sw-btn active" type="button">시나리오 러너</button>
@@ -140,7 +158,7 @@
     </aside>
 
     <div class="split-right">
-      <div class="split-head"><span>실시간 3-Pane 워크벤치 · 토폴로지 / ML 계산 / NetFlow · OIDC</span><button id="reloadSplitDash" class="btn ghost xs" type="button">새로고침</button></div>
+      <div class="split-head"><span>실시간 관제 · 토폴로지 / ML 계산 / NetFlow · OIDC / 응답 무결성 · 감사</span><button id="reloadSplitDash" class="btn ghost xs" type="button">새로고침</button></div>
       <iframe id="splitDashFrame" title="실시간 SDPN 3-Pane 워크벤치" src="about:blank"></iframe>
     </div>
   </div>
@@ -182,6 +200,7 @@
   </div>
 
   <script src="tracker.js"></script>
+  <script src="vm_panel.js"></script>
   <script src="launcher.js"></script>
 </body>
 </html>

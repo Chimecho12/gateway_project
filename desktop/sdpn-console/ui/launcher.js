@@ -5,21 +5,22 @@
   const { listen } = window.__TAURI__.event;
   const $ = (id) => document.getElementById(id);
   const LIVE_ORIGIN = "http://127.0.0.1:8087";
-  const LIVE_DASH_URL = `${LIVE_ORIGIN}/sdpn/?embedded=1`;
+  const VM_ORIGIN = "http://192.168.60.10:8087";
   const LIVE_TERM_URL = "http://127.0.0.1:8090/";
 
   const S = {
     report: null, running: null, auto: true, switched: false, upTried: false,
     dockerStarted: false, dockerWaitSince: 0, countdown: null, pollTimer: null,
     view: "env", subtab: "live", consoleLoaded: false, splitLoaded: false,
-    testMode: false, testBase: "",
+    testMode: false, testBase: "", vm: false, checking: false,
   };
   const ACTION_LABEL = { start_docker: "Docker Desktop 실행", setup: "환경 준비", up: "게이트웨이 구동", choose_repo: "폴더 입력" };
 
-  function activeOrigin() { return S.testMode && S.testBase ? S.testBase : LIVE_ORIGIN; }
-  function activeDashUrl() { return S.testMode && S.testBase ? `${S.testBase}/sdpn/?embedded=1&testmode=1` : LIVE_DASH_URL; }
+  function activeOrigin() { return S.vm ? VM_ORIGIN : S.testMode && S.testBase ? S.testBase : LIVE_ORIGIN; }
+  function activeDashUrl() { return `${activeOrigin()}/sdpn/?embedded=1${S.testMode ? "&testmode=1" : ""}`; }
   function activeTermUrl() { return S.testMode && S.testBase ? `${S.testBase}/termui/` : LIVE_TERM_URL; }
   function isReady() { return S.testMode || Boolean(S.report && S.report.stack_ready); }
+  const vmPanel = window.createVmPanel(invoke, $);
 
   function el(tag, cls, text) {
     const n = document.createElement(tag);
@@ -34,7 +35,7 @@
     $("banner").className = `banner ${tone}`;
     $("bannerText").textContent = text;
     $("cancelAuto").hidden = !cancellable;
-    $("bannerTestBtn").hidden = S.testMode || !showTestCta;
+    $("bannerTestBtn").hidden = S.vm || S.testMode || !showTestCta;
   }
 
   function log(line) {
@@ -55,6 +56,7 @@
     $("viewConsole").classList.toggle("hidden", view !== "console");
     $("viewSplit").classList.toggle("hidden", view !== "split");
     $("viewVm").classList.toggle("hidden", view !== "vm");
+    if (S.vm) vmPanel.setSplit(view === "split");
     if (view === "vm") {
       // 실제 5-VM PC 에서는 로컬 Docker 게이트웨이를 자동으로 켜지 않는다(PC 부하가 gw VM 을 늦춘다: 보고 7-3)
       S.auto = false; clearTimeout(S.countdown); S.countdown = null;
@@ -71,12 +73,12 @@
       }
     }
     if (view === "split" && !S.splitLoaded) {
-      $("termFrame").src = activeTermUrl();
+      if (!S.vm) $("termFrame").src = activeTermUrl();
       $("splitDashFrame").src = `${activeDashUrl()}&workbench=1#live`;
       S.splitLoaded = true;
-      startScenarioSync();
+      if (!S.vm) startScenarioSync();
     }
-    if (view === "split") syncScenarioSteps();
+    if (view === "split" && !S.vm) syncScenarioSteps();
   }
 
   function renderList(target, checks) {
@@ -130,6 +132,7 @@
     $("scSteps").classList.toggle("clickable", S.testMode);
 
     const busy = !!S.running;
+    $("switchVm").disabled = busy || S.testMode;
     document.querySelectorAll("[data-task]").forEach((b) => {
       const t = b.dataset.task;
       if (t === "scenario") {
@@ -141,6 +144,15 @@
     for (const id of ["tabLive", "tabGw", "tabEval", "tabSplit", "enterConsole", "enterSplit"]) {
       const n = $(id);
       if (n) n.disabled = !ready;
+    }
+    if (S.vm) {
+      const term = r?.checks.some((c) => c.id === "termui" && c.ok);
+      // 관제만 재연결될 때 단말 초안과 응답 이력은 그대로 둔다.
+      vmPanel.setOnline(Boolean(term));
+      $("vmTerminal").disabled = !term;
+      renderList("vmSplitChecks", r?.checks || []);
+      $("vmDashboard").disabled = !ready;
+      $("stackPill").textContent = ready ? "VM 연결됨" : "VM 연결 대기";
     }
     $("taskBadge").className = `status-tag ${busy ? "warn" : ""}`;
     $("taskBadge").textContent = busy ? `${S.running} 진행 중` : "대기";
@@ -185,14 +197,19 @@
 
   async function refresh() {
     if (S.testMode) { render(); return; }
+    if (S.checking) return;
+    S.checking = true;
     try {
       S.report = await invoke("check_env");
     } catch (e) {
+      if (S.vm) { S.report = null; render(); schedule(5000); }
       banner(`점검 실패: ${e}`, "bad", { showTestCta: true });
       return;
+    } finally {
+      S.checking = false;
     }
     render();
-    const bad = S.report.checks.filter((c) => !c.ok && c.id !== "termui").map((c) => c.label);
+    const bad = S.report.checks.filter((c) => !c.ok && (S.vm || c.id !== "termui")).map((c) => c.label);
     const summary = bad.length ? `점검: 필요 ${bad.join(", ")}` : "점검: 모두 정상";
     if (summary !== S.lastSummary) { S.lastSummary = summary; log(summary); }
     autoFlow();
@@ -217,12 +234,35 @@
 
   function autoFlow() {
     if (S.testMode) return;
-    if (S.view === "vm") return;
+    if (S.view === "vm") {
+      if (S.vm) schedule(7000);
+      return;
+    }
     const r = S.report;
     if (!r || S.running || r.busy) return;
+    if (S.vm) {
+      const guard = r.checks.find((c) => c.id === "guard");
+      const term = r.checks.find((c) => c.id === "termui");
+      if (!r.stack_ready) {
+        banner("VirtualBox 관제 연결 대기 중 · 관리망과 게이트웨이 상태를 확인하세요.", "warn");
+        if (S.view === "console" || S.view === "split") {
+          $("splitDashFrame").src = "about:blank";
+          S.splitLoaded = false;
+          $("consoleFrame").src = "about:blank";
+          S.consoleLoaded = S.switched = false;
+          switchView("env");
+        }
+      } else {
+        banner(`VirtualBox · 192.168.60.10 · ${guard?.detail || "보고 대기"}${term?.ok ? "" : " · 업무 단말 연결 대기"}`,
+          guard?.ok && term?.ok ? "ok" : "warn");
+        if (!S.switched) { S.switched = true; switchView("split"); }
+      }
+      schedule(7000);
+      return;
+    }
     if (r.stack_ready) {
       banner("게이트웨이가 정상 구동 중입니다.", "ok");
-      if (!S.switched) { S.switched = true; switchView("console", "live"); }
+      if (!S.switched && S.view !== "vm") { S.switched = true; switchView("console", "live"); }
       return;
     }
     const missing = r.checks.filter((c) => c.group === "env" && !c.ok && c.id !== "engine");
@@ -407,9 +447,24 @@
     if (b.dataset.task === "down" && !window.confirm("게이트웨이 컨테이너를 모두 내릴까요?")) return;
     runTask(b.dataset.task, "버튼");
   }));
-  invoke("login_hint").then((p) => {
-    if (p) $("loginHint").textContent = `업무 단말 로그인: lab-user / 비밀번호: ${p} (N2SF_KC_PW_LAB_USER)`;
-  }).catch(() => {});
+  $("vmTerminal").addEventListener("click", () => invoke("open_terminal_ui").catch((e) => banner(String(e), "bad")));
+  $("vmDashboard").addEventListener("click", () => invoke("open_dashboard").catch((e) => banner(String(e), "bad")));
+  $("switchVm").addEventListener("click", async () => {
+    clearTimeout(S.countdown);
+    clearTimeout(S.pollTimer);
+    S.auto = false;
+    try {
+      if (VM.running || VM.active) throw new Error("실행 단계와 녹화를 마친 다음 전환하세요.");
+      if (S.vm) await vmPanel.setSplit(false);
+      await invoke("vm_mode", { enabled: !S.vm });
+      rememberMode("local");
+      location.reload();
+    } catch (e) {
+      if (S.vm) vmPanel.setSplit(S.view === "split");
+      banner(String(e), "bad");
+      schedule(5000);
+    }
+  });
 
   // 일체형 스위스 라이트 타이틀바 창 제어
   function setMaxIcon(isMax) {
@@ -438,7 +493,7 @@
   function vmMsg(text, tone = "info") { banner(text, tone); log(`[실환경] ${text}`); }
 
   function vmInit() {
-    if (VM.inited) return;
+    if (VM.inited) { vmRenderSteps(); return; }
     VM.inited = true;
     VM.tracker = window.N2SFTracker.create($("trackerRoot"), {});
     invoke("live_steps").then((steps) => { VM.steps = steps || []; vmRenderSteps(); }).catch(() => {});
@@ -516,7 +571,8 @@
       info.append(head, el("small", "", `기대: ${st.expect}`), el("code", "", st.cmds.map((c) => `n2sf ${c}`).join(" → ")));
       const b = el("button", "btn small", VM.running === st.id ? "실행 중" : "실행");
       b.type = "button";
-      b.disabled = !!VM.running;
+      b.disabled = !!VM.running || S.testMode;
+      if (S.testMode) b.title = "실제 VM 명령은 테스트 모드를 종료한 뒤 실행하세요.";
       b.addEventListener("click", () => vmRun(st));
       row.append(info, b);
       box.append(row);
@@ -647,10 +703,26 @@
   // 마지막으로 실환경(5-VM) 탭을 쓴 PC 는 그 탭으로 바로 연다(로컬 게이트웨이 자동 구동 없이)
   let lastMode = "";
   try { lastMode = localStorage.getItem("n2sf.mode") || ""; } catch (_) {}
-  if (lastMode === "vm") {
-    S.auto = false;
-    switchView("vm");
-    banner("실환경(5-VM) 모드로 열었습니다. 로컬 Docker 게이트웨이는 자동으로 켜지 않습니다.", "info");
+  async function init() {
+    S.vm = await invoke("vm_mode");
+    if (S.vm) {
+      S.auto = false;
+      document.body.classList.add("vm-mode");
+      $("switchVm").textContent = "PC 모드로 전환";
+      $("vmSplitPane").hidden = false;
+      vmPanel.setSplit(S.view === "split");
+      $("tabEnv").textContent = "VM 연결 상태";
+      $("vmDashboard").hidden = false;
+    }
+    if (lastMode === "vm" && !S.vm) {
+      S.auto = false;
+      switchView("vm");
+      banner("실환경(5-VM) 모드로 열었습니다. 로컬 Docker 게이트웨이는 자동으로 켜지 않습니다.", "info");
+    }
+    invoke("login_hint").then((p) => {
+      if (p) $("loginHint").textContent = `업무 단말 로그인: lab-user / 비밀번호: ${p} (N2SF_KC_PW_LAB_USER)`;
+    }).catch(() => {});
+    await refresh();
   }
-  refresh();
+  init().catch((e) => banner(`초기화 실패 · ${e}`, "bad"));
 })();
