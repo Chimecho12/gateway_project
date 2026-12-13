@@ -106,8 +106,8 @@ services:
     cap_drop: [ALL]
     cap_add: [NET_ADMIN]
     security_opt: ["no-new-privileges:true"]
-    command: ["python", "-m", "lab.agent.applier", "run", "--profiles", "/app/config/terminal", "--requests", "/data/agent", "--status", "/data/fw"]
-    volumes: ["${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/agent:ro", "${N2SF_STATE_ROOT:-./state}/runtime/fw:/data/fw"]
+    command: ["python", "-m", "lab.agent.applier", "run", "--profiles", "/app/config/terminal", "--requests", "/data/agent", "--status", "/data/fw", "--sdpn-override", "/data/sdpn_fw"]
+    volumes: ["${N2SF_STATE_ROOT:-./state}/runtime/agent:/data/agent:ro", "${N2SF_STATE_ROOT:-./state}/runtime/fw:/data/fw", "${N2SF_STATE_ROOT:-./state}/runtime/sdpn_fw:/data/sdpn_fw:ro"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.agent.applier", "check", "--status", "/data/fw"]}
     network_mode: "service:terminal"  # 그 단말의 망 이름공간에만 건다(호스트 망 아님, CRT-22)
 
@@ -165,6 +165,9 @@ services:
       <<: *oidc
       N2SF_DLP_URL: "http://dlp:8085"
       N2SF_SDPN: "${N2SF_SDPN:-1}"  # SDPN 하이브리드 라우팅(등급 + 단말 신뢰도). 0 이면 기존 판정만(docker_check 기준선)
+      N2SF_SDPN_FW_DIR: /data/sdpn_fw
+      N2SF_SDPN_FW_STATUS_DIR: /data/fw
+      N2SF_SDPN_FLOW_PORT: "${N2SF_SDPN_FLOW_PORT:-9996}"
       N2SF_PATHMON_URL: "${N2SF_PATHMON_URL:-http://pathmon:8086}"
       N2SF_POLICY_LIVE_DIR: /policy
       N2SF_POLICY_STATUS_DIR: /data/policy-status
@@ -184,6 +187,8 @@ services:
       - "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status"
       - "${S_STORE:-./secure/sealed_audit}:/data/audit"
       - "${N2SF_STATE_ROOT:-./state}/runtime/core:/data/runtime"
+      - "${N2SF_STATE_ROOT:-./state}/runtime/sdpn_fw:/data/sdpn_fw"
+      - "${N2SF_STATE_ROOT:-./state}/runtime/fw:/data/fw:ro"
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8080"]}
     networks: [zone_a, zone_b]
 
@@ -219,9 +224,11 @@ services:
       N2SF_UI_DIR: /ui
       N2SF_TERMINALS_DIR: /data/terminals
       N2SF_TERMINAL_POLICY_DIR: /terminal-policy  # 서명 단말 정책(읽기만, 초안·승인 근거)
+      N2SF_LAB_ONLY: "${N2SF_LAB_ONLY:-0}"
+      N2SF_SDPN_DEMO_TOKENS: /run/n2sf-ui/token.json
     # 정책 묶음 서명 열쇠(state/admin)는 붙이지 않는다. 재개 서명은 state/control 의 재개 전용 열쇠로만(R2-M4). 단말 상태 등록부는 읽기만
     volumes: ["${N2SF_STATE_ROOT:-./state}/control:/state:ro", "${N2SF_STATE_ROOT:-./state}/policy_live:/policy:ro", "${N2SF_STATE_ROOT:-./state}/policy_status:/data/policy-status", "${N2SF_STATE_ROOT:-./state}/control_data:/data/control", "${N2SF_STATE_ROOT:-./state}/terminals:/data/terminals:ro",
-              "${N2SF_STATE_ROOT:-./state}/terminal_policy_live:/terminal-policy:ro", "./frontend/dist:/ui:ro"]
+              "${N2SF_STATE_ROOT:-./state}/terminal_policy_live:/terminal-policy:ro", "${N2SF_UI_SOCK_DIR:-./run/ui}:/run/n2sf-ui:ro", "./frontend/dist:/ui:ro"]
     healthcheck: {<<: *health, test: ["CMD", "python", "-m", "lab.tools.healthcheck", "8087"]}
     networks: [zone_b, mgmt]  # 둘 다 internal. 포트를 공개하지 않는다
 

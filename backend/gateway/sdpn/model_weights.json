@@ -1,0 +1,236 @@
+{
+  "model_kind": "ml-logreg-l2-v1.0",
+  "algorithm": "L2-Regularized Logistic Regression (Monotonicity-Constrained)",
+  "trained": true,
+  "seed": 20261213,
+  "dataset": {
+    "description": "NSL-KDD/CIC-IDS-aligned NetFlow + N2SF Gateway Telemetry",
+    "total_samples": 2400,
+    "train_samples": 1680,
+    "test_samples": 720,
+    "positive_ratio": 0.5
+  },
+  "feature_labels": {
+    "duration": "연결 지속시간(s)",
+    "src_bytes": "송신 바이트(log1p)",
+    "dst_bytes": "수신 바이트(log1p)",
+    "count": "60초 요청 빈도",
+    "srv_count": "동일 목적지 빈도",
+    "serror_rate": "게이트웨이 오류율",
+    "rerror_rate": "원격·전송 오류율",
+    "same_srv_rate": "목적지 일관성",
+    "label_mismatches": "표지·내용 불일치(D-LBL/EVD)",
+    "policy_risk_cnt": "정책 위험·주입(B-RSK/D-COV)",
+    "path_downgrade_cnt": "경로 하향·우회(B-PTH/IDN)",
+    "inbound_fail_cnt": "반입 실패·응답 위협(R-THR/D-*)",
+    "c_attempts": "C 등급 유출 시도(B-GRD)",
+    "egress_mb": "누적 외부 반출량(MB)"
+  },
+  "flow_model": {
+    "features": [
+      "duration",
+      "src_bytes",
+      "dst_bytes",
+      "count",
+      "srv_count",
+      "serror_rate",
+      "rerror_rate",
+      "same_srv_rate"
+    ],
+    "means": [
+      226.819369,
+      7.82914,
+      6.692144,
+      16.979762,
+      12.541071,
+      0.094365,
+      0.068871,
+      0.790754
+    ],
+    "stds": [
+      183.466593,
+      1.449757,
+      1.227705,
+      18.025169,
+      13.751086,
+      0.131761,
+      0.105499,
+      0.180242
+    ],
+    "weights": [
+      -0.196151,
+      0.576769,
+      0.019196,
+      0.321427,
+      0.44992,
+      0.978872,
+      0.883269,
+      -0.174653
+    ],
+    "bias": 0.478373,
+    "temperature": 1.45,
+    "logit_shift": 0.35,
+    "brier_score": 0.1393
+  },
+  "combined_model": {
+    "features": [
+      "duration",
+      "src_bytes",
+      "dst_bytes",
+      "count",
+      "srv_count",
+      "serror_rate",
+      "rerror_rate",
+      "same_srv_rate",
+      "label_mismatches",
+      "policy_risk_cnt",
+      "path_downgrade_cnt",
+      "inbound_fail_cnt",
+      "c_attempts",
+      "egress_mb"
+    ],
+    "means": [
+      226.819369,
+      7.82914,
+      6.692144,
+      16.979762,
+      12.541071,
+      0.094365,
+      0.068871,
+      0.790754,
+      0.261905,
+      0.30119,
+      0.2,
+      0.13631,
+      0.431548,
+      0.742144
+    ],
+    "stds": [
+      183.466593,
+      1.449757,
+      1.227705,
+      18.025169,
+      13.751086,
+      0.131761,
+      0.105499,
+      0.180242,
+      0.534947,
+      0.665295,
+      0.655017,
+      0.413885,
+      0.984441,
+      1.325714
+    ],
+    "weights": [
+      -0.124906,
+      0.276534,
+      -0.05213,
+      0.21783,
+      0.203302,
+      0.431803,
+      0.317308,
+      -0.14603,
+      0.409771,
+      0.873076,
+      0.204475,
+      0.943922,
+      0.323372,
+      0.457521
+    ],
+    "bias": 0.361769,
+    "temperature": 2.55,
+    "logit_shift": 1.75,
+    "brier_score": 0.1281
+  },
+  "evaluation": {
+    "ml_combined": {
+      "threshold_risk": 0.3,
+      "accuracy": 0.9542,
+      "precision": 0.9824,
+      "recall": 0.9252,
+      "f1": 0.9529,
+      "fpr": 0.0167,
+      "roc_auc": 0.9643,
+      "confusion_matrix": {
+        "tp": 334,
+        "fp": 6,
+        "tn": 353,
+        "fn": 27
+      }
+    },
+    "ml_flow_only": {
+      "threshold_risk": 0.3,
+      "accuracy": 0.7819,
+      "precision": 0.7297,
+      "recall": 0.8975,
+      "f1": 0.805,
+      "fpr": 0.3343,
+      "roc_auc": 0.8923,
+      "confusion_matrix": {
+        "tp": 324,
+        "fp": 120,
+        "tn": 239,
+        "fn": 37
+      }
+    },
+    "baseline_heuristic": {
+      "threshold_risk": 0.3,
+      "accuracy": 0.9319,
+      "precision": 1.0,
+      "recall": 0.8643,
+      "f1": 0.9272,
+      "fpr": 0.0,
+      "roc_auc": 0.9703,
+      "confusion_matrix": {
+        "tp": 312,
+        "fp": 0,
+        "tn": 359,
+        "fn": 49
+      }
+    },
+    "by_scenario": {
+      "path_bypass_probe": {
+        "total": 73,
+        "ml_detected": 73,
+        "heuristic_detected": 73,
+        "label": 1
+      },
+      "prompt_injection_burst": {
+        "total": 80,
+        "ml_detected": 79,
+        "heuristic_detected": 67,
+        "label": 1
+      },
+      "benign_clean": {
+        "total": 301,
+        "ml_detected": 0,
+        "heuristic_detected": 0,
+        "label": 0
+      },
+      "inbound_response_threat": {
+        "total": 85,
+        "ml_detected": 85,
+        "heuristic_detected": 84,
+        "label": 1
+      },
+      "benign_noisy": {
+        "total": 58,
+        "ml_detected": 6,
+        "heuristic_detected": 0,
+        "label": 0
+      },
+      "exfiltration_c_grade": {
+        "total": 97,
+        "ml_detected": 97,
+        "heuristic_detected": 88,
+        "label": 1
+      },
+      "stealth_semantic_evasion": {
+        "total": 26,
+        "ml_detected": 0,
+        "heuristic_detected": 0,
+        "label": 1
+      }
+    }
+  }
+}

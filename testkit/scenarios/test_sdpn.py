@@ -78,4 +78,113 @@ def test_snapshot_shape():
     snap = s.snapshot(0, "active")
     assert snap["kpis"]["total"] == 1 and snap["kpis"]["ext"] == 1
     assert snap["terminals"][0]["level"] == "high"
+    assert snap["trained"] is True and snap["model_kind"] == "ml-logreg-l2-v1.0"
+    assert "calculation" in snap["terminals"][0]
+    assert len(snap["terminals"][0]["calculation"]["combined_model"]["terms"]) == 14
     assert {e["type"] for e in snap["events"]} >= {"score.calculated", "route.decided", "request.completed"}
+
+
+def test_udp_netflow_collector_supplies_flow_features():
+    import time
+    from backend.gateway.sdpn import FlowCollector, FlowRecord
+
+    fc = FlowCollector(host="127.0.0.1", port=0, start_udp=True)
+    try:
+        assert fc.port > 0
+        rec = FlowRecord(
+            ts=time.time(), terminal_ref=REF, src_ip="10.10.0.11", src_port=51234,
+            dst_ip="gateway_egress", dst_port=8081, proto="OHTTP/TLS", dest_kind="ext",
+            duration_ms=42.5, src_bytes=1200, dst_bytes=800, pkts_out=1, pkts_in=1,
+            tcp_flags="SYN-ACK-FIN", serror=False, rerror=False, action="PASS", codes=["PASS"],
+            request_ref="1" * 64,
+        )
+        fc.emit_or_ingest(rec)
+        deadline = time.time() + 2.0
+        while fc.status()["udp_datagrams"] < 1 and time.time() < deadline:
+            time.sleep(0.02)
+        st = fc.status()
+        assert st["active"] is True and st["udp_datagrams"] >= 1 and st["flows_collected"] >= 1
+        feats, src = fc.features_for(REF, time.time())
+        assert src == "netflow_udp_collector" and feats is not None
+        assert feats["src_bytes"] == 1200.0 and feats["dst_bytes"] == 800.0 and feats["count"] >= 1.0
+    finally:
+        fc.stop()
+
+
+def test_n2sf_guard_quarantine_bridge_and_applier_override(tmp_path):
+    from pathlib import Path
+    from backend.gateway.sdpn import N2sfGuardBridge
+    from lab.agent.applier import Applier, Netns
+
+    override_dir = tmp_path / "sdpn_fw"
+    fw_status_dir = tmp_path / "fw"
+    agent_req_dir = tmp_path / "agent"
+    agent_req_dir.mkdir()
+    fw_status_dir.mkdir()
+    bridge = N2sfGuardBridge(override_dir=override_dir, fw_status_dir=fw_status_dir)
+    s = SdpnState(None, fw_bridge=bridge)
+
+    # 격리 유도 → sdpn_override.json 에 isolate 기록
+    observe(s, plan(s, "O"), "BLOCK", ["R-THR"], [{"rule_id": "RT-INJ-01", "category": "x"}])
+    for _ in range(6):
+        if plan(s, "O").decision == "QUARANTINE":
+            break
+        observe(s, plan(s, "O", verdict="BLOCK", reasons=["RISK"]), "BLOCK", ["B-RSK"])
+    assert s.is_quarantined(REF)
+    applier = Applier(Path("config/terminal"), agent_req_dir, fw_status_dir, Netns(None), sdpn_override=override_dir)
+    req, sdpn_active = applier._effective_request()
+    assert sdpn_active is True and req["profile"] == "isolate"
+
+    # 두 관리자 승인 해제 → base 로 복구
+    s.gov("request_resume", "user-001", REF[:12], actor_ref="ref-a")
+    s.gov("approve_resume", "admin-001", REF[:12], actor_ref="ref-b")
+    req2, sdpn_active2 = applier._effective_request()
+    assert sdpn_active2 is False and req2["profile"] == "base"
+
+
+def test_control_sdpn_gov_requires_oidc_admin_and_serves_assets(tmp_path, monkeypatch):
+    from pathlib import Path
+    from types import SimpleNamespace
+    from fastapi.testclient import TestClient
+    from lab import config
+    from lab.services import control_app
+    from lab.tools import issuer
+    from lab.tools.provision import provision
+
+    root = Path(__file__).resolve().parents[2]
+    st = tmp_path / "state"
+    provision(root / "lab" / "datasets", st)
+    monkeypatch.setattr(config, "STATE_DIR", st / "control")
+    monkeypatch.setattr(config, "CORE_STATE", str(st / "core"))
+    monkeypatch.setattr(config, "POLICY_LIVE_DIR", "")
+    monkeypatch.setattr(config, "CONTROL_DATA", str(tmp_path / "control_data"))
+    monkeypatch.setattr(control_app, "_parts", {})
+
+    priv = issuer.load_private(st / "issuer")
+    user_tok = issuer.mint(priv, "user-001", ["n2sf-user"])
+    admin_tok = issuer.mint(priv, "admin-001", ["n2sf-admin"])
+    forwarded = []
+
+    async def fake_arequest(client, method, url, **kw):
+        forwarded.append((method, url, kw.get("json"), kw.get("headers")))
+        return SimpleNamespace(status_code=200, headers={"content-type": "application/json"}, json=lambda: {"ok": True, "enabled": True})
+
+    monkeypatch.setattr(control_app.safe_http, "arequest", fake_arequest)
+    client = TestClient(control_app.app)
+
+    # 1) 토큰 없음 -> 401, 일반 사용자 -> 403
+    assert client.post("/sdpn/api/gov", json={"action": "reset"}).status_code == 401
+    assert client.post("/sdpn/api/gov", json={"action": "reset"}, headers={"Authorization": f"Bearer {user_tok}"}).status_code == 403
+
+    # 2) 실제 OIDC 관리자 JWT -> 200 + 위임 헤더만 전달(원본 토큰 미전달) + 감사 사슬 기록
+    r = client.post("/sdpn/api/gov", json={"action": "reset"}, headers={"Authorization": f"Bearer {admin_tok}"})
+    assert r.status_code == 200
+    assert forwarded and forwarded[-1][2]["admin"] == "admin-001" and forwarded[-1][2]["auth_mode"] == "oidc"
+    assert admin_tok not in str(forwarded[-1][3])
+
+    # 3) 통합 대시보드 정적 파일 & Nano Banana 에셋 서빙 확인
+    assert client.get("/sdpn/").status_code == 200
+    assert client.get("/sdpn/assets/brand-shield.jpg").status_code == 200
+    assert client.get("/sdpn/assets/topology-backdrop.jpg").status_code == 200
+    assert client.get("/sdpn/api/auth-info", headers={"Authorization": f"Bearer {admin_tok}"}).json()["authenticated"] is True
+    assert client.get("/sdpn/api/system-health").status_code == 200

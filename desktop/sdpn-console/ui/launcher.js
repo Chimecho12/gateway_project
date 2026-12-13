@@ -1,13 +1,16 @@
-// 환경 점검 → (갖춰져 있으면) Docker 실행·게이트웨이 구동 → 관제 대시보드 열기.
-// 자동 진행은 시작 전에 5초 카운트다운을 보여 주고 '자동 구동 취소' 로 멈출 수 있다.
+// 단일 통합 데스크톱 콘솔(환경 점검 + 게이트웨이/SDPN 통합 대시보드 + 업무 단말 분할 시연).
 (() => {
   "use strict";
   const { invoke } = window.__TAURI__.core;
   const { listen } = window.__TAURI__.event;
   const $ = (id) => document.getElementById(id);
+  const DASH_URL = "http://127.0.0.1:8087/sdpn/";
+  const TERM_URL = "http://127.0.0.1:8090/";
+
   const S = {
-    report: null, running: null, auto: true, opened: false, upTried: false,
+    report: null, running: null, auto: true, switched: false, upTried: false,
     dockerStarted: false, dockerWaitSince: 0, countdown: null, pollTimer: null,
+    view: "env", consoleLoaded: false, splitLoaded: false,
   };
   const ACTION_LABEL = { start_docker: "Docker Desktop 실행", setup: "환경 준비", up: "게이트웨이 구동", choose_repo: "폴더 입력" };
 
@@ -29,6 +32,23 @@
     const lines = (pre.textContent ? pre.textContent.split("\n") : []).concat(String(line).split("\n"));
     pre.textContent = lines.slice(-800).join("\n");
     pre.scrollTop = pre.scrollHeight;
+  }
+
+  function switchView(view) {
+    S.view = view;
+    document.querySelectorAll(".mtab").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
+    $("viewEnv").classList.toggle("hidden", view !== "env");
+    $("viewConsole").classList.toggle("hidden", view !== "console");
+    $("viewSplit").classList.toggle("hidden", view !== "split");
+    if (view === "console" && !S.consoleLoaded) {
+      $("consoleFrame").src = DASH_URL;
+      S.consoleLoaded = true;
+    }
+    if (view === "split" && !S.splitLoaded) {
+      $("termFrame").src = TERM_URL;
+      $("splitDashFrame").src = DASH_URL + "#live";
+      S.splitLoaded = true;
+    }
   }
 
   function renderList(target, checks) {
@@ -64,14 +84,19 @@
     $("envBadge").textContent = envBad ? `${envBad}개 필요` : "모두 정상";
     $("stackBadge").className = `chip ${r.stack_ready ? "ok" : "warn"}`;
     $("stackBadge").textContent = r.stack_ready ? "구동 중" : "구동 안 됨";
+    $("stackPill").className = `chip ${r.stack_ready ? "ok" : "warn"}`;
+    $("stackPill").textContent = r.stack_ready ? "GATEWAY READY" : "OFFLINE";
     if (r.repo && document.activeElement !== $("repoInput")) $("repoInput").value = r.repo;
+
     const busy = !!S.running;
     document.querySelectorAll("[data-task]").forEach((b) => {
       const t = b.dataset.task;
       b.disabled = busy || (t !== "setup" && !r.engine_ready) || ((t === "scenario" || t === "down") && !r.stack_ready);
     });
-    $("openDash").disabled = !r.stack_ready;
-    $("openTerm").disabled = !r.stack_ready;
+    $("tabConsole").disabled = !r.stack_ready;
+    $("tabSplit").disabled = !r.stack_ready;
+    $("enterConsole").disabled = !r.stack_ready;
+    $("enterSplit").disabled = !r.stack_ready;
     $("taskBadge").className = `chip ${busy ? "warn" : ""}`;
     $("taskBadge").textContent = busy ? `${S.running} 진행 중` : "대기";
   }
@@ -112,13 +137,16 @@
     const r = S.report;
     if (!r || S.running || r.busy) return;
     if (r.stack_ready) {
-      banner("모든 점검 통과 — 게이트웨이가 구동 중입니다. 관제 대시보드를 엽니다.", "ok");
-      if (!S.opened) { S.opened = true; openDash(); }
+      banner("모든 점검 통과 — 단일 통합 관제 콘솔이 준비되었습니다. 상단 탭으로 환경·통합관제·분할시연을 바로 전환할 수 있습니다.", "ok");
+      if (!S.switched) {
+        S.switched = true;
+        switchView("console");
+      }
       return;
     }
     const missing = r.checks.filter((c) => c.group === "env" && !c.ok && c.id !== "engine");
     if (missing.length) {
-      banner(`환경 구성이 부족합니다(${missing.map((c) => c.label).join(", ")}). 빨간 항목의 안내를 따른 뒤 '다시 점검' 을 누르세요.`, "bad");
+      banner(`환경 구성이 부족합니다(${missing.map((c) => c.label).join(", ")}). 안내를 따른 뒤 '다시 점검'을 누르세요.`, "bad");
       return;
     }
     if (!S.auto) {
@@ -139,7 +167,7 @@
     if (!S.upTried) {
       countdown("환경이 갖춰져 있습니다. 게이트웨이를 구동합니다(처음에는 5~10분)", () => { S.upTried = true; runTask("up", "자동"); });
     } else {
-      banner("게이트웨이 구동이 끝나지 않았습니다. 작업 기록을 확인하고 '게이트웨이 구동' 을 다시 누르세요.", "bad");
+      banner("게이트웨이 구동이 끝나지 않았습니다. 작업 기록을 확인하고 '게이트웨이 구동'을 다시 누르세요.", "bad");
     }
   }
 
@@ -149,7 +177,10 @@
       log(`[${source}] ${task} 시작`);
       await invoke("run_task", { task });
       S.running = task;
-      banner(task === "up" ? "게이트웨이 구동 중… (작업 기록에 진행 상황이 나옵니다)" : `${task} 진행 중…`, "info");
+      if (task === "scenario" && S.report && S.report.stack_ready && S.view === "env") {
+        switchView("console");
+      }
+      banner(task === "scenario" ? "7단계 시연 시나리오 실행 중 — 실시간 토폴로지와 ML 계산 패널을 확인하세요!" : `${task} 진행 중…`, "info");
       render();
     } catch (e) {
       banner(`시작 못 함: ${e}`, "bad");
@@ -176,27 +207,37 @@
     }
   }
 
-  async function openDash() {
-    try { await invoke("open_dashboard"); } catch (e) { banner(`대시보드 창 열기 실패: ${e}`, "bad"); }
-  }
-
   listen("task-log", (e) => log(e.payload));
   listen("task-done", (e) => {
     const { task, code } = e.payload;
     S.running = null;
     log(`— ${task} 끝(종료 코드 ${code})`);
     if (code !== 0) banner(`${task} 실패(종료 코드 ${code}). 작업 기록의 마지막 줄을 확인하세요.`, "bad");
-    else if (task === "down") { S.opened = false; S.auto = false; banner("게이트웨이를 내렸습니다.", "warn"); }
-    else banner(`${task} 완료`, "ok");
+    else if (task === "down") {
+      S.switched = false; S.consoleLoaded = false; S.splitLoaded = false; S.auto = false;
+      $("consoleFrame").src = "about:blank";
+      switchView("env");
+      banner("게이트웨이를 내렸습니다.", "warn");
+    } else if (task === "scenario") {
+      banner("7단계 시연 시나리오 완료! 통합 관제 콘솔 04 카드에서 OIDC 관리자 A/B 2인 승인으로 격리를 해제해 보세요.", "ok");
+    } else {
+      banner(`${task} 완료`, "ok");
+    }
     refresh();
   });
+
+  document.querySelectorAll(".mtab").forEach((b) => b.addEventListener("click", () => switchView(b.dataset.view)));
+  $("enterConsole").addEventListener("click", () => switchView("console"));
+  $("enterSplit").addEventListener("click", () => switchView("split"));
+  $("reloadTerm").addEventListener("click", () => { $("termFrame").src = TERM_URL; });
+  $("reloadSplitDash").addEventListener("click", () => { $("splitDashFrame").src = DASH_URL + "#live"; });
 
   $("recheck").addEventListener("click", () => { S.auto = true; refresh(); });
   $("cancelAuto").addEventListener("click", () => {
     S.auto = false;
     clearTimeout(S.countdown); S.countdown = null;
     clearTimeout(S.pollTimer);
-    banner("자동 구동을 멈췄습니다. 아래 버튼으로 직접 진행하세요.", "warn");
+    banner("자동 구동을 멈췄습니다. 직접 진행하세요.", "warn");
   });
   $("saveRepo").addEventListener("click", async () => {
     try {
@@ -212,12 +253,8 @@
     if (b.dataset.task === "down" && !window.confirm("게이트웨이 컨테이너를 모두 내릴까요?")) return;
     runTask(b.dataset.task, "버튼");
   }));
-  $("openDash").addEventListener("click", openDash);
-  $("openTerm").addEventListener("click", async () => {
-    try { await invoke("open_terminal_ui"); } catch (e) { banner(`업무 단말 화면 열기 실패: ${e}`, "bad"); }
-  });
   invoke("login_hint").then((p) => {
-    if (p) $("loginHint").textContent = `업무 단말 화면 로그인: 계정 lab-user, 비밀번호는 ${p} 파일의 N2SF_KC_PW_LAB_USER 값(구동 때 만들어짐).`;
+    if (p) $("loginHint").textContent = `업무 단말 로그인: lab-user / 비밀번호 파일: ${p} (N2SF_KC_PW_LAB_USER)`;
   }).catch(() => {});
 
   refresh();

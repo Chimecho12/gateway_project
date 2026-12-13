@@ -1,23 +1,19 @@
 """SDPN 동적 할당 계산(중간평가 설계 9쪽 표). 순수 계산이며 집행은 게이트웨이 파이프라인이 한다.
 
-점수는 휴리스틱(heuristic-v0.2)이다. 학습한 모델이 아니다. 등급 규칙은 점수보다 먼저 본다.
-점수만으로는 막지 않는다: 점수는 Restrict·격리만 움직이고, 즉시 차단은 게이트웨이의 결정적 판정(DLP·반입)이 맡는다.
-
-  등급  신뢰도(TS)             단계                집행
-  C     무관                    차단                AI 경로 없음(B-GRD). 반복하면 격리
-  S     TS ≥ θ1                 허용(내부)          int-ai 만. 외부 요청은 int-ai 로 배정(S-INT)
-  S     θ2 ≤ TS < θ1           Restrict            int-ai + 집중 감시(S-RST)
-  O     TS ≥ θ1                 허용(외부)          ext-ai(OHTTP + 확인서 + 증거 대조)
-  O     θ2 ≤ TS < θ1           Restrict(하향)       ext-ai 를 막고 int-ai 로 전환(S-RST), 업무 연속성 유지
-  무관  TS < θ2 이고 위험 확인   격리                단말의 AI 경로 전부 차단(S-QRN). 해제는 두 관리자 승인
+신뢰도 모델: L2-정규화 로지스틱 회귀 학습 모델(ml-logreg-l2-v1.0, train_model.py 학습).
+흐름 특징 8종은 UDP NetFlow/IPFIX 수집기(flow_collector.py)가 관측한 실제 전송 레코드에서 산출하며,
+단위 시험 등 수집기 미연결 시에만 게이트웨이 최근 요청 창으로 안전하게 폴백한다.
+등급 규칙은 점수보다 먼저 보며, 점수만으로는 즉시 차단하지 않고 Restrict·격리(위험 확인 결합)를 제어한다.
 """
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+from . import ml_model
+
 THETA_1 = 0.7
 THETA_2 = 0.4
-MODEL_KIND = "heuristic-v0.2"
+MODEL_KIND = "ml-logreg-l2-v1.0"
 FLOW_NAMES = ("duration", "src_bytes", "dst_bytes", "count", "srv_count", "serror_rate", "rerror_rate", "same_srv_rate")
 
 # 게이트웨이 판정 코드 → 신뢰도 특징(6종)
@@ -52,7 +48,7 @@ def _grade_max(a: str, b: str) -> str:
 
 
 def flow_features(h: History, now: float) -> dict:
-    """흐름 특징 8종을 게이트웨이가 본 최근 요청 창에서 계산한다(실습: 별도 NetFlow 수집기 없이 같은 이름의 대리값)."""
+    """수집기 미연결(단위 시험) 시 폴백용 8종 흐름 특징 계산."""
     win = [w for w in h.window if now - w[0] <= 300]
     recent = [w for w in win if now - w[0] <= 60]
     last = win[-1] if win else None
@@ -70,24 +66,53 @@ def flow_features(h: History, now: float) -> dict:
     }
 
 
-def score(h: History, now: float) -> dict:
-    flow = flow_features(h, now)
-    flow_penalty = min(.70, .30 * flow["serror_rate"] + .25 * flow["rerror_rate"] + .10 * (1 - flow["same_srv_rate"])
-                       + .05 * min(flow["count"] / 100, 1))
-    contributors = [
-        {"feature": "flow_risk", "label": "흐름 이상", "delta": -round(flow_penalty, 4)},
-        {"feature": "label_mismatch_count", "label": "표지·내용 불일치", "delta": -min(.30, .12 * h.label_mismatches)},
-        {"feature": "policy_risk_count", "label": "정책 위험(주입·변조 첨부)", "delta": -min(.40, .15 * h.policy_risk_cnt)},
-        {"feature": "path_downgrade_count", "label": "경로 하향·우회", "delta": -min(.35, .18 * h.path_downgrade_cnt)},
-        {"feature": "inbound_fail_count", "label": "반입 실패·응답 위협", "delta": -min(.45, .25 * h.inbound_fail_cnt)},
-        {"feature": "cumulative_external_bytes", "label": "누적 외부 반출량", "delta": -min(.20, h.egress_bytes / 5_000_000)},
-    ]
-    for c in contributors:
-        c["delta"] = round(c["delta"], 4)
-    ts_flow = round(1 - flow_penalty, 4)
-    return {"model_kind": MODEL_KIND, "trained": False, "flow": flow, "ts_flow": ts_flow,
-            "ts_combined": round(max(0.0, 1 + sum(c["delta"] for c in contributors)), 4),
-            "theta_1": THETA_1, "theta_2": THETA_2, "contributors": contributors, "grade_hwm": h.grade}
+def score(
+    h: History,
+    now: float,
+    *,
+    collected_flow: dict[str, float] | None = None,
+    flow_source: str = "gateway_window",
+) -> dict:
+    flow = collected_flow if collected_flow is not None else flow_features(h, now)
+    gw_counters = {
+        "label_mismatches": float(h.label_mismatches),
+        "policy_risk_cnt": float(h.policy_risk_cnt),
+        "path_downgrade_cnt": float(h.path_downgrade_cnt),
+        "inbound_fail_cnt": float(h.inbound_fail_cnt),
+        "c_attempts": float(h.c_attempts),
+        "egress_mb": round(h.egress_bytes / 1_000_000.0, 6),
+    }
+    pred = ml_model.predict_trust(flow, gw_counters)
+    confirmed = h.path_downgrade_cnt + h.policy_risk_cnt + h.inbound_fail_cnt
+    risk_check = {
+        "confirmed_violations": confirmed,
+        "confirmed_threshold": 2,
+        "c_attempts": h.c_attempts,
+        "c_threshold": 3,
+        "high_risk": confirmed >= 2 or h.c_attempts >= 3,
+        "breakdown": {
+            "path_downgrade": h.path_downgrade_cnt,
+            "policy_risk": h.policy_risk_cnt,
+            "inbound_fail": h.inbound_fail_cnt,
+            "response_threat": h.response_threat_cnt,
+            "c_attempts": h.c_attempts,
+        },
+    }
+    return {
+        "model_kind": pred["model_kind"],
+        "algorithm": pred["algorithm"],
+        "trained": pred["trained"],
+        "flow_source": flow_source,
+        "flow": flow,
+        "ts_flow": pred["ts_flow"],
+        "ts_combined": pred["ts_combined"],
+        "theta_1": THETA_1,
+        "theta_2": THETA_2,
+        "contributors": pred["contributors"],
+        "calculation": pred["calculation"],
+        "risk_check": risk_check,
+        "grade_hwm": h.grade,
+    }
 
 
 def level_of(ts: float) -> str:
@@ -106,20 +131,23 @@ class Plan:
     requested: str
     scores: dict
     high_risk: bool = False
+    rule_row: str = ""  # 동적 할당표 중 매칭된 행 ID (시각화 하이라이트용)
 
     def view(self) -> dict:
         out = asdict(self)
-        out["scores"] = {k: self.scores[k] for k in ("model_kind", "ts_flow", "ts_combined", "theta_1", "theta_2", "contributors", "flow")}
+        keep = ("model_kind", "algorithm", "trained", "flow_source", "ts_flow", "ts_combined",
+                "theta_1", "theta_2", "contributors", "flow", "calculation", "risk_check")
+        out["scores"] = {k: self.scores[k] for k in keep if k in self.scores}
         out["reason_ko"] = REASON_KO.get(self.reason, self.reason)
         return out
 
 
 REASON_KO = {
-    "TERMINAL_QUARANTINED": "격리된 단말: 두 관리자 승인 전까지 모든 AI 경로 차단",
+    "TERMINAL_QUARANTINED": "격리된 단말: 두 관리자 승인 전까지 모든 AI 경로 차단 + n2sf_guard 격리",
     "C_NO_AI_ROUTE": "C 등급: AI 경로 없음",
     "GATEWAY_HARD_DENY": "게이트웨이 결정적 차단(점수로 뒤집지 않음)",
     "GATEWAY_HOLD": "게이트웨이 보류",
-    "LOW_TRUST_AND_CONFIRMED_RISK": "신뢰도 θ2 미만 + 위험 행위 확인 → 격리",
+    "LOW_TRUST_AND_CONFIRMED_RISK": "신뢰도 θ2 미만 + 위험 행위 확인 → 격리 + n2sf_guard 적용",
     "S_INTERNAL_ONLY": "S 등급: 내부 AI 만",
     "S_RESTRICT": "S 등급 + 신뢰도 θ1 미만: 내부 AI + 집중 감시",
     "O_EXTERNAL": "O 등급 + 신뢰도 θ1 이상: 외부 AI(OHTTP)",
@@ -130,43 +158,53 @@ REASON_KO = {
 }
 
 
-def decide(h: History, now: float, *, grade: str, requested: str, dlp_verdict: str, dlp_reasons: list[str],
-           quarantined: bool, ext_available: bool, int_available: bool) -> Plan:
+def decide(
+    h: History,
+    now: float,
+    *,
+    grade: str,
+    requested: str,
+    dlp_verdict: str,
+    dlp_reasons: list[str],
+    quarantined: bool,
+    ext_available: bool,
+    int_available: bool,
+    collected_flow: dict[str, float] | None = None,
+    flow_source: str = "gateway_window",
+) -> Plan:
     """requested: 단말이 고른 목적지(ext | int). dlp_verdict·reasons: 요청한 목적지 기준 dlp-svc 판정."""
-    sc = score(h, now)
+    sc = score(h, now, collected_flow=collected_flow, flow_source=flow_source)
     ts = sc["ts_combined"]
     grade = _grade_max(grade, "O")
-    # q(u): 위험 확인. 결정적 위반(정책 위험·경로 하향·반입 실패와 응답 위협)이 창 안에서 2건 이상 쌓였거나 C 반복 시도(시연 기준값)
-    confirmed = h.path_downgrade_cnt + h.policy_risk_cnt + h.inbound_fail_cnt  # 응답 위협(R-THR)은 inbound 에 이미 들어 있다
-    high_risk = confirmed >= 2 or h.c_attempts >= 3
+    high_risk = bool(sc["risk_check"]["high_risk"])
 
-    def plan(decision: str, reason: str, route: str | None = None, code: str | None = None) -> Plan:
-        return Plan(decision, reason, route, code, ts, level_of(ts), grade, requested, sc, high_risk)
+    def plan(decision: str, reason: str, route: str | None = None, code: str | None = None, rule_row: str = "") -> Plan:
+        return Plan(decision, reason, route, code, ts, level_of(ts), grade, requested, sc, high_risk, rule_row)
 
     if quarantined:
-        return plan("QUARANTINE", "TERMINAL_QUARANTINED", code="S-QRN")
+        return plan("QUARANTINE", "TERMINAL_QUARANTINED", code="S-QRN", rule_row="R-QRN")
     if ts < THETA_2 and high_risk:
-        return plan("QUARANTINE", "LOW_TRUST_AND_CONFIRMED_RISK", code="S-QRN")
+        return plan("QUARANTINE", "LOW_TRUST_AND_CONFIRMED_RISK", code="S-QRN", rule_row="R-QRN")
     if grade == "C":
-        return plan("BLOCK", "C_NO_AI_ROUTE")
+        return plan("BLOCK", "C_NO_AI_ROUTE", rule_row="R-C")
     grade_only = dlp_verdict == "BLOCK" and list(dlp_reasons) == ["GRADE_OVER_CEILING"] and grade == "S"
     if dlp_verdict == "BLOCK" and not grade_only:
-        return plan("BLOCK", "GATEWAY_HARD_DENY")
+        return plan("BLOCK", "GATEWAY_HARD_DENY", rule_row="R-DLP")
     if dlp_verdict == "HOLD":
-        return plan("HOLD", "GATEWAY_HOLD")
+        return plan("HOLD", "GATEWAY_HOLD", rule_row="R-DLP")
     if grade == "S":
         if not int_available:
-            return plan("BLOCK", "NO_ROUTE")
+            return plan("BLOCK", "NO_ROUTE", rule_row="R-S-INT")
         if ts >= THETA_1:
-            return plan("ALLOW_INT", "S_INTERNAL_ONLY", "int", "S-INT" if requested == "ext" else None)
-        return plan("RESTRICT_INT", "S_RESTRICT", "int", "S-RST")
+            return plan("ALLOW_INT", "S_INTERNAL_ONLY", "int", "S-INT" if requested == "ext" else None, rule_row="R-S-INT")
+        return plan("RESTRICT_INT", "S_RESTRICT", "int", "S-RST", rule_row="R-S-RST")
     if requested == "int":
-        return plan("ALLOW_INT", "O_INTERNAL_REQUESTED", "int") if int_available else plan("BLOCK", "NO_ROUTE")
+        return plan("ALLOW_INT", "O_INTERNAL_REQUESTED", "int", rule_row="R-S-INT") if int_available else plan("BLOCK", "NO_ROUTE")
     if not ext_available:
-        return plan("RESTRICT_INT", "EXT_SUSPENDED", "int", "S-RST") if int_available else plan("BLOCK", "NO_ROUTE")
+        return plan("RESTRICT_INT", "EXT_SUSPENDED", "int", "S-RST", rule_row="R-O-RST") if int_available else plan("BLOCK", "NO_ROUTE")
     if ts >= THETA_1:
-        return plan("ALLOW_EXT", "O_EXTERNAL", "ext")
-    return plan("RESTRICT_INT", "O_RESTRICT_DOWNSHIFT", "int", "S-RST") if int_available else plan("BLOCK", "NO_ROUTE")
+        return plan("ALLOW_EXT", "O_EXTERNAL", "ext", rule_row="R-O-EXT")
+    return plan("RESTRICT_INT", "O_RESTRICT_DOWNSHIFT", "int", "S-RST", rule_row="R-O-RST") if int_available else plan("BLOCK", "NO_ROUTE")
 
 
 def observe(h: History, now: float, *, grade: str | None, dest_kind: str | None, action: str, codes: list[str],
