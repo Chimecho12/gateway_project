@@ -240,7 +240,8 @@
     const frame = frameOf(ev.source);
     if (!frame) return;
     if (m.type === "n2sf-termui:hello") {
-      ev.source.postMessage({ type: "n2sf-host:hello", features: ["doc-viewer"], v: 1 }, ev.origin);
+      const extra = Array.isArray(window.N2SF_HOST_FEATURES) ? window.N2SF_HOST_FEATURES : []; // integrity_overlay.js 가 "analysis" 를 더한다
+      ev.source.postMessage({ type: "n2sf-host:hello", features: ["doc-viewer", ...extra], v: 1 }, ev.origin);
     } else if (m.type === "n2sf-termui:doc" && m.doc && typeof m.doc === "object") {
       show(frame, ev.origin, m.doc);
     }
