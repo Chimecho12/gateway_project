@@ -14,6 +14,8 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
+use crate::answer_lab::{self, AnalysisStore, DpMeta, Facts, ModelLink, ModelOut, NodeKeys};
+
 const SDPN_HTML: &str = include_str!("../../../../lab/services/sdpn_ui/index.html");
 const SDPN_CSS: &str = include_str!("../../../../lab/services/sdpn_ui/style.css");
 const SDPN_JS: &str = include_str!("../../../../lab/services/sdpn_ui/app.js");
@@ -296,6 +298,36 @@ struct TestState {
     path_rule_hits: HashMap<String, u32>,
     integ: IntegCounts,
     dp: DpSim,
+    keys: NodeKeys,
+    analyses: AnalysisStore,
+    /// 판정에 쓸 외부·내부 AI 모델 이름(처리 증거 model_id). /test/submit 은 Ollama 에서 고른 이름, 나머지는 모의 이름
+    model_names: (String, String),
+}
+
+/// AI 경로에 닿은 요청을 모델 호출·분석으로 넘기는 값(판정 결과)
+struct Job {
+    req_id: String,
+    term_id: String,
+    grade: &'static str,
+    decision: &'static str,
+    action: &'static str,
+    codes: Vec<String>,
+    route: Option<&'static str>,
+    stages: Value,
+    fail: RespFail,
+    reached: bool,
+    req_bytes: u64,
+}
+
+impl RespFail {
+    fn key(self) -> Option<&'static str> {
+        match self {
+            RespFail::None => None,
+            RespFail::Threat => Some("threat"),
+            RespFail::Transport => Some("transport"),
+            RespFail::Evidence => Some("evidence"),
+        }
+    }
 }
 
 /// 응답 무결성 실시간 층 셈(backend/gateway/sdpn/state.py _integrity_counts 와 같은 칸)
@@ -319,11 +351,10 @@ struct DpSim {
     exported: u32,
     excluded_by: HashMap<String, u32>,
     results: HashMap<String, u32>,
-    pending: Vec<f64>,
+    pending: Vec<(f64, &'static str)>, // (증명 결과가 붙을 시각, 등록 ID)
 }
 
-const DP_SIM_REG: &str = "dp-gpt2";
-const DP_SIM_MODEL: &str = "gpt2";
+const DP_SIM_REGISTRY: [(&str, &str); 2] = [("dp-gpt2", "gpt2"), ("dp-gemma3", "gemma3")];
 const DP_SIM_DAILY_CAP: u32 = 5;
 const DP_SIM_PROVE_SEC: f64 = 4.0;
 
@@ -634,6 +665,9 @@ impl TestState {
             path_rule_hits: HashMap::new(),
             integ: IntegCounts::default(),
             dp: DpSim::default(),
+            keys: NodeKeys::new(),
+            analyses: AnalysisStore::default(),
+            model_names: (answer_lab::mock_model("ext-ai").into(), answer_lab::mock_model("int-ai").into()),
         };
         s.seed_initial();
         s
@@ -667,6 +701,7 @@ impl TestState {
         self.path_rule_hits.clear();
         self.integ = IntegCounts::default();
         self.dp = DpSim::default();
+        self.analyses.clear();
         self.record_audit("governance", actor, "reset -> n2sf_guard base (TP-LAB-1)");
         self.push_event(json!({
             "type": "governance.updated",
@@ -717,7 +752,7 @@ impl TestState {
         self.process_request_full(terminal, raw_grade, requested, prompt, simulate_kind, &[])
     }
 
-    /// 첨부까지 받은 요청. 요청 등급은 max(신고 등급, 첨부 등급, 질의 내용 판정)이다.
+    /// 첨부까지 받은 요청(시나리오 단계·시험). 모델은 모의 응답기로 갈음한다. /test/submit 은 decide → (잠금 밖) 모델 → finish.
     fn process_request_full(
         &mut self,
         terminal: &str,
@@ -727,6 +762,23 @@ impl TestState {
         simulate_kind: Option<&str>,
         attachments: &[Attachment],
     ) -> Value {
+        self.model_names = (answer_lab::mock_model("ext-ai").into(), answer_lab::mock_model("int-ai").into());
+        let (res, job) = self.decide(terminal, raw_grade, requested, prompt, simulate_kind, attachments);
+        let model_prompt = answer_lab::compose_prompt(prompt, &[]);
+        let out = job.route.filter(|_| job.reached).map(|r| ModelLink::mock_generate(r, &model_prompt, Some("mock_mode")));
+        self.finish(res, &job, out.as_ref(), prompt, attachments, &model_prompt)
+    }
+
+    /// 판정·SDPN 관측까지. 요청 등급은 max(신고 등급, 첨부 등급, 질의 내용 판정)이다.
+    fn decide(
+        &mut self,
+        terminal: &str,
+        raw_grade: &str,
+        requested: &str,
+        prompt: &str,
+        simulate_kind: Option<&str>,
+        attachments: &[Attachment],
+    ) -> (Value, Job) {
         let now = now_ts();
         self.req_counter += 1;
         let req_id = format!("TM-{:04}", self.req_counter);
@@ -1002,7 +1054,8 @@ impl TestState {
         // 9단계 파이프라인 스테이지 생성(core STAGES 이름 그대로)
         let stages = build_stages(decision, route, action, &codes, fail);
         let candidates = build_candidates(eff_grade, req_kind, route, decision, ext_available);
-        let integrity = integrity_view(&req_id, route, fail);
+        let model_for = if route == Some("int-ai") { self.model_names.1.clone() } else { self.model_names.0.clone() };
+        let integrity = integrity_view(&req_id, route, fail, &model_for);
         self.count_integrity(&integrity);
 
         // 이벤트 스트림 기록
@@ -1062,9 +1115,6 @@ impl TestState {
             "stages": stages,
             "integrity": integrity,
         }));
-        if action == "PASS" && route.is_some() {
-            self.audit_after_response(route == Some("ext-ai"), now);
-        }
 
         let dec_obj = json!({
             "ts": now,
@@ -1161,7 +1211,7 @@ impl TestState {
             }
         };
 
-        json!({
+        let res = json!({
             "ok": action == "PASS",
             "decision": dec_obj,
             "answer": answer_text,
@@ -1169,7 +1219,57 @@ impl TestState {
             "effective_grade": eff_grade,
             "escalated_by": escalated_by,
             "attachments": attachments_json(attachments),
-        })
+        });
+        let job = Job {
+            req_id: req_id.clone(),
+            term_id: term_id.to_string(),
+            grade: eff_grade,
+            decision,
+            action,
+            codes: codes.clone(),
+            route,
+            stages: stages.clone(),
+            fail,
+            reached: route.is_some() && (action == "PASS" || fail != RespFail::None),
+            req_bytes,
+        };
+        (res, job)
+    }
+
+    /// 모델 응답 뒤: 사후 표본 감사(모의)와 응답 무결성 분석을 남기고 단말 응답에 req_id·model_answer 를 붙인다.
+    /// 분석은 GET /test/analysis 로만 읽는다(질의·응답 원문은 SDPN 이벤트·스냅숏에 넣지 않는다).
+    fn finish(&mut self, mut res: Value, job: &Job, out: Option<&ModelOut>, prompt: &str, attachments: &[Attachment], model_prompt: &str) -> Value {
+        let now = now_ts();
+        let dp = self.audit_after_response(job, out, now);
+        let atts: Vec<Value> = attachments.iter().map(|a| json!({ "name": a.name, "grade": a.grade, "chars": a.chars })).collect();
+        let facts = Facts {
+            req_id: &job.req_id,
+            now,
+            terminal: &job.term_id,
+            grade: job.grade,
+            decision: job.decision,
+            action: job.action,
+            codes: &job.codes,
+            route: job.route,
+            stages: &job.stages,
+            fail: job.fail.key(),
+            prompt,
+            attachments: json!(atts),
+            model_prompt,
+            req_bytes: job.req_bytes,
+        };
+        let analysis = answer_lab::build_analysis(&self.keys, &facts, out, dp.as_ref());
+        let delivered = job.action == "PASS";
+        res["req_id"] = json!(job.req_id);
+        res["model_answer"] = match out {
+            None => Value::Null,
+            Some(o) => json!({
+                "model": o.pick.name, "backend": o.pick.backend, "ms": o.ms, "delivered": delivered,
+                "text": if delivered { analysis["received"].clone() } else { Value::Null }, "error": o.error,
+            }),
+        };
+        self.analyses.put(analysis);
+        res
     }
 
     fn count_integrity(&mut self, view: &Value) {
@@ -1189,39 +1289,52 @@ impl TestState {
         }
     }
 
-    /// 응답을 보낸 뒤 표본 선정(core 의 AuditService.after_response 흉내). 외부 경로는 등록 모델(gpt2)로 보고 표본으로 삼고,
-    /// 내부 경로는 등록되지 않은 모델로 본다. 결과는 DP_SIM_PROVE_SEC 뒤 tick_audit 가 붙인다
-    fn audit_after_response(&mut self, external: bool, now: f64) {
-        self.dp.seen += 1;
-        if !external {
-            self.dp.excluded += 1;
-            *self.dp.excluded_by.entry("not_registered".into()).or_insert(0) += 1;
-            self.push_event(json!({ "type": "audit.sample", "outcome": "excluded", "reason": "not_registered", "dp_reg_id": Value::Null, "dest_id": "int-ai", "simulated": true }));
-            return;
+    /// 응답을 보낸 뒤 표본 선정(core 의 AuditService.after_response 흉내, 실제 증명 없음). 외부 응답은 등록 계열(Gemma 3·GPT-2)
+    /// 모델이면 표본, 아니면 미등록. 내부는 미등록. 외부 응답 문제(R-THR·D-EVI)는 시연용으로 표본을 강제하고(일 상한 무시),
+    /// 캡슐을 열지 못한 응답(T-RES)은 대조할 응답이 없어 표본이 아니다. 결과는 DP_SIM_PROVE_SEC 뒤 tick_audit 가 붙인다
+    fn audit_after_response(&mut self, job: &Job, out: Option<&ModelOut>, now: f64) -> Option<DpMeta> {
+        let out = out.filter(|_| job.reached)?;
+        let excluded = |s: &mut Self, dest: &str| {
+            s.dp.seen += 1;
+            s.dp.excluded += 1;
+            *s.dp.excluded_by.entry("not_registered".into()).or_insert(0) += 1;
+            s.push_event(json!({ "type": "audit.sample", "outcome": "excluded", "reason": "not_registered", "dp_reg_id": Value::Null, "dest_id": dest, "simulated": true }));
+            Some(DpMeta { outcome: "excluded", reason: Some("not_registered"), dp_reg_id: None, due: None })
+        };
+        if job.route != Some("ext-ai") {
+            return if job.action == "PASS" { excluded(self, "int-ai") } else { None };
         }
-        if self.dp.sampled >= DP_SIM_DAILY_CAP {
+        if job.fail == RespFail::Transport {
+            return Some(DpMeta { outcome: "none", reason: Some("no_response"), dp_reg_id: None, due: None });
+        }
+        let Some(reg) = answer_lab::dp_reg_for(&out.pick.name) else { return excluded(self, "ext-ai") };
+        let forced = job.fail != RespFail::None;
+        self.dp.seen += 1;
+        if !forced && self.dp.sampled >= DP_SIM_DAILY_CAP {
             self.dp.capped += 1;
-            self.push_event(json!({ "type": "audit.sample", "outcome": "capped", "reason": Value::Null, "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": true }));
-            return;
+            self.push_event(json!({ "type": "audit.sample", "outcome": "capped", "reason": Value::Null, "dp_reg_id": reg, "dest_id": "ext-ai", "simulated": true }));
+            return Some(DpMeta { outcome: "capped", reason: None, dp_reg_id: Some(reg), due: None });
         }
         self.dp.sampled += 1;
         self.dp.exported += 1;
-        self.push_event(json!({ "type": "audit.sample", "outcome": "sampled", "reason": Value::Null, "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": true }));
-        self.push_event(json!({ "type": "audit.exported", "dp_reg_id": DP_SIM_REG, "simulated": true }));
-        self.dp.pending.push(now + DP_SIM_PROVE_SEC);
+        self.push_event(json!({ "type": "audit.sample", "outcome": "sampled", "reason": Value::Null, "dp_reg_id": reg, "dest_id": "ext-ai", "simulated": true }));
+        self.push_event(json!({ "type": "audit.exported", "dp_reg_id": reg, "simulated": true }));
+        let due = now + DP_SIM_PROVE_SEC;
+        self.dp.pending.push((due, reg));
+        Some(DpMeta { outcome: if forced { "forced" } else { "sampled" }, reason: None, dp_reg_id: Some(reg), due: Some(due) })
     }
 
     /// 기한이 된 모의 표본에 결과(A-OK, 신뢰 모드 L)를 붙인다. 스냅숏을 읽기 전에 부른다
     fn tick_audit(&mut self) {
         let now = now_ts();
-        let due = self.dp.pending.iter().filter(|t| **t <= now).count();
-        if due == 0 {
+        let due: Vec<&'static str> = self.dp.pending.iter().filter(|p| p.0 <= now).map(|p| p.1).collect();
+        if due.is_empty() {
             return;
         }
-        self.dp.pending.retain(|t| *t > now);
-        for _ in 0..due {
+        self.dp.pending.retain(|p| p.0 > now);
+        for reg in due {
             *self.dp.results.entry("A-OK".into()).or_insert(0) += 1;
-            self.push_event(json!({ "type": "audit.result", "code": "A-OK", "dp_reg_id": DP_SIM_REG, "trust_mode": "L", "dest_id": "ext-ai", "simulated": true }));
+            self.push_event(json!({ "type": "audit.result", "code": "A-OK", "dp_reg_id": reg, "trust_mode": "L", "dest_id": "ext-ai", "simulated": true }));
         }
     }
 
@@ -1245,8 +1358,8 @@ impl TestState {
         let attached: u32 = d.results.values().sum();
         json!({
             "available": true, "enabled": true, "force": true, "rate": 0.05, "daily_cap": DP_SIM_DAILY_CAP,
-            "export_ready": true, "registry_active": 1, "tokenizer_ready": 1,
-            "registry": [{ "dp_reg_id": DP_SIM_REG, "model_id": DP_SIM_MODEL, "active": true }],
+            "export_ready": true, "registry_active": DP_SIM_REGISTRY.len(), "tokenizer_ready": DP_SIM_REGISTRY.len(),
+            "registry": DP_SIM_REGISTRY.iter().map(|(id, m)| json!({ "dp_reg_id": id, "model_id": m, "active": true })).collect::<Vec<_>>(),
             "sampler": { "seen": d.seen, "selected": d.seen, "sampled": d.sampled, "excluded": d.excluded, "capped": d.capped, "exported": d.exported, "bind_failed": 0 },
             "excluded_by": d.excluded_by,
             "importer": { "attached": attached, "rejected": 0, "expired": 0 },
@@ -1574,7 +1687,7 @@ fn build_stages(decision: &str, route: Option<&str>, action: &str, codes: &[Stri
 const EVIDENCE_STEPS: u32 = 6;
 
 /// backend/gateway/sdpn/integrity.py integrity_view 와 같은 모양(모의라 simulated true). AI 로 보내지 않은 요청이면 Null
-fn integrity_view(req_id: &str, route: Option<&str>, fail: RespFail) -> Value {
+fn integrity_view(req_id: &str, route: Option<&str>, fail: RespFail, model: &str) -> Value {
     let Some(dest) = route else { return Value::Null };
     let ext = dest == "ext-ai";
     let mut h: u64 = 0xcbf29ce484222325;
@@ -1587,7 +1700,6 @@ fn integrity_view(req_id: &str, route: Option<&str>, fail: RespFail) -> Value {
         json!({ "result": "pass", "codes": [] })
     };
     let precheck = if fail == RespFail::Transport { json!({ "result": "not_reached", "codes": [] }) } else { json!({ "result": "pass", "codes": [] }) };
-    let model = if ext { DP_SIM_MODEL } else { "int-sim" };
     let kid = if ext { "NODE-EXT-01" } else { "NODE-INT-01" };
     let evidence = match fail {
         RespFail::Transport => json!({ "result": "not_reached", "steps_passed": 0, "failed_step": Value::Null, "code": Value::Null, "detail": Value::Null,
@@ -2065,11 +2177,32 @@ fn handle_client(mut stream: TcpStream, state: Arc<Mutex<TestState>>) {
                     return;
                 }
             };
-            let res = state
-                .lock()
-                .unwrap()
-                .process_request_full(terminal, grade, requested, prompt, kind, &attachments);
+            let texts: Vec<(String, String)> = attachments
+                .iter()
+                .zip(req["attachments"].as_array().map(|v| v.as_slice()).unwrap_or(&[]))
+                .map(|(a, item)| (a.name.clone(), item["text"].as_str().unwrap_or("").to_string()))
+                .collect();
+            let link = answer_lab::link();
+            let names = (link.pick("ext-ai").name, link.pick("int-ai").name);
+            let (res, job) = {
+                let mut st = state.lock().unwrap();
+                st.model_names = names;
+                st.decide(terminal, grade, requested, prompt, kind, &attachments)
+            };
+            let model_prompt = answer_lab::compose_prompt(prompt, &texts);
+            let out = job.route.filter(|_| job.reached).map(|r| link.generate(r, &model_prompt));
+            let res = state.lock().unwrap().finish(res, &job, out.as_ref(), prompt, &attachments, &model_prompt);
             write_json(&mut stream, 200, &res);
+        }
+        ("GET", "/test/models") => {
+            write_json(&mut stream, 200, &answer_lab::link().status());
+        }
+        ("GET", "/test/analysis") => {
+            let req = query_param(query, "req").unwrap_or_else(|| "latest".into());
+            match state.lock().unwrap().analyses.get(&req, now_ts()) {
+                Some(a) => write_json(&mut stream, 200, &a),
+                None => write_json(&mut stream, 404, &json!({ "error": "not found" })),
+            }
         }
         ("GET", "/test/attachments") => {
             write_json(
@@ -2557,7 +2690,7 @@ mod tests {
         st.tick_audit();
         assert_eq!(st.snapshot(0)["integrity"]["dp"]["results"], json!({}));
         for t in st.dp.pending.iter_mut() {
-            *t = 0.0; // 증명 지연이 지난 것으로
+            t.0 = 0.0; // 증명 지연이 지난 것으로
         }
         st.tick_audit();
         let snap = st.snapshot(0);
@@ -2572,6 +2705,36 @@ mod tests {
         assert!(audit.iter().all(|e| e.get("request").is_none() && e.get("terminal").is_none() && e["simulated"] == true));
         st.reset("t");
         assert_eq!(st.snapshot(0)["integrity"]["dp"]["seen"], 0);
+    }
+
+    #[test]
+    fn submit_returns_the_model_answer_and_the_console_reads_the_analysis() {
+        let st = Arc::new(Mutex::new(TestState::new(0)));
+        let body = json!({ "grade": "O", "requested": "ext", "prompt": "요약해 주세요", "kind": "evidence_mismatch" }).to_string();
+        let (code, r) = http(&st, &post("/test/submit", &body));
+        assert_eq!(code, 200);
+        let m = &r["model_answer"];
+        assert_eq!((m["model"].as_str(), m["backend"].as_str(), m["delivered"].as_bool()), (Some("gpt2"), Some("mock"), Some(false)));
+        assert!(m["text"].is_null()); // 막힌 응답의 글은 단말에 보내지 않는다
+        let req = r["req_id"].as_str().unwrap().to_string();
+        let (code, a) = http(&st, format!("GET /test/analysis?req={req} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
+        assert_eq!(code, 200);
+        assert_eq!((a["evidence"]["sig_ok"].as_bool(), a["evidence"]["hash_match"].as_bool()), (Some(true), Some(false)));
+        assert_eq!((a["deepprove"]["outcome"].as_str(), a["deepprove"]["verify"].as_str()), (Some("forced"), Some("pending")));
+        assert_ne!(a["received"], a["node_output"]);
+        let snap = st.lock().unwrap().snapshot(0).to_string();
+        assert!(!snap.contains(a["received"].as_str().unwrap()) && !snap.contains(a["evidence"]["sig"].as_str().unwrap()));
+        assert_eq!(http(&st, b"GET /test/analysis?req=nope HTTP/1.1\r\nHost: x\r\n\r\n").0, 404);
+        assert_eq!(http(&st, b"GET /test/models HTTP/1.1\r\nHost: x\r\n\r\n").1["mode"], "mock");
+
+        st.lock().unwrap().reset("t");
+        let (_, r) = http(&st, &post("/test/submit", &json!({ "grade": "O", "prompt": "요약", "kind": "benign" }).to_string()));
+        assert_eq!(r["model_answer"]["delivered"], true);
+        assert!(r["model_answer"]["text"].as_str().unwrap().contains("요약"));
+        let (_, a) = http(&st, b"GET /test/analysis HTTP/1.1\r\nHost: x\r\n\r\n");
+        assert_eq!((a["req_id"].as_str(), a["deepprove"]["dp_reg_id"].as_str()), (r["req_id"].as_str(), Some("dp-gpt2")));
+        let (_, blocked) = http(&st, &post("/test/submit", &json!({ "grade": "C", "prompt": "기밀 번역", "kind": "c_exfil" }).to_string()));
+        assert!(blocked["model_answer"].is_null());
     }
 
     #[test]

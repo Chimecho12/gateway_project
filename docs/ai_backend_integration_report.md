@@ -136,9 +136,7 @@ node·node_int 둘 다 lab/services/node_app.py → lab/services/model.py → ba
 - 남은 일:
   - 분할 시연 토폴로지의 외부 AI 서비스·사내 LLM 노드에 노드 `/healthz` 의 `model_id`(예: `gemma-3-270m-it`, `ollama:gemma3:1b`)를 표시한다.
   - 응답 말풍선에 "응답 모델: …"을 붙인다.
-- 테스트 모드에서도 실제 모델을 쓰려면 다음처럼 한다.
-  - 로컬 Ollama(127.0.0.1:11434)가 있으면 int-ai 경로의 답을 Ollama 로 받는다. 없으면 지금처럼 모의 문구로 돌아간다.
-  - 화면에는 어느 쪽인지 표시한다.
+- 테스트 모드: 로컬 Ollama(127.0.0.1:11434)가 있으면 ext-ai·int-ai 경로의 답을 Ollama 모델로 받고, 없으면 모의 응답으로 돌아간다. 단말에 어느 쪽인지 표시한다([실제 AI 환경 가이드 1.1](real_ai_environment_guide.md#11-테스트-모드에서-ollama-모델의-답-받기)). 실제 모드의 내부 AI Ollama 노드(5.2절)는 아직 없다.
 
 ## 6. 이번 PR(#7)에서 함께 한 일
 

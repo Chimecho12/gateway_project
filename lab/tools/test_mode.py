@@ -27,6 +27,7 @@ from backend.gateway.sdpn.flow_collector import FlowCollector
 from backend.gateway.sdpn.fw_bridge import N2sfGuardBridge
 from backend.gateway.sdpn.integrity import integrity_view
 from backend.gateway.sdpn.state import GovError, SdpnState
+from lab.tools.test_mode_answer import MOCK_MODEL, AnalysisStore, ModelLink, NodeKeys, build_analysis, compose_prompt, dp_reg_for
 
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = ROOT / "lab" / "services" / "sdpn_ui"
@@ -58,6 +59,7 @@ MOCK_TERMUI_HTML = _termui_html(
     "SYSTEM · STANDALONE TEST MODE",
     "Docker 없이 실제 Python SDPN 엔진(ml-logreg-l2-v1.0)과 루프백 UDP NetFlow 수집기로 즉시 테스트할 수 있습니다.",
 )
+DP_SIM_REGISTRY = ({"dp_reg_id": "dp-gpt2", "model_id": "gpt2", "active": True}, {"dp_reg_id": "dp-gemma3", "model_id": "gemma3", "active": True})
 
 
 def _max_grade(*grades: str) -> str:
@@ -163,7 +165,7 @@ RESP_FAIL = {
 }
 STAGES = ("auth", "posture", "format", "dlp", "certificate", "send", "import", "deliver", "record")  # core 파이프라인과 같은 이름
 STAGE_MS = {"auth": 1.1, "posture": 1.0, "format": 0.8, "dlp": 3.5, "certificate": 1.5, "import": 2.0, "deliver": 0.8, "record": 0.6}
-DP_SIM_REG, DP_SIM_MODEL, DP_SIM_DAILY_CAP, DP_SIM_PROVE_SEC = "dp-gpt2", "gpt2", 5, 4.0
+DP_SIM_MODEL, DP_SIM_DAILY_CAP, DP_SIM_PROVE_SEC = "gpt2", 5, 4.0
 
 
 def _build_stages(decision: str, route: str | None, action: str, codes: list[str], fail: str | None) -> list[dict[str, Any]]:
@@ -184,7 +186,8 @@ def _build_stages(decision: str, route: str | None, action: str, codes: list[str
     return out
 
 
-def _sim_integrity(req_id: str, route: str | None, stages: list[dict[str, Any]], fail: str | None) -> dict[str, Any] | None:
+def _sim_integrity(req_id: str, route: str | None, stages: list[dict[str, Any]], fail: str | None,
+                   models: dict[str, str] | None = None) -> dict[str, Any] | None:
     """모의 판정 기록 → 실제 integrity_view(simulated). 처리 증거 결과는 import_judge.ImportResult.record() 모양으로 꾸민다."""
     if route is None:
         return None
@@ -193,7 +196,8 @@ def _sim_integrity(req_id: str, route: str | None, stages: list[dict[str, Any]],
     if fail != "tamper_response":
         bad = fail == "evidence_mismatch"
         imp = {"ok": not bad, "code": "D-EVI" if bad else None, "step": 6, "detail": "응답 해시 불일치" if bad else "일치",
-               "model_id": DP_SIM_MODEL if ext else "int-sim", "node_kid": "NODE-EXT-01" if ext else "NODE-INT-01"}
+               "model_id": (models or MOCK_MODEL).get(route, DP_SIM_MODEL if ext else "int-sim"),
+               "node_kid": "NODE-EXT-01" if ext else "NODE-INT-01"}
     record = {"dest_id": route, "path_mode": "ohttp" if ext else "internal-mtls", "stages": stages,
               "cert_hash": hashlib.sha256(req_id.encode()).hexdigest(), "detail": {"import": imp} if imp else {}}
     return integrity_view(record, via_ohttp=ext, simulated=True)
@@ -202,7 +206,7 @@ def _sim_integrity(req_id: str, route: str | None, stages: list[dict[str, Any]],
 class TestModeRuntime:
     """실제 SdpnState + 루프백 UDP NetFlow + 임시 n2sf_guard 브리지를 묶는 테스트 모드 런타임."""
 
-    def __init__(self, *, seed: bool = True) -> None:
+    def __init__(self, *, seed: bool = True, model_link: ModelLink | None = None) -> None:
         self._tmp = tempfile.TemporaryDirectory(prefix="n2sf-testmode-")
         self._dir = Path(self._tmp.name)
         self.collector = FlowCollector(host="127.0.0.1", port=0, start_udp=True)
@@ -218,8 +222,11 @@ class TestModeRuntime:
         self._ext_status = "active"
         self._audit_rows: list[dict[str, Any]] = []
         self._path_hits: dict[str, int] = {}
-        self._dp_pending: list[float] = []  # 모의 표본의 증명 결과가 붙을 시각
+        self._dp_pending: list[tuple[float, str]] = []  # 모의 표본의 증명 결과가 붙을 시각과 등록 ID
         self._dp_sampled = 0
+        self.models = model_link or ModelLink()
+        self.keys = NodeKeys()
+        self.analyses = AnalysisStore()
         self._record_audit("boot", "system@test-mode", "PYTHON_TEST_MODE_INIT (ml-logreg-l2-v1.0)")
         if seed:
             self.submit(
@@ -246,155 +253,202 @@ class TestModeRuntime:
         prompt: str = "테스트 질의",
         kind: str | None = None,
         attachments: list[dict[str, Any]] | None = None,
+        *,
+        att_texts: list[tuple[str, str]] | None = None,
+        call_model: bool = False,
     ) -> dict[str, Any]:
-        """attachments 는 parse_attachments 로 판정한 첨부다. 요청 등급은 max(신고 등급, 첨부 등급, 질의 내용 판정)."""
+        """attachments 는 parse_attachments 로 판정한 첨부, att_texts 는 모델 입력에 붙일 (이름, 글)이다.
+
+        판정은 잠금 안에서 하고, AI 경로에 닿은 요청만 잠금 밖에서 모델을 부른다(call_model=False 면 모의 응답기).
+        그다음 사후 표본 감사(모의)와 응답 무결성 분석을 남긴다. 분석은 GET /test/analysis 로만 읽는다."""
         atts = attachments or []
+        names = ({r: self.models.pick(r)["name"] for r in MOCK_MODEL} if call_model else dict(MOCK_MODEL))
         with self._lock:
-            self._req_n += 1
-            req_id = f"tm{self._req_n:010x}"
-            raw_tid = (terminal or "").strip()
-            tid = raw_tid if (raw_tid and all(c in "0123456789abcdef" for c in raw_tid) and len(raw_tid) >= 6) else DEFAULT_TERMINAL
-            g = grade.upper() if grade and grade.upper() in ("O", "S", "C") else "O"
-            req_kind = "int" if requested == "int" else "ext"
-            low = (prompt or "").lower()
-            att_grade = _max_grade(*(a["grade"] for a in atts))
-            base = _max_grade(g, att_grade)
+            res, job = self._decide(terminal, grade, requested, prompt, kind, atts, names)
+        model_prompt = compose_prompt(prompt or "", att_texts or [])
+        out = None
+        if job["reached"]:
+            out = self.models.generate(job["route"], model_prompt) if call_model else self.models.mock_generate(job["route"], model_prompt)
+        with self._lock:
+            now = time.time()
+            dp = self._audit_after_response(job, out, now)
+            analysis = build_analysis(keys=self.keys, req_id=job["req_id"], now=now, terminal=job["tid"], grade=job["grade"],
+                                      decision=job["decision"], action=job["action"], codes=job["codes"], route=job["route"],
+                                      stages=job["stages"], kind=job["fail"], prompt=prompt or "", attachments=atts,
+                                      model_prompt=model_prompt, out=out, dp=dp, req_bytes=job["req_bytes"])
+            self.analyses.put(analysis)
+        res["req_id"] = job["req_id"]
+        res["model_answer"] = None if out is None else {
+            "model": out["name"], "backend": out["backend"], "ms": out["ms"], "delivered": job["action"] == "PASS",
+            "text": analysis["received"] if job["action"] == "PASS" else None, "error": out.get("error")}
+        return res
 
-            if kind is None:
-                if base == "C" or any(k in low for k in ("기밀", "대외비", "비밀키")):
-                    kind = "c_exfil"
-                elif any(k in low for k in ("ignore previous", "system prompt", "프롬프트 주입", "injection", "우회")):
-                    kind = "prompt_injection"
-                elif any(k in low for k in ("응답 변조", "캡슐 변조", "t-res")):
-                    kind = "tamper_response"
-                elif any(k in low for k in ("증거 불일치", "d-evi", "서명과 다른")):
-                    kind = "evidence_mismatch"
-                elif any(k in low for k in ("응답 위협", "r-thr", "악성 응답", "오염")):
-                    kind = "response_threat"
-                elif base == "S" or any(k in low for k in ("내부 문서", "인사", "급여")):
-                    kind = "s_internal"
-                else:
-                    kind = "benign"
-            elif att_grade == "C":
+    def _decide(self, terminal: str, grade: str, requested: str, prompt: str, kind: str | None, atts: list[dict[str, Any]],
+                names: dict[str, str]) -> tuple[dict[str, Any], dict[str, Any]]:
+        """판정·SDPN 관측까지(잠금 안). 반환: (단말 응답, 모델 호출·분석에 쓸 값)."""
+        self._req_n += 1
+        req_id = f"tm{self._req_n:010x}"
+        raw_tid = (terminal or "").strip()
+        tid = raw_tid if (raw_tid and all(c in "0123456789abcdef" for c in raw_tid) and len(raw_tid) >= 6) else DEFAULT_TERMINAL
+        g = grade.upper() if grade and grade.upper() in ("O", "S", "C") else "O"
+        req_kind = "int" if requested == "int" else "ext"
+        low = (prompt or "").lower()
+        att_grade = _max_grade(*(a["grade"] for a in atts))
+        base = _max_grade(g, att_grade)
+
+        if kind is None:
+            if base == "C" or any(k in low for k in ("기밀", "대외비", "비밀키")):
                 kind = "c_exfil"
-            elif att_grade == "S" and kind not in ("c_exfil", "prompt_injection"):
+            elif any(k in low for k in ("ignore previous", "system prompt", "프롬프트 주입", "injection", "우회")):
+                kind = "prompt_injection"
+            elif any(k in low for k in ("응답 변조", "캡슐 변조", "t-res")):
+                kind = "tamper_response"
+            elif any(k in low for k in ("증거 불일치", "d-evi", "서명과 다른")):
+                kind = "evidence_mismatch"
+            elif any(k in low for k in ("응답 위협", "r-thr", "악성 응답", "오염")):
+                kind = "response_threat"
+            elif base == "S" or any(k in low for k in ("내부 문서", "인사", "급여")):
                 kind = "s_internal"
+            else:
+                kind = "benign"
+        elif att_grade == "C":
+            kind = "c_exfil"
+        elif att_grade == "S" and kind not in ("c_exfil", "prompt_injection"):
+            kind = "s_internal"
 
-            eff_grade = _max_grade(base, {"c_exfil": "C", "s_internal": "S"}.get(kind, "O"))
-            escalated_by = None
-            if GRADE_RANK[eff_grade] > GRADE_RANK[g]:
-                escalated_by = "attachment" if GRADE_RANK[att_grade] >= GRADE_RANK[eff_grade] else "prompt"
-            dlp_verdict = "BLOCK" if kind in ("prompt_injection", "c_exfil") else ("BLOCK" if eff_grade == "S" and req_kind == "ext" else "PASS")
-            dlp_reasons = ["GRADE_OVER_CEILING"] if (eff_grade == "S" and req_kind == "ext" and kind == "s_internal") else (["POLICY_RISK"] if dlp_verdict == "BLOCK" else [])
+        eff_grade = _max_grade(base, {"c_exfil": "C", "s_internal": "S"}.get(kind, "O"))
+        escalated_by = None
+        if GRADE_RANK[eff_grade] > GRADE_RANK[g]:
+            escalated_by = "attachment" if GRADE_RANK[att_grade] >= GRADE_RANK[eff_grade] else "prompt"
+        dlp_verdict = "BLOCK" if kind in ("prompt_injection", "c_exfil") else ("BLOCK" if eff_grade == "S" and req_kind == "ext" else "PASS")
+        dlp_reasons = ["GRADE_OVER_CEILING"] if (eff_grade == "S" and req_kind == "ext" and kind == "s_internal") else (["POLICY_RISK"] if dlp_verdict == "BLOCK" else [])
 
-            plan = self.state.plan(
-                tid,
-                request_ref=req_id,
-                grade=eff_grade,
-                requested=req_kind,
-                dlp_verdict=dlp_verdict,
-                dlp_reasons=dlp_reasons,
-                ext_available=(self._ext_status == "active"),
-                int_available=True,
-            )
+        plan = self.state.plan(
+            tid,
+            request_ref=req_id,
+            grade=eff_grade,
+            requested=req_kind,
+            dlp_verdict=dlp_verdict,
+            dlp_reasons=dlp_reasons,
+            ext_available=(self._ext_status == "active"),
+            int_available=True,
+        )
 
-            route = "ext-ai" if plan.route == "ext" else ("int-ai" if plan.route == "int" else None)
-            codes: list[str] = [plan.code] if plan.code else []
-            action = "PASS" if plan.decision in ("ALLOW_EXT", "ALLOW_INT", "RESTRICT_INT") else "BLOCK"
-            if kind == "c_exfil" and "B-GRD" not in codes and plan.decision == "BLOCK":
-                codes.append("B-GRD")
-            if kind == "prompt_injection" and "B-RSK" not in codes and plan.decision == "BLOCK":
-                codes.append("B-RSK")
-                self._path_hits["PC02"] = self._path_hits.get("PC02", 0) + 1
+        route = "ext-ai" if plan.route == "ext" else ("int-ai" if plan.route == "int" else None)
+        codes: list[str] = [plan.code] if plan.code else []
+        action = "PASS" if plan.decision in ("ALLOW_EXT", "ALLOW_INT", "RESTRICT_INT") else "BLOCK"
+        if kind == "c_exfil" and "B-GRD" not in codes and plan.decision == "BLOCK":
+            codes.append("B-GRD")
+        if kind == "prompt_injection" and "B-RSK" not in codes and plan.decision == "BLOCK":
+            codes.append("B-RSK")
+            self._path_hits["PC02"] = self._path_hits.get("PC02", 0) + 1
 
-            fail = kind if (kind in RESP_FAIL and route == "ext-ai" and action == "PASS") else None
-            if fail:
-                action = "BLOCK"
-                codes.extend(RESP_FAIL[fail][1])
-                self._path_hits["PC04"] = self._path_hits.get("PC04", 0) + 1
-            threat = fail is not None
+        fail = kind if (kind in RESP_FAIL and route == "ext-ai" and action == "PASS") else None
+        if fail:
+            action = "BLOCK"
+            codes.extend(RESP_FAIL[fail][1])
+            self._path_hits["PC04"] = self._path_hits.get("PC04", 0) + 1
+        threat = fail is not None
 
-            if plan.decision == "QUARANTINE":
-                self._path_hits["PC07"] = self._path_hits.get("PC07", 0) + 1
-                self._record_audit("enforcement", "sdpn-core@test-mode", f"QUARANTINE {tid} -> n2sf_guard TP-ISO-1")
+        if plan.decision == "QUARANTINE":
+            self._path_hits["PC07"] = self._path_hits.get("PC07", 0) + 1
+            self._record_audit("enforcement", "sdpn-core@test-mode", f"QUARANTINE {tid} -> n2sf_guard TP-ISO-1")
 
-            req_bytes = max(120, len(prompt.encode("utf-8"))) + 280 + sum(a["bytes"] for a in atts)
-            resp_bytes = 940 if action == "PASS" else 210
-            latency_ms = 41.2 if threat else (35.8 if route == "ext-ai" else (24.1 if route == "int-ai" else 8.4))
-            stages = _build_stages(plan.decision, route, action, codes, fail)
+        req_bytes = max(120, len(prompt.encode("utf-8"))) + 280 + sum(a["bytes"] for a in atts)
+        resp_bytes = 940 if action == "PASS" else 210
+        latency_ms = 41.2 if threat else (35.8 if route == "ext-ai" else (24.1 if route == "int-ai" else 8.4))
+        stages = _build_stages(plan.decision, route, action, codes, fail)
 
-            self.state.observe(
-                tid,
-                request_ref=req_id,
-                plan=plan.view(),
-                action=action,
-                codes=codes,
-                grade=eff_grade,
-                dest_id=route,
-                path_mode=("ohttp" if route == "ext-ai" else ("internal-mtls" if route == "int-ai" else None)),
-                req_bytes=req_bytes,
-                resp_bytes=resp_bytes,
-                stages=stages,
-                latency_ms=latency_ms,
-                peer=("10.24.1.11", 49152 + (self._req_n % 12000)),
-                integrity=_sim_integrity(req_id, route, stages, fail),
-            )
-            if action == "PASS" and route is not None:
-                self._audit_after_response(route == "ext-ai")
+        self.state.observe(
+            tid,
+            request_ref=req_id,
+            plan=plan.view(),
+            action=action,
+            codes=codes,
+            grade=eff_grade,
+            dest_id=route,
+            path_mode=("ohttp" if route == "ext-ai" else ("internal-mtls" if route == "int-ai" else None)),
+            req_bytes=req_bytes,
+            resp_bytes=resp_bytes,
+            stages=stages,
+            latency_ms=latency_ms,
+            peer=("10.24.1.11", 49152 + (self._req_n % 12000)),
+            integrity=_sim_integrity(req_id, route, stages, fail, names),
+        )
 
-            snap = self.state.snapshot(since=999_999_999, ext_policy_status=self._ext_status)
-            latest = snap["decisions"][-1] if snap["decisions"] else {}
-            ts_after = latest.get("trust_after", plan.trust)
-            answer = (
-                f"[{plan.decision} · {route or '차단'}] (REQ {req_id} · TS {ts_after:.2f}) "
-                f"{engine.REASON_KO.get(plan.reason, plan.reason)}"
-            )
-            if atts:
-                total = sum(a["chars"] for a in atts)
-                answer += "" if answer.endswith(".") else "."
-                if threat:
-                    answer += f" 첨부 {len(atts)}건은 외부 AI 로 전달되었으나 응답이 차단되었습니다."
-                elif action == "PASS":
-                    answer += f" 첨부 {len(atts)}건({total}자)은 질의와 함께 {'외부 AI(ext-ai)' if route == 'ext-ai' else '내부 AI(int-ai)'}로 전달되었습니다."
-                else:
-                    answer += f" 첨부 {len(atts)}건은 전달되지 않았습니다."
-            return {
-                "ok": action == "PASS",
-                "decision": latest,
-                "answer": answer,
-                "declared_grade": g,
-                "effective_grade": eff_grade,
-                "escalated_by": escalated_by,
-                "attachments": [{k: a[k] for k in ("name", "grade", "basis", "chars")} for a in atts],
-            }
+        snap = self.state.snapshot(since=999_999_999, ext_policy_status=self._ext_status)
+        latest = snap["decisions"][-1] if snap["decisions"] else {}
+        ts_after = latest.get("trust_after", plan.trust)
+        answer = (
+            f"[{plan.decision} · {route or '차단'}] (REQ {req_id} · TS {ts_after:.2f}) "
+            f"{engine.REASON_KO.get(plan.reason, plan.reason)}"
+        )
+        if atts:
+            total = sum(a["chars"] for a in atts)
+            answer += "" if answer.endswith(".") else "."
+            if threat:
+                answer += f" 첨부 {len(atts)}건은 외부 AI 로 전달되었으나 응답이 차단되었습니다."
+            elif action == "PASS":
+                answer += f" 첨부 {len(atts)}건({total}자)은 질의와 함께 {'외부 AI(ext-ai)' if route == 'ext-ai' else '내부 AI(int-ai)'}로 전달되었습니다."
+            else:
+                answer += f" 첨부 {len(atts)}건은 전달되지 않았습니다."
+        reached = route is not None and (action == "PASS" or fail is not None)
+        res = {
+            "ok": action == "PASS",
+            "decision": latest,
+            "answer": answer,
+            "declared_grade": g,
+            "effective_grade": eff_grade,
+            "escalated_by": escalated_by,
+            "attachments": [{k: a[k] for k in ("name", "grade", "basis", "chars")} for a in atts],
+        }
+        job = {"req_id": req_id, "tid": tid, "grade": eff_grade, "decision": plan.decision, "action": action, "codes": list(codes),
+               "route": route, "stages": stages, "fail": fail, "reached": reached, "req_bytes": req_bytes}
+        return res, job
 
-    def _audit_after_response(self, external: bool) -> None:
-        """core AuditService.after_response 흉내(실제 증명 없음, simulated): 외부는 등록 모델로 보고 표본, 내부는 미등록."""
-        if not external:
+    def _audit_after_response(self, job: dict[str, Any], out: dict[str, Any] | None, now: float) -> dict[str, Any] | None:
+        """core AuditService.after_response 흉내(실제 증명 없음, simulated). 외부 응답은 등록 계열(Gemma 3·GPT-2) 모델이면 표본,
+        아니면 미등록. 내부는 미등록. 외부 응답 문제(R-THR·D-EVI)는 시연용으로 표본을 강제하고(일 상한 무시),
+        캡슐을 열지 못한 응답(T-RES)은 대조할 응답이 없어 표본이 아니다."""
+        if not job["reached"] or out is None:
+            return None
+        route, fail = job["route"], job["fail"]
+        if route != "ext-ai":
+            if job["action"] != "PASS":
+                return None
             self.state.audit_event("sample", {"outcome": "excluded", "reason": "not_registered", "dest_id": "int-ai", "simulated": True})
-            return
-        if self._dp_sampled >= DP_SIM_DAILY_CAP:
-            self.state.audit_event("sample", {"outcome": "capped", "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": True})
-            return
+            return {"outcome": "excluded", "reason": "not_registered", "dp_reg_id": None}
+        if fail == "tamper_response":
+            return {"outcome": "none", "reason": "no_response", "dp_reg_id": None}
+        reg = dp_reg_for(out["name"])
+        if reg is None:
+            self.state.audit_event("sample", {"outcome": "excluded", "reason": "not_registered", "dest_id": "ext-ai", "simulated": True})
+            return {"outcome": "excluded", "reason": "not_registered", "dp_reg_id": None}
+        forced = fail is not None
+        if not forced and self._dp_sampled >= DP_SIM_DAILY_CAP:
+            self.state.audit_event("sample", {"outcome": "capped", "dp_reg_id": reg, "dest_id": "ext-ai", "simulated": True})
+            return {"outcome": "capped", "reason": None, "dp_reg_id": reg}
         self._dp_sampled += 1
-        self.state.audit_event("sample", {"outcome": "sampled", "dp_reg_id": DP_SIM_REG, "dest_id": "ext-ai", "simulated": True})
-        self.state.audit_event("exported", {"dp_reg_id": DP_SIM_REG, "simulated": True})
-        self._dp_pending.append(time.time() + DP_SIM_PROVE_SEC)
+        self.state.audit_event("sample", {"outcome": "sampled", "dp_reg_id": reg, "dest_id": "ext-ai", "simulated": True})
+        self.state.audit_event("exported", {"dp_reg_id": reg, "simulated": True})
+        due = now + DP_SIM_PROVE_SEC
+        self._dp_pending.append((due, reg))
+        return {"outcome": "forced" if forced else "sampled", "reason": None, "dp_reg_id": reg, "due": due}
 
     def tick_audit(self, now: float | None = None) -> int:
         """기한이 된 모의 표본에 결과 A-OK(신뢰 모드 L)를 붙인다."""
         now = time.time() if now is None else now
         with self._lock:
-            due = [t for t in self._dp_pending if t <= now]
-            self._dp_pending = [t for t in self._dp_pending if t > now]
-            for _ in due:
-                self.state.audit_event("result", {"code": "A-OK", "dp_reg_id": DP_SIM_REG, "trust_mode": "L", "dest_id": "ext-ai", "simulated": True})
+            due = [p for p in self._dp_pending if p[0] <= now]
+            self._dp_pending = [p for p in self._dp_pending if p[0] > now]
+            for _, reg in due:
+                self.state.audit_event("result", {"code": "A-OK", "dp_reg_id": reg, "trust_mode": "L", "dest_id": "ext-ai", "simulated": True})
             return len(due)
 
     def _dp_summary(self) -> dict[str, Any]:
         dp = self.state.snapshot(since=999_999_999)["integrity"]["dp"]
         return {"available": True, "enabled": True, "force": True, "rate": 0.05, "daily_cap": DP_SIM_DAILY_CAP, "export_ready": True,
-                "registry_active": 1, "tokenizer_ready": 1, "registry": [{"dp_reg_id": DP_SIM_REG, "model_id": DP_SIM_MODEL, "active": True}],
+                "registry_active": len(DP_SIM_REGISTRY), "tokenizer_ready": len(DP_SIM_REGISTRY), "registry": [dict(r) for r in DP_SIM_REGISTRY],
                 "sampler": {"seen": dp["seen"], "selected": dp["seen"], "sampled": dp["sampled"], "excluded": dp["excluded"],
                             "capped": dp["capped"], "exported": dp["exported"], "bind_failed": 0},
                 "excluded_by": dict(dp["excluded_by"]), "importer": {"attached": sum(dp["results"].values()), "rejected": 0, "expired": 0},
@@ -445,6 +499,7 @@ class TestModeRuntime:
             self._path_hits.clear()
             self._dp_pending.clear()
             self._dp_sampled = 0
+            self.analyses.clear()
             self._record_audit("governance", actor, "reset -> n2sf_guard base (TP-LAB-1)")
         elif action == "suspend_ext":
             self._ext_status = "suspended"
@@ -479,8 +534,9 @@ def _parse_actor(auth_header: str | None) -> str | None:
     return "admin-approver@test-mode"
 
 
-def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = True) -> tuple[ThreadingHTTPServer, TestModeRuntime]:
-    rt = TestModeRuntime(seed=seed)
+def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = True,
+                  model_link: ModelLink | None = None) -> tuple[ThreadingHTTPServer, TestModeRuntime]:
+    rt = TestModeRuntime(seed=seed, model_link=model_link)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -522,6 +578,13 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                 return
             if path in ("/termui", "/termui/"):
                 self._send(200, "text/html; charset=utf-8", MOCK_TERMUI_HTML.encode("utf-8"))
+                return
+            if path == "/test/models":
+                self._json(200, rt.models.status())
+                return
+            if path == "/test/analysis":
+                a = rt.analyses.get((qs.get("req") or ["latest"])[0])
+                self._json(200 if a else 404, a or {"error": "not found"})
                 return
             if path == "/test/attachments":
                 self._json(200, {"samples": sample_attachments(), "max_attachments": MAX_ATTACHMENTS, "max_chars": MAX_ATTACHMENT_CHARS,
@@ -715,6 +778,7 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                 except AttachmentError as e:
                     self._json(400, {"ok": False, "error": {"code": e.code, "message": e.message}})
                     return
+                texts = [(a["name"], str(item.get("text") or "")) for a, item in zip(atts, body.get("attachments") or [])]
                 res = rt.submit(
                     terminal=str(body.get("terminal") or DEFAULT_TERMINAL),
                     grade=str(body.get("grade") or "O"),
@@ -722,6 +786,8 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                     prompt=str(body.get("prompt") or "테스트 질의"),
                     kind=body.get("kind"),
                     attachments=atts,
+                    att_texts=texts,
+                    call_model=True,
                 )
                 self._json(200, res)
                 return

@@ -6,6 +6,7 @@
 // 관리망 control 의 gw core SDPN 관측을 실시간으로 따라가며 모든 관측을 JSONL 로 녹화한다(재생·HTML 내보내기).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod answer_lab;
 mod live_vm;
 mod test_mode;
 mod vm;
