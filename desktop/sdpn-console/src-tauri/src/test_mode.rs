@@ -1759,11 +1759,12 @@ const MOCK_TERMUI_HTML: &str = r#"<!doctype html>
 <style>
   :root { --bg:#fff; --sub:#f8fafc; --ink:#0f172a; --muted:#64748b; --line:#e2e8f0; --blue:#2563eb; --green:#16a34a; --amber:#d97706; --red:#dc2626; --mono:ui-monospace,Consolas,monospace; }
   * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:"Pretendard",-apple-system,"Segoe UI","Malgun Gothic",sans-serif; font-size:12.5px; }
+  html,body { margin:0; height:100%; background:var(--bg); color:var(--ink); font-family:"Pretendard",-apple-system,"Segoe UI","Malgun Gothic",sans-serif; font-size:12.5px; word-break:keep-all; overflow-wrap:break-word; }
   body { display:flex; flex-direction:column; }
-  .head { padding:10px 12px; background:var(--sub); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; }
-  .head b { font-size:12.5px; }
-  .tag { font-family:var(--mono); font-size:10px; font-weight:700; color:#b45309; background:#fef3c7; border:1px solid #fde68a; padding:2px 6px; border-radius:4px; }
+  .head { padding:10px 12px; background:var(--sub); border-bottom:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:8px; }
+  .head b { font-size:12.5px; min-width:0; }
+  .head .tid { white-space:nowrap; }
+  .tag { flex-shrink:0; white-space:nowrap; font-family:var(--mono); font-size:10px; font-weight:700; color:#b45309; background:#fef3c7; border:1px solid #fde68a; padding:2px 6px; border-radius:4px; }
   .presets { padding:8px 10px; border-bottom:1px solid var(--line); display:flex; flex-wrap:wrap; gap:5px; background:#fff; }
   .chip { background:var(--sub); border:1px solid var(--line); border-radius:5px; padding:4px 7px; font-size:11px; color:var(--ink); cursor:pointer; font-weight:600; }
   .chip:hover { border-color:#94a3b8; background:#f1f5f9; }
@@ -1776,17 +1777,24 @@ const MOCK_TERMUI_HTML: &str = r#"<!doctype html>
   .msg.rst { background:#fffbeb; border-color:#fde68a; }
   .msg.blk { background:#fef2f2; border-color:#fecaca; }
   .msg small { display:block; font-family:var(--mono); font-size:10px; color:var(--muted); margin-bottom:3px; }
-  .form { border-top:1px solid var(--line); padding:9px 10px; display:flex; flex-direction:column; gap:6px; background:var(--sub); }
-  .row { display:flex; gap:6px; align-items:center; }
-  select, textarea { font-family:inherit; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; padding:5px 7px; background:#fff; color:var(--ink); }
-  textarea { width:100%; resize:none; height:52px; }
-  .send { background:var(--ink); color:#fff; border:0; border-radius:5px; padding:6px 12px; font-weight:700; cursor:pointer; font-size:12px; }
+  .form { border-top:1px solid var(--line); padding:10px; display:flex; flex-direction:column; gap:8px; background:var(--sub); }
+  .opts { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px; }
+  .opt { display:flex; flex-direction:column; gap:3px; min-width:0; }
+  .opt > span { font-size:10.5px; font-weight:600; color:var(--muted); }
+  select { width:100%; min-width:0; height:30px; font-family:inherit; font-size:12px; border:1px solid #cbd5e1; border-radius:5px; padding:0 6px; background:#fff; color:var(--ink); }
+  select:focus { outline:none; border-color:var(--blue); box-shadow:0 0 0 3px rgba(37,99,235,.12); }
+  .composer { display:flex; flex-direction:column; border:1px solid #cbd5e1; border-radius:7px; background:#fff; }
+  .composer:focus-within { border-color:var(--blue); box-shadow:0 0 0 3px rgba(37,99,235,.12); }
+  .composer textarea { display:block; width:100%; min-height:54px; max-height:150px; resize:none; overflow-y:auto; border:0; outline:none; background:transparent; padding:8px 10px 2px; font-family:inherit; font-size:12px; line-height:1.5; color:var(--ink); }
+  .composer-foot { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:4px 6px 6px 10px; }
+  .hint { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:10.5px; color:var(--muted); }
+  .send { flex-shrink:0; white-space:nowrap; background:var(--ink); color:#fff; border:0; border-radius:5px; padding:6px 12px; font-weight:700; cursor:pointer; font-size:12px; }
   .send:hover { background:#1e293b; }
 </style>
 </head>
 <body>
   <div class="head">
-    <b>업무 단말 입력 (TERM-LAB-001)</b>
+    <b>업무 단말 입력 <span class="tid">(TERM-LAB-001)</span></b>
     <span class="tag">TEST MODE</span>
   </div>
   <div class="presets">
@@ -1800,12 +1808,17 @@ const MOCK_TERMUI_HTML: &str = r#"<!doctype html>
     <div class="msg"><small>SYSTEM · TEST MODE</small>Docker 없이 내장 ML 모델(ml-logreg-l2-v1.0)과 SDPN 정책 엔진으로 즉시 시연할 수 있습니다. 위 프리셋을 누르거나 직접 질의를 입력해 보세요.</div>
   </div>
   <div class="form">
-    <div class="row">
-      <select id="grade"><option value="O">O 등급 (공개)</option><option value="S">S 등급 (민감)</option><option value="C">C 등급 (기밀)</option></select>
-      <select id="target"><option value="ext">요청 목적지: 외부 AI</option><option value="int">요청 목적지: 내부 AI</option></select>
-      <button class="send" id="sendBtn" type="button" style="margin-left:auto">전송 ▶</button>
+    <div class="opts">
+      <label class="opt"><span>보안 등급</span><select id="grade"><option value="O">O 등급 (공개)</option><option value="S">S 등급 (민감)</option><option value="C">C 등급 (기밀)</option></select></label>
+      <label class="opt"><span>요청 목적지</span><select id="target"><option value="ext">외부 AI</option><option value="int">내부 AI</option></select></label>
     </div>
-    <textarea id="prompt" placeholder="질의를 입력하세요 (예: 프롬프트 주입 / 기밀 / 내부 문서 등)"></textarea>
+    <div class="composer">
+      <textarea id="prompt" rows="2" placeholder="질의를 입력하세요 (예: 프롬프트 주입 / 기밀 / 내부 문서 등)"></textarea>
+      <div class="composer-foot">
+        <span class="hint">Enter 전송 · Shift+Enter 줄바꿈</span>
+        <button class="send" id="sendBtn" type="button">전송 ▶</button>
+      </div>
+    </div>
   </div>
 <script>
 (() => {
@@ -1843,23 +1856,31 @@ const MOCK_TERMUI_HTML: &str = r#"<!doctype html>
       add("blk", "오류", String(e));
     }
   }
+  function fit() {
+    promptEl.style.height = "auto";
+    promptEl.style.height = promptEl.scrollHeight + "px";
+  }
+  function sendTyped() {
+    submit(gradeEl.value, targetEl.value, promptEl.value, undefined);
+    promptEl.value = "";
+    fit();
+    promptEl.focus();
+  }
   document.querySelectorAll(".chip").forEach((b) => {
     b.addEventListener("click", () => {
       gradeEl.value = b.dataset.grade;
       targetEl.value = "ext";
       promptEl.value = b.dataset.text;
+      fit();
       submit(b.dataset.grade, "ext", b.dataset.text, b.dataset.kind);
     });
   });
-  document.getElementById("sendBtn").addEventListener("click", () => {
-    submit(gradeEl.value, targetEl.value, promptEl.value, undefined);
-    promptEl.value = "";
-  });
+  document.getElementById("sendBtn").addEventListener("click", sendTyped);
+  promptEl.addEventListener("input", fit);
   promptEl.addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter" && !ev.shiftKey) {
+    if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) {
       ev.preventDefault();
-      submit(gradeEl.value, targetEl.value, promptEl.value, undefined);
-      promptEl.value = "";
+      sendTyped();
     }
   });
 })();
