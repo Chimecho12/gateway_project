@@ -35,8 +35,10 @@ TOKEN_ADMIN_B = "testmode.jwt.admin-approver.n2sf-admin.sigB"
 TERMUI_TEMPLATE = Path(__file__).with_name("test_mode_termui.html")  # 데스크톱 앱 내장 판(test_mode.rs)과 같은 화면 파일
 ATTACHMENTS_DIR = ROOT / "lab" / "datasets" / "attachments"
 ATTACHMENT_SUFFIXES = (".txt", ".csv", ".md")
-MAX_ATTACHMENTS = 3
-MAX_ATTACHMENT_CHARS = 20_000
+MAX_ATTACHMENTS = 10  # 등급별 예시 파일 9건을 한 번에 붙이고도 남는 수
+MAX_ATTACHMENT_CHARS = 20_000  # 건당
+MAX_TOTAL_ATTACHMENT_CHARS = 60_000  # 합계. 첨부만으로는 어떤 글자로 채워도(JSON 이스케이프 6배) MAX_BODY 의 70% 안이다
+MAX_BODY = 512 * 1024
 GRADE_RANK = {"O": 0, "S": 1, "C": 2}
 # 첨부 내용 판정 표현. desktop/sdpn-console/src-tauri/src/test_mode.rs 의 C_TERMS·S_TERMS 와 같은 목록이다
 C_TERMS = ("대외비", "기밀", "secret")
@@ -97,19 +99,44 @@ def judge_attachment(name: str, text: str) -> dict[str, Any]:
     basis = (label_basis or "표지 없음") + (f" · 내용 판정 {content}('{term}')" if content else " · 민감 표현 없음")
     if label and content and GRADE_RANK[content] > GRADE_RANK[label]:
         basis += " → 표지보다 높은 내용 판정 등급 적용"
-    return {"name": name, "grade": grade, "basis": basis, "chars": len(text), "bytes": len(text.encode("utf-8"))}
+    return {"name": name, "grade": grade, "basis": basis, "chars": len(text), "bytes": len(text.encode("utf-8", "surrogatepass"))}
+
+
+class AttachmentError(ValueError):
+    """첨부가 상한을 넘거나 형식이 아니다. 요청 전체를 받지 않는다(일부만 판정하고 나머지를 버리지 않는다)."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(code)
+        self.code = code
+        self.message = message
 
 
 def parse_attachments(raw: object) -> list[dict[str, Any]]:
-    """요청의 attachments([{name, text}])를 3건, 건당 20,000자까지 받아 판정한다. 글은 남기지 않는다."""
-    out: list[dict[str, Any]] = []
+    """요청의 attachments([{name, text}])를 판정한다. 글은 남기지 않는다.
+
+    닫히는 방향: 건수(MAX_ATTACHMENTS)·건당 글자(MAX_ATTACHMENT_CHARS)·합계(MAX_TOTAL_ATTACHMENT_CHARS)를 넘거나 형식이
+    아닌 항목이 있으면 AttachmentError 로 요청 전체를 거절한다. 넘는 첨부를 버리거나 글을 잘라 판정하면 버려진 부분의
+    S·C 표현이 판정에서 빠지기 때문이다(예: 4번째 첨부가 C 인데 3건만 보고 외부 AI 로 보내는 일).
+    """
+    if raw is None:
+        return []
     if not isinstance(raw, list):
-        return out
-    for i, item in enumerate(raw[:MAX_ATTACHMENTS]):
+        raise AttachmentError("bad_attachments", "첨부 목록 형식이 아닙니다.")
+    if len(raw) > MAX_ATTACHMENTS:
+        raise AttachmentError("too_many_attachments", f"첨부는 {MAX_ATTACHMENTS}개까지입니다({len(raw)}개).")
+    out: list[dict[str, Any]] = []
+    total = 0
+    for i, item in enumerate(raw):
         if not isinstance(item, dict) or not isinstance(item.get("text"), str):
-            continue
-        base = str(item.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:120]
-        out.append(judge_attachment(base or f"첨부-{i + 1}", item["text"][:MAX_ATTACHMENT_CHARS]))
+            raise AttachmentError("bad_attachments", f"{i + 1}번째 첨부가 {{name, text}} 형식이 아닙니다.")
+        text = item["text"]
+        base = str(item.get("name") or "").replace("\\", "/").rsplit("/", 1)[-1].strip()[:120] or f"첨부-{i + 1}"
+        if len(text) > MAX_ATTACHMENT_CHARS:
+            raise AttachmentError("attachment_too_long", f"{base}: 첨부 한 건은 {MAX_ATTACHMENT_CHARS:,}자까지입니다.")
+        total += len(text)
+        if total > MAX_TOTAL_ATTACHMENT_CHARS:
+            raise AttachmentError("attachments_too_large", f"첨부 합계는 {MAX_TOTAL_ATTACHMENT_CHARS:,}자까지입니다.")
+        out.append(judge_attachment(base, text))
     return out
 
 
@@ -422,7 +449,8 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                 self._send(200, "text/html; charset=utf-8", MOCK_TERMUI_HTML.encode("utf-8"))
                 return
             if path == "/test/attachments":
-                self._json(200, {"samples": sample_attachments(), "max_attachments": MAX_ATTACHMENTS, "max_chars": MAX_ATTACHMENT_CHARS})
+                self._json(200, {"samples": sample_attachments(), "max_attachments": MAX_ATTACHMENTS, "max_chars": MAX_ATTACHMENT_CHARS,
+                                 "max_total_chars": MAX_TOTAL_ATTACHMENT_CHARS})
                 return
 
             if path == "/sdpn/api/stream":
@@ -562,11 +590,29 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
-            length = min(512 * 1024, int(self.headers.get("Content-Length") or "0"))
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+            except ValueError:
+                length = -1
+            if length < 0 or length > MAX_BODY:
+                # 잘린 본문을 JSON 으로 읽어 기본값으로 처리하지 않는다(닫히는 방향). 4MB 까지는 읽어 버려 클라이언트가
+                # 413 응답을 받게 하고(안 읽고 닫으면 연결 재설정으로 보일 수 있다), 그보다 크면 읽지 않고 닫는다
+                remaining = length if 0 < length <= 4 * 1024 * 1024 else 0
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+                self.close_connection = True
+                self._json(413, {"ok": False, "error": {"code": "body_too_large", "message": f"요청 본문은 {MAX_BODY // 1024}KB 까지입니다."}})
+                return
             raw = self.rfile.read(length) if length > 0 else b"{}"
             try:
                 body = json.loads(raw.decode("utf-8")) if raw else {}
             except ValueError:
+                body = None
+            body_ok = isinstance(body, dict)
+            if not body_ok:
                 body = {}
 
             if path == "/sdpn/api/gov":
@@ -585,13 +631,22 @@ def create_server(host: str = "127.0.0.1", port: int = 18087, *, seed: bool = Tr
                 return
 
             if path == "/test/submit":
+                # 읽을 수 없는 본문을 기본값(O·외부·첨부 없음) 요청으로 처리하지 않는다: 첨부가 있었을 수 있다
+                if not body_ok:
+                    self._json(400, {"ok": False, "error": {"code": "bad_json", "message": "요청 본문이 JSON 객체가 아닙니다."}})
+                    return
+                try:
+                    atts = parse_attachments(body.get("attachments"))
+                except AttachmentError as e:
+                    self._json(400, {"ok": False, "error": {"code": e.code, "message": e.message}})
+                    return
                 res = rt.submit(
                     terminal=str(body.get("terminal") or DEFAULT_TERMINAL),
                     grade=str(body.get("grade") or "O"),
                     requested=str(body.get("requested") or "ext"),
                     prompt=str(body.get("prompt") or "테스트 질의"),
                     kind=body.get("kind"),
-                    attachments=parse_attachments(body.get("attachments")),
+                    attachments=atts,
                 )
                 self._json(200, res)
                 return

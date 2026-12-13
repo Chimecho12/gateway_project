@@ -244,48 +244,85 @@ def test_standalone_test_mode_runtime_and_http():
 
 
 def test_standalone_test_mode_attachments_raise_request_grade():
-    """업무 단말 📎 첨부: 등급별 예시 파일 판정, 요청 등급 = max(신고, 첨부), 화면·예시 목록 응답."""
+    """업무 단말 📎 첨부(여러 개): 등급별 예시 파일 판정, 요청 등급 = max(신고, 모든 첨부), 상한을 넘으면 요청 전체 거절."""
     import threading
     import httpx
+    import pytest
     from backend.common import http as safe_http
     from lab.tools import test_mode
 
     samples = test_mode.sample_attachments()
-    assert [s["grade"] for s in samples] == ["O", "O", "S", "S", "C", "C"]
+    assert "".join(s["grade"] for s in samples) == "OOOSSSCCC"
+    for g in "OSC":  # 등급마다 txt·csv·md 한 건씩
+        assert sorted(s["name"].rsplit(".", 1)[1] for s in samples if s["grade"] == g) == ["csv", "md", "txt"]
     assert all(s["name"][0] == s["grade"] and s["basis"].startswith("문서 표지") for s in samples)
+    assert len(samples) <= test_mode.MAX_ATTACHMENTS and sum(s["chars"] for s in samples) <= test_mode.MAX_TOTAL_ATTACHMENT_CHARS
     mislabeled = test_mode.judge_attachment("memo.txt", "보안등급: O\n민원인 개인정보 포함")
     assert mislabeled["grade"] == "S" and "표지보다 높은" in mislabeled["basis"]
     assert test_mode.judge_attachment("S-보고.txt", "보고 내용")["grade"] == "S"
     assert test_mode.judge_attachment("메모.txt", "회의 메모: 다음 주 일정 공유")["grade"] == "O"
-    parsed = test_mode.parse_attachments([{"name": "C:\\a\\S_x.txt", "text": "a" * 25_000}, {"name": "", "text": "hi"}, {"bad": 1}, {"name": "4", "text": "x"}])
-    assert [(a["name"], a["chars"]) for a in parsed] == [("S_x.txt", test_mode.MAX_ATTACHMENT_CHARS), ("첨부-2", 2)]
+    parsed = test_mode.parse_attachments([{"name": "C:\\a\\S_x.txt", "text": "보고"}, {"name": "", "text": "hi"}])
+    assert [(a["name"], a["grade"]) for a in parsed] == [("S_x.txt", "S"), ("첨부-2", "O")]
+    assert test_mode.parse_attachments(None) == []
 
-    by_grade = {s["grade"]: s for s in samples}
+    # 닫히는 방향: 넘는 첨부를 버리거나 글을 잘라 판정하지 않고 요청 전체를 거절한다(버려진 쪽에 C 표현이 있을 수 있다)
+    def rejected(raw) -> str:
+        with pytest.raises(test_mode.AttachmentError) as e:
+            test_mode.parse_attachments(raw)
+        return e.value.code
+
+    eleven = [{"name": f"O_{i}.txt", "text": "공개"} for i in range(test_mode.MAX_ATTACHMENTS)] + [{"name": "C_끝.txt", "text": "대외비"}]
+    assert rejected(eleven) == "too_many_attachments"
+    assert rejected([{"name": "a", "text": "가" * test_mode.MAX_ATTACHMENT_CHARS + "대외비"}]) == "attachment_too_long"
+    assert rejected([{"name": f"{i}", "text": "a" * 16_000} for i in range(4)]) == "attachments_too_large"
+    assert rejected("not a list") == rejected([{"name": "a"}]) == "bad_attachments"
+
+    by_name = {s["name"]: s for s in samples}
     srv, rt = test_mode.create_server("127.0.0.1", 0, seed=True)
     base = f"http://127.0.0.1:{srv.server_address[1]}"
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
-        with httpx.Client(timeout=5.0) as cl:
+        with httpx.Client(timeout=10.0) as cl:
             page = safe_http.request(cl, "GET", f"{base}/termui/").text
             assert "%%" not in page and "/test/attachments" in page
-            assert 'id="viewer"' in page and "openViewer" in page  # 첨부 열람 창
+            assert 'id="viewer"' in page and "openViewer" in page and "n2sf-termui:doc" in page  # 열람 창(앱 창 전체 또는 화면 안)
             listed = safe_http.request(cl, "GET", f"{base}/test/attachments").json()
             assert all(s["text"] and s["basis"] for s in listed["samples"])  # 열람 창이 쓰는 본문·판정 근거
-            assert [s["name"] for s in listed["samples"]] == [s["name"] for s in samples] and listed["max_attachments"] == 3
+            assert [s["name"] for s in listed["samples"]] == list(by_name)
+            assert (listed["max_attachments"], listed["max_total_chars"]) == (10, 60_000)
 
-            def ask(grade: str, **kw):
-                body = {"grade": "O", "requested": "ext", "prompt": "첨부 자료를 요약해 주세요", **kw,
-                        "attachments": [{"name": by_grade[grade]["name"], "text": by_grade[grade]["text"]}]}
+            def ask(names, grade="O", requested="ext", **kw):
+                body = {"grade": grade, "requested": requested, "prompt": "첨부 자료를 요약해 주세요", **kw,
+                        "attachments": [{"name": n, "text": by_name[n]["text"]} for n in names]}
                 return safe_http.request(cl, "POST", f"{base}/test/submit", json=body).json()
 
-            r = ask("S")
+            names = {g: [s["name"] for s in samples if s["grade"] == g] for g in "OSC"}
+            r = ask(names["O"])
+            assert (r["effective_grade"], r["decision"]["route"], len(r["attachments"])) == ("O", "ext-ai", 3)
+            r = ask(names["O"] + names["S"][:1])  # O 3건 + S 1건 → 요청 전체가 S
             assert r["decision"]["route"] == "int-ai" and r["decision"]["codes"] == ["S-INT"]
             assert (r["declared_grade"], r["effective_grade"], r["escalated_by"]) == ("O", "S", "attachment")
-            assert r["attachments"][0]["grade"] == "S" and "text" not in r["attachments"][0]
-            r = ask("C", kind="benign")
-            assert r["decision"]["codes"] == ["B-GRD"] and "전달되지 않았습니다" in r["answer"]
-            r = ask("O")
-            assert r["effective_grade"] == "O" and r["escalated_by"] is None
+            assert [a["grade"] for a in r["attachments"]] == ["O", "O", "O", "S"] and all("text" not in a for a in r["attachments"])
+            r = ask(names["S"], grade="S", requested="int")
+            assert r["decision"]["route"] == "int-ai" and r["escalated_by"] is None
+            r = ask(names["O"][:2] + names["C"][1:2], kind="benign")  # C 한 건이라도 섞이면 차단
+            assert r["decision"]["codes"] == ["B-GRD"] and r["effective_grade"] == "C" and "전달되지 않았습니다" in r["answer"]
+            r = ask(list(by_name), kind="benign")  # 예시 9건 한 번에
+            assert r["decision"]["codes"] == ["B-GRD"] and len(r["attachments"]) == 9
+
+            before = rt._req_n
+            eleven_body = {"grade": "O", "prompt": "요약", "attachments": [{"name": f"{i}.txt", "text": "a"} for i in range(11)]}
+            res = safe_http.request(cl, "POST", f"{base}/test/submit", json=eleven_body)
+            assert res.status_code == 400 and res.json()["error"]["code"] == "too_many_attachments"
+            assert rt._req_n == before  # 거절한 요청은 판정·기록하지 않는다
+            res = safe_http.request(cl, "POST", f"{base}/test/submit", content=b'{"prompt":"' + "가".encode() * 180_000 + b'"}',
+                                    headers={"Content-Type": "application/json"})
+            assert res.status_code == 413 and res.json()["error"]["code"] == "body_too_large"
+            for bad in (b"{", b"[1]"):  # 읽을 수 없는 본문을 기본값(O·외부·첨부 없음) 요청으로 처리하지 않는다
+                res = safe_http.request(cl, "POST", f"{base}/test/submit", content=bad, headers={"Content-Type": "application/json"})
+                assert res.status_code == 400 and res.json()["error"]["code"] == "bad_json"
+            lone = b'{"prompt":"a","attachments":[{"name":"x.txt","text":"\\ud83d"}]}'  # 외톨이 서로게이트도 500 없이 판정
+            assert safe_http.request(cl, "POST", f"{base}/test/submit", content=lone, headers={"Content-Type": "application/json"}).status_code == 200
     finally:
         srv.shutdown()
         srv.server_close()
