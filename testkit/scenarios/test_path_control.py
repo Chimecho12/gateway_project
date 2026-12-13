@@ -33,6 +33,7 @@ from backend.control.observations import ObservationStore, clean
 from backend.gateway.egress.guard import CompositeGuard, IdentityHygieneCheck, KeyPinCheck, PlaintextDowngradeCheck, from_env, guarded_check
 from backend.pathmon.monitor import RULES, AutoAction, ControlProposal, Pathmon
 from lab.services.admin import loopback_only
+from lab.tools import policy as policy_tool
 from lab.tools.policy import build as build_variant
 from testkit.clients.manifest_client import ManifestClient
 from testkit.fixtures import TEST_KEY_CONFIG_SHA256, build_world, policy_source
@@ -62,10 +63,14 @@ def test_gd01_plain_under_ohttp_required_is_b_pth_and_allowed_only_by_policy():
     assert g.check(ctx("carrier-pigeon"), None, TRANSPORT) == "B-PTH"
 
 
-def test_gd02_key_and_identity_checks_are_placeholders_off_by_default():
-    assert from_env("path").names == ["path", "idn"]  # path 맨 앞, idn 맨 뒤는 설정과 무관(R2-M3)
+def test_gd02_key_pin_check_is_on_by_default_and_fails_closed():
+    assert from_env("path").names == ["path", "key", "idn"]  # path → key → idn 은 설정과 무관(R2-M3, D1 FR-ENC-05)
     assert KeyPinCheck().check(ctx(), "b" * 64, TRANSPORT) == "B-KEY"
     assert KeyPinCheck().check(ctx(), "a" * 64, TRANSPORT) is None
+    assert KeyPinCheck().check(ctx(), None, TRANSPORT) == "B-KEY"  # 키 설정을 받지 못함
+    assert KeyPinCheck().check(ctx(key_id=2), "a" * 64, TRANSPORT) == "B-KEY"  # key_id 가 핀과 다름
+    assert KeyPinCheck().check(ctx(dest_id="other"), "a" * 64, TRANSPORT) == "B-KEY"  # 핀이 없는 목적지
+    assert KeyPinCheck().check(ctx("plain"), None, TRANSPORT) is None  # 평문은 path 검사 몫
     assert IdentityHygieneCheck().check(ctx(headers=["content-type", "Authorization"]), None, TRANSPORT) == "B-IDN"
     full = from_env("path,key,idn")
     assert full.check(ctx(headers=["cookie"]), "a" * 64, TRANSPORT) == "B-IDN"
@@ -114,7 +119,6 @@ def test_egress_rejects_internal_certificate_and_unsigned_experiment(monkeypatch
     issued = w.pipeline.evaluate(body)
     assert issued.certificate is not None
     bundle = w.policy.current()
-    monkeypatch.setattr(egress_app, "RELAY_ID", "relay-test-1")
     monkeypatch.setattr(egress_app, "_parts", {"key_config_sha256": TEST_KEY_CONFIG_SHA256, "core_key": secrets.token_bytes(32),
                                                "boundary_ring": w.boundary_ring, "watch": BundleWatcher(None, KeyRing(), bundle)})
     called = []
@@ -133,7 +137,7 @@ def test_egress_rejects_internal_certificate_and_unsigned_experiment(monkeypatch
 
 
 def _event(stage="import", verdict="block", codes=("D-DRF",), source="core", **kw):
-    e = {"event_version": "2", "ts": time.time(), "source": source, "stage": stage, "verdict": verdict, "request_ref": "a" * 64,
+    e = {"event_version": "3", "ts": time.time(), "source": source, "stage": stage, "verdict": verdict, "request_ref": "a" * 64,
          "terminal_ref": "b" * 64, "actor_ref": None, "transport": "ohttp", "relay_id": None, "dest_id": "ext-ai", "key_id": 1, "key_config_sha256": "c" * 64,
          "attestation": None, "req_bytes_bucket": 1024, "resp_kind": "ohttp", "latency_ms": 1.0, "codes": list(codes), "policy_version": None}
     e.update(kw)
@@ -153,7 +157,11 @@ def test_pm01_invalid_events_are_rejected_and_rules_listed(mon_world):
     assert mon.ingest({"event_version": "1"}) is False and mon.ingest("x") is False
     rules = {r["rule_id"]: r for r in mon.rules.rules_view()}
     assert list(rules) == [f"PC0{i}" for i in range(1, 10)] and len(RULES) == 9
-    assert rules["PC01"]["state"] == "idle" and rules["PC03"]["state"] == "not_implemented"
+    assert rules["PC01"]["state"] == "idle" and rules["PC03"]["state"] == "idle"
+    # 화면의 구현 표시는 실제 검사와 같다(FR-PTH-05): PC03 키 핀, PC04 식별 위생, PC05 릴레이 창, PC06 운영 주체, PC07 반입 창,
+    # PC08 게시값 비교, PC09 패딩(D6 에서 PC05~PC07 을 채웠다)
+    assert all(v["implemented"] for v in rules.values())
+    assert all(rules[r]["state"] == "idle" for r in ("PC05", "PC06", "PC07"))
 
 
 def test_pathmon_requires_fresh_source_bound_event_for_suspension(mon_world, monkeypatch):
@@ -231,21 +239,27 @@ def test_pm04_flow_trace_and_ohttp_status_have_no_raw_text(mon_world):
               _event(stage="send", verdict="pass", codes=[], policy_version=pv),
               _event(stage="egress_sent", verdict="pass", codes=[], source="egress", relay_id="relay-lab-1", policy_version=pv,
                      key_config_sha256=TEST_KEY_CONFIG_SHA256),
-              _event(stage="egress_failed", verdict="block", codes=["T-RES"], source="egress", relay_id="relay-lab-1", resp_kind="json",
+              _event(stage="egress_failed", verdict="block", codes=["T-RES"], source="egress", relay_id="relay-lab-1", resp_kind="unencapsulated",
                      policy_version=pv, key_config_sha256=TEST_KEY_CONFIG_SHA256),
               _event(stage="import", verdict="pass", codes=[], policy_version=pv)]:
         assert mon.ingest(e)
     flow = mon.flow()
     seg = {s["segment_id"]: s for s in flow["segments"]}
     assert seg["terminal-core"]["count"] == 1 and seg["egress-relay"]["count"] == 2 and seg["relay-node"]["count"] == 2
-    assert flow["relays"][0]["relay_id"] == "relay-lab-1" and flow["destinations"][0]["status"] == "active"
+    relays = {r["relay_id"]: r for r in flow["relays"]}
+    # 정책의 릴레이(주·예비)가 먼저, 관측만 된 릴레이는 unlisted. 예전 이름 relay-lab-1 은 relay-a 로 센다(별칭)
+    assert [r["relay_id"] for r in flow["relays"]] == ["relay-test-1", "relay-test-2", "relay-a"] and relays["relay-test-1"]["primary"]
+    assert relays["relay-a"]["role"] == "unlisted" and relays["relay-a"]["count"] == 2 and relays["relay-test-2"]["pc05"] == "idle"
+    assert flow["primary_relay"] == "relay-test-1" and flow["destinations"][0]["status"] == "active"
     steps = mon.aggregator.trace("a" * 64)
     assert [s["stage"] for s in steps] == ["auth", "send", "egress_sent", "egress_failed", "import"]
     assert steps[3]["controls"][0]["code"] == "T-RES"
     st = mon.ohttp_status()
     assert st["kem_id"] == "0x0020" and st["kdf_id"] == "0x0001" and st["aead_id"] == "0x0001"
     assert st["counts"] == {"message/ohttp-req": 2, "message/ohttp-res": 1} and st["unencapsulated_responses"] == 1
-    assert st["pins"][0]["state"] == "match"
+    assert st["pins"][0]["state"] == "match" and st["unencapsulated_window"] == {"window_s": 60, "count": 1}
+    assert st["posting"]["state"] == "match" and st["posting"]["on_mismatch"] == "warn"
+    assert st["padding"] == {"enabled": False, "bucket_bytes": 1024}
     text = json.dumps([flow, steps, st], ensure_ascii=False)
     assert "user-001" not in text and "TERM" not in text
 
@@ -362,10 +376,12 @@ def test_pl02_policy_variants_are_schema_valid():
     src = json.loads((ROOT / "config" / "policy" / "policy.json").read_text(encoding="utf-8"))
     key = SigningKey.generate("POL-ADMIN-01")
     for variants in (["ohttp_required"], ["ohttp_only"], ["gpt2"], ["ohttp_only", "gpt2"]):
-        signed = sign_bundle(key, finalize_source(build_variant(src, variants), {"ext-ai": "d" * 64}))
+        # 원본 판 6 은 근거 칸을 사람이 채운다: 기준 판(provision)으로 채워 서명할 수 있는지 본다
+        signed = sign_bundle(key, finalize_source(policy_tool.baseline_source(src, variants), {"ext-ai": "d" * 64}))
         assert signed["policy_version"] != src["policy_version"]
     gpt2 = build_variant(src, ["gpt2"])
-    assert any(m["model_id"] == "gpt2" for m in gpt2["destinations"][0]["approved_models"])
+    model = next(m for m in gpt2["destinations"][0]["approved_models"] if m["model_id"] == "gpt2")
+    assert model["provenance"]["source"] and model["provenance"]["registered_by"] is None  # 새 항목: 등록자·승인자는 control 이 채운다
 
 
 # 공용 HTTP 안전장치 -----------------------------------------------------------------

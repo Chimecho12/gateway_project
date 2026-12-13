@@ -75,7 +75,13 @@ def _shared_key(world) -> SigningKey:
 def test_xc01_schema_has_only_the_eleven_fields_and_rejects_forbidden(world):
     d = _passed(world)
     x = _issuer(world).for_external_node(d.certificate)
-    assert sorted(x) == sorted(xcert.FIELDS) and len(x) == 11 and x["xcert_version"] == "2"
+    assert sorted(x) == sorted(xcert.FIELDS) and len(x) == 11 and x["xcert_version"] == "1"
+    # 분석서 4.6.2 계약: dest_id 는 노드 공용 식별자, nonce·salt 는 내부 확인서와 같은 바이트의 base64url, 유효기간 60초
+    assert x["dest_id"] == "node-01" and d.certificate.cert["dest_id"] == "ext-ai"
+    assert xcert.decode_bytes(x["nonce"], xcert.NONCE_BYTES).hex() == d.certificate.cert["nonce"] and len(x["nonce"]) == 22
+    assert xcert.salt_hex(x) == d.certificate.salt_hex and len(x["salt"]) == 43
+    assert xcert.nonce_matches(d.certificate.cert["nonce"], x["nonce"]) and not xcert.nonce_matches(d.certificate.cert["nonce"], "A" * 22)
+    assert x["expires_at"] - x["issued_at"] == 60
     assert not schema_errors("external_certificate", x) and xcert.problem(x, world.boundary_ring) is None
     for name in ("key_id", "session_key", "prev_cert_hash", "policy_version", "registry_snapshot", "catalog_hash", "terminal_id",
                  "user_ref", "terminal_ref", "request_ref", "sig", "session"):
@@ -86,11 +92,13 @@ def test_xc01_schema_has_only_the_eleven_fields_and_rejects_forbidden(world):
     assert schema_errors("external_certificate", extra) and xcert.problem(extra, world.boundary_ring) == "schema"
     missing = {k: v for k, v in x.items() if k != "cert_commitment"}
     assert xcert.problem(missing, world.boundary_ring) == "schema"
-    old = _resign(x, _shared_key(world), xcert_version="1")
+    old = _resign(x, _shared_key(world), xcert_version="2")  # 판 2(16진수 nonce·salt) 확인서는 받지 않는다
     assert xcert.problem(old, world.boundary_ring) == "schema"
+    hex_nonce = _resign(x, _shared_key(world), nonce=d.certificate.cert["nonce"])
+    assert xcert.problem(hex_nonce, world.boundary_ring) == "schema"
     schema = json.loads((ROOT / "backend" / "common" / "schemas" / "external_certificate.schema.json").read_text(encoding="utf-8"))
     assert schema["additionalProperties"] is False and sorted(schema["required"]) == sorted(xcert.FIELDS)
-    assert schema["$id"].endswith(":2")
+    assert schema["$id"].endswith(":3")
 
 
 # XC02 ----------------------------------------------------------------------
@@ -106,7 +114,7 @@ def test_xc02_times_are_quantized_and_ttl_is_common(world):
     assert x["issued_at"] % xcert.TIME_QUANTUM == 0
     unquantized = _resign(x, _shared_key(world), issued_at=1_800_000_007, expires_at=1_800_000_007 + xcert.TTL_SECONDS)
     assert xcert.problem(unquantized, world.boundary_ring) == "schema"  # multipleOf 10
-    other_ttl = _resign(x, _shared_key(world), expires_at=x["issued_at"] + 60)
+    other_ttl = _resign(x, _shared_key(world), expires_at=x["issued_at"] + 120)
     assert xcert.problem(other_ttl, world.boundary_ring) == "time"
     assert world.node_ext.check(other_ttl, None, d.outbound_body).code == "N-SIG"
 
@@ -186,7 +194,7 @@ def test_xc04_commitment_opens_and_mismatch_is_d_swp(world):
     importer = world.pipeline.core.importer
     d = _passed(world, "sess-xc04-0001")
     x = _issuer(world).for_external_node(d.certificate)
-    sent = SentContext.from_certificate(x, internal_cert=d.certificate.cert, c_salt_hex=d.certificate.c_salt_hex)
+    sent = SentContext.from_certificate(x, internal_cert=d.certificate.cert, c_salt_hex=d.certificate.c_salt_hex, internal_dest_id="ext-ai")
     assert sent.cert_commitment == x["cert_commitment"] and sent.commitment_opens()
     assert importer.judge(sent, dest, _node_payload(world, d, x)).ok
 
@@ -194,14 +202,14 @@ def test_xc04_commitment_opens_and_mismatch_is_d_swp(world):
     d2 = _passed(world, "sess-xc04-0002")
     x2 = _issuer(world).for_external_node(d2.certificate)
     wrong_salt = dataclasses.replace(d2.certificate, c_salt_hex=xcert.new_c_salt())
-    r = importer.judge(SentContext.from_certificate(x2, internal_cert=wrong_salt.cert, c_salt_hex=wrong_salt.c_salt_hex),
+    r = importer.judge(SentContext.from_certificate(x2, internal_cert=wrong_salt.cert, c_salt_hex=wrong_salt.c_salt_hex, internal_dest_id="ext-ai"),
                        dest, _node_payload(world, d2, x2))
     assert (r.ok, r.code, r.step) == (False, "D-SWP", 4)
 
     # 공용 경계 키를 가진 쪽이 커밋먼트를 바꿔 다시 서명: 노드는 받지만 반입 판정이 커밋먼트를 열지 못한다
     d3 = _passed(world, "sess-xc04-0003")
     x3 = _resign(_issuer(world).for_external_node(d3.certificate), _shared_key(world), cert_commitment="c" * 64)
-    r = importer.judge(SentContext.from_certificate(x3, internal_cert=d3.certificate.cert, c_salt_hex=d3.certificate.c_salt_hex),
+    r = importer.judge(SentContext.from_certificate(x3, internal_cert=d3.certificate.cert, c_salt_hex=d3.certificate.c_salt_hex, internal_dest_id="ext-ai"),
                        dest, _node_payload(world, d3, x3))
     assert (r.ok, r.code, r.step) == (False, "D-SWP", 4)
 
@@ -209,7 +217,7 @@ def test_xc04_commitment_opens_and_mismatch_is_d_swp(world):
     d4 = _passed(world, "sess-xc04-0004")
     x4 = _issuer(world).for_external_node(d4.certificate)
     other = dataclasses.replace(d4.certificate, cert=d3.certificate.cert)
-    r = importer.judge(SentContext.from_certificate(x4, internal_cert=other.cert, c_salt_hex=other.c_salt_hex),
+    r = importer.judge(SentContext.from_certificate(x4, internal_cert=other.cert, c_salt_hex=other.c_salt_hex, internal_dest_id="ext-ai"),
                        dest, _node_payload(world, d4, x4))
     assert (r.ok, r.code, r.step) == (False, "D-SWP", 4)
 
@@ -264,7 +272,8 @@ def test_xc05_node_rejects_non_shared_signatures_with_n_sig_and_swaps_with_n_dig
     d = _passed(world, "sess-xc05-0001")
     x = _issuer(world).for_external_node(d.certificate)
     body = d.outbound_body
-    fresh = lambda: NodePrecheck("ext-ai", Grade.O, world.boundary_ring, clock=lambda: world.clock[0], external=True)  # noqa: E731
+    fresh = lambda: NodePrecheck("node-01", Grade.O, world.boundary_ring, clock=lambda: world.clock[0], external=True)  # noqa: E731
+    assert fresh().check(_resign(x, _shared_key(world), dest_id="ext-ai"), None, body).code == "N-DST"  # 기관 안 목적지 이름은 노드 식별자가 아님
     # 기관별 경계 키(같은 형식의 다른 키 ID)와 기관 확인서 키로 서명
     per_inst = SigningKey.generate("bnd-2026-11")
     assert fresh().check(_resign(x, per_inst, boundary_kid="bnd-2026-11"), None, body).code == "N-SIG"
@@ -318,7 +327,7 @@ def test_xc06_egress_identity_check_allows_only_the_external_certificate(world):
                      None, {}) is None
     assert idn.check(_ctx(x, profile="current", ring=ring, experiments=allowed), None, {}) == "B-IDN"  # 현행인데 내부 확인서가 아님
     # 설정과 무관하게 path 는 맨 앞, idn 은 맨 뒤에 늘 붙는다(R2-M3)
-    assert from_env("path").names == ["path", "idn"]
+    assert from_env("path").names == ["path", "key", "idn"]
 
 
 def test_xc06b_egress_send_refuses_institution_signed_certificate(world, monkeypatch):
@@ -331,7 +340,6 @@ def test_xc06b_egress_send_refuses_institution_signed_certificate(world, monkeyp
     d = _passed(world, "sess-xc06-0101")
     x = _issuer(world).for_external_node(d.certificate)
     bundle = world.policy.current()
-    monkeypatch.setattr(egress_app, "RELAY_ID", "relay-test-1")
     monkeypatch.setattr(egress_app, "_parts", {"key_config_sha256": TEST_KEY_CONFIG_SHA256, "core_key": secrets.token_bytes(32),
                                                "boundary_ring": world.boundary_ring, "watch": BundleWatcher(None, KeyRing(), bundle)})
     called = []

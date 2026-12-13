@@ -24,7 +24,7 @@ bash deploy/vm/common/clock-sync.sh                                       # 고�
 docker compose build && docker compose up -d                              # Keycloak 도 쓰면: docker compose --profile iam up -d
 ```
 
-새 판(열쇠·저장 형식 변경)으로 올릴 때는 옛 `state/` 를 고치지 않고 **새 상태 디렉터리로 다시 프로비저닝하고 모든 구성요소를 함께 전환한다**(deploy/README.md 의 이관 절차와 VM 별 열쇠 표). 정책 판은 관리 PC 에서 `python -m lab.tools.policy apply <판> --state <관리 PC 상태> --live <보낼 폴더>` 로 서명해 이 VM 의 `state/policy_live/` 로 보낸다. 발행 번호가 낮거나 같은 묶음, 해시 사슬이 끊긴 상태 파일은 거부된다(R2-M4).
+새 판(열쇠·저장 형식 변경)으로 올릴 때는 옛 `state/` 를 고치지 않고 **새 상태 디렉터리로 다시 프로비저닝하고 모든 구성요소를 함께 전환한다**(deploy/README.md 의 이관 절차와 VM 별 열쇠 표). 정책 판은 control(이 VM, 관리망 192.168.60.10:8087)에서 초안을 만들고 작성자와 다른 관리자가 승인한 뒤, 관리 PC 에서 승인된 초안만 서명해 이 VM 의 `state/policy_live/` 로 보낸다(`n2sf.ps1 policy-sign <초안 번호>`, 손으로는 `python -m lab.tools.policy sign <초안 번호> --state <관리 PC 상태> --live <보낼 폴더>`). 발행 번호가 낮거나 같은 묶음, 승인서가 맞지 않는 묶음, 해시 사슬이 끊긴 상태 파일은 거부되고(Rejected) 이전 판을 그대로 쓴다(R2-M4, NFR-AVL-03).
 
 Keycloak(`--profile iam`): 렐름 파일의 lab 계정 비밀번호는 `${N2SF_KC_PW_*}` 자리표시자이고, provision 이 무작위로 만든 `state/iam/keycloak.env` 가 가져오기 때 주입한다. 이 파일이 없거나 값이 16자보다 짧으면 Keycloak 이 기동을 거부한다(종료 코드 64). 관리 콘솔 계정은 만들지 않는다.
 

@@ -41,8 +41,10 @@ CODES: dict[str, CodeInfo] = {
     for c in [
         _c("PASS", "반출", "PASS", "전달 허용", "-", "-"),
         # 반출(경계 core)
-        _c("B-AUT", "반출", "BLOCK", "사용자 토큰이 없거나 만료·변조됨, 허용 역할 없음", CONTROL_TBD, "FR-GW-03 OIDC 토큰 검증; 인증 계열"),
-        _c("B-DEV", "반출", "BLOCK", "단말 상태 확인 실패(12/7 뒤 적용, 지금은 '미확인' 기록만)", CONTROL_TBD, "FR-GW-05 2단계; 인증·분리 계열"),
+        _c("B-AUT", "반출", "BLOCK", "사용자 토큰이 없거나 만료·변조됨, 허용 역할 없음, 단말 인증서 없음·폐기", CONTROL_TBD,
+           "FR-GW-03 OIDC 토큰 검증, FR-GW-02 단말 mTLS; 인증 계열"),
+        _c("B-DEV", "반출", "BLOCK", "단말 상태 확인 실패(보고 없음·heartbeat 시한 초과·규칙 불일치·격리)", CONTROL_TBD,
+           "FR-GW-05 2단계, FR-ICN-01·NFR-AVL-04; 인증·분리 계열"),
         _c("B-SCH", "반출", "BLOCK", "스키마·허용 필드·슬롯 형식·템플릿 위반(stream·tools 포함)", CONTROL_TBD, "CDS 변환·검증(구조와 필드 값 검증)"),
         _c("D-COV", "반출", "BLOCK", "매니페스트에 없는 내용이 messages에 포함됨", CONTROL_TBD, "CDS 프로토콜 단절, 매니페스트 완전 피복; 후보 IF-14"),
         _c("B-GRD", "반출", "BLOCK", "요청 등급이 목적지 등급 상한을 넘음", "IF-14", "기본지침 제66조 ④, 제39조의3"),

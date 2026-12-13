@@ -68,6 +68,7 @@ from lab.tools import issuer
 from lab.tools.provision import KEY_PLACEMENT, provision
 from testkit.clients.fake_node import FakeNode
 from testkit.clients.manifest_client import ManifestClient
+from testkit import devices
 from testkit.fixtures import TEST_KEY_CONFIG_SHA256, TEST_TERMINAL_ID, build_world, policy_source
 from testkit.scenarios.test_node_hooks import RuntimeSender, send
 
@@ -183,20 +184,26 @@ def test_ht02_core_cuts_big_body_before_auth_and_never_reads_tokenless_body(stat
 
     monkeypatch.setattr(config, "STATE_DIR", state / "core")
     monkeypatch.setattr(config, "AUDIT_DIR", tmp_path / "audit")
+    monkeypatch.setattr(config, "TERMINALS_DIR", str(tmp_path / "terminals"))
+    devices.allow(state, tmp_path / "terminals")
+    app = devices.with_client_cert(core_app.app, devices.device_pem(state))  # 단말 인증서(mTLS) 수신과 같은 범위
     chunk = b"x" * (64 * 1024)
     big = [chunk] * 32  # 2MiB, Content-Length 없음(스트림)
     token = issuer.mint(issuer.load_private(state / "issuer"), "user-001", extra={"n2sf_tid": "TERM-LAB-001"})
     auth = [(b"authorization", f"Bearer {token}".encode()), (b"x-n2sf-terminal-id", b"TERM-LAB-001")]
     with TestClient(core_app.app):
         # 1) Content-Length 가 상한을 넘으면 인증·본문 읽기 전에 413
-        status, pulled, _ = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions",
+        status, pulled, _ = asyncio.run(_asgi(app, "POST", "/v1/chat/completions",
                                               [(b"content-length", str(MAX_BODY_BYTES + 1).encode()), (b"content-type", b"application/json")], big))
         assert status == 413 and pulled == 0
         # 2) 토큰 없는 큰 스트림: 인증이 먼저라 본문을 한 조각도 읽지 않고 B-AUT
-        status, pulled, body = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json")], big))
+        status, pulled, body = asyncio.run(_asgi(app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json")], big))
+        assert status == 403 and pulled == 0 and json.loads(body)["n2sf"]["codes"] == ["B-AUT"]
+        # 2b) 토큰이 맞아도 단말 인증서가 없으면(평문 수신) 본문을 읽지 않고 B-AUT(FR-GW-02)
+        status, pulled, body = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
         assert status == 403 and pulled == 0 and json.loads(body)["n2sf"]["codes"] == ["B-AUT"]
         # 3) 토큰이 맞아도 스트림이 상한을 넘는 순간 413(상한 근처까지만 읽음)
-        status, pulled, _ = asyncio.run(_asgi(core_app.app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
+        status, pulled, _ = asyncio.run(_asgi(app, "POST", "/v1/chat/completions", [(b"content-type", b"application/json"), *auth], big))
         assert status == 413 and pulled <= MAX_BODY_BYTES // len(chunk) + 1
 
 
@@ -300,7 +307,7 @@ def test_ht04c_dlp_pass_above_destination_ceiling_is_a_contradiction():
 
 
 def test_ht04d_guard_keeps_path_first_idn_last_and_refuses_bad_settings():
-    assert from_env("path").names == ["path", "idn"]
+    assert from_env("path").names == ["path", "key", "idn"]  # D1: 키 핀 검사도 늘 켜짐(FR-ENC-05)
     assert from_env("idn,key,path").names == ["path", "key", "idn"]
     assert from_env("key").names == ["path", "key", "idn"]
     for bad in ("", " , ", "path,bogus", "PATH"):
@@ -809,9 +816,9 @@ def test_ht06d_import_and_node_nonces_are_refused_after_restart(tmp_path):
         return w.clock[0]
 
     path = tmp_path / "replay-node.jsonl"
-    node = NodePrecheck("ext-ai", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
+    node = NodePrecheck("node-01", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
     assert node.check(x, None, d.outbound_body).ok
-    again = NodePrecheck("ext-ai", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
+    again = NodePrecheck("node-01", Grade.O, w.boundary_ring, clock, external=True, ledger=ReplayLedger(path, clock=clock))
     assert again.check(x, None, d.outbound_body).code == "N-RPL"
 
     ipath = tmp_path / "replay-import.jsonl"
@@ -920,7 +927,7 @@ def test_ht08b_control_never_forwards_the_admin_token_to_core(state, monkeypatch
 
 
 def _pc01_event(actor, ref, pv):
-    return {"event_version": "2", "ts": time.time(), "source": "core", "stage": "certificate", "verdict": "block", "request_ref": ref,
+    return {"event_version": "3", "ts": time.time(), "source": "core", "stage": "certificate", "verdict": "block", "request_ref": ref,
             "terminal_ref": "b" * 64, "actor_ref": actor, "transport": "plain", "relay_id": None, "dest_id": "ext-ai", "key_id": None,
             "key_config_sha256": None, "attestation": None, "req_bytes_bucket": 1024, "resp_kind": None, "latency_ms": 1.0,
             "codes": ["B-PTH"], "policy_version": pv}
@@ -1070,6 +1077,7 @@ def test_ht10d_failed_pc02_persists_until_new_signed_resume(tmp_path, monkeypatc
                         telemetry=w.pipeline.core.telemetry, store=w.store, pipeline=w.pipeline.core))
     health = TestClient(core_app.app).get("/healthz").json()
     assert health["pc02"] == {"pending": 1} and health["ok"] is False
+    assert health["device_mtls"] is w.pipeline.core.device_required  # 단말 인증서 필수 여부를 드러낸다(W4 B-H1)
     resume(w.policy_key)
     assert restarted.current().status_of("ext-ai") == "suspended"
     resume(w.resume_key)
@@ -1243,7 +1251,8 @@ def test_ht14_terminal_holds_no_issuer_secret_and_compose_does_not_mount_it(stat
             assert p.name != "issuer_key.json" and secret_d not in p.read_text(encoding="utf-8", errors="replace"), p
     compose = _yaml(ROOT / "docker-compose.yml")
     vols = [str(v) for v in compose["services"]["terminal"].get("volumes", [])]
-    assert vols == ["${N2SF_STATE_ROOT:-./state}/terminal:/state:ro"]  # 상태 폴더 위치만 바꿀 수 있다(검증 스크립트·다중 VM 모의)
+    # 상태 폴더 위치와 단말 영역 이름(term-2 는 terminal2, D5)만 바꿀 수 있다(검증 스크립트·다중 VM 모의)
+    assert vols == ["${N2SF_STATE_ROOT:-./state}/${N2SF_TERMINAL_STATE:-terminal}:/state:ro"]
     for override in (ROOT / "deploy").rglob("compose.override.yml"):
         doc = _yaml(override) or {}
         term = (doc.get("services") or {}).get("terminal") or {}

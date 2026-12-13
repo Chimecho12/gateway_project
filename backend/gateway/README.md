@@ -8,7 +8,7 @@ core 는 단말 요청을 고정 단계(인증 → 단말 상태 → 형식 → 
 | `core/auth.py`, `core/posture.py` | 인증(OIDC, 구현은 `backend/common/oidc.py`), 단말 상태 |
 | `core/manifest/`, `core/labels/` | 매니페스트 재조립·피복 검사, 문서 라벨 읽기 |
 | `core/dlp_client.py` | dlp-svc 호출(IF-API-04, 실패하면 B-ERR) |
-| `core/certificate.py` | 내부 확인서 v3(기관 확인서 키 서명), 외부용 확인서 v2(`backend/common/xcert.py`, 공용 경계 키 서명, 기관 식별 필드는 `cert_commitment` 안에만) |
+| `core/certificate.py` | 내부 확인서 v3(기관 확인서 키 서명), 외부용 확인서(`backend/common/xcert.py`, 분석서 4.6.2 계약 xcert_version "1", 스키마 판 3, 공용 경계 키 서명, 기관 식별 필드는 `cert_commitment` 안에만) |
 | `core/import_judge.py` | 응답 반입 판정(처리 증거·모델 해시·노드 키·확인서 결속과 커밋먼트 열기·응답 해시) |
 | `core/records.py`, `core/statement.py` | 판정 기록 v2, 등급 근거서·안내문 |
 | `core/policy_store.py` | 정책 묶음·목적지 상태 |
@@ -29,7 +29,7 @@ core 는 단말 요청을 고정 단계(인증 → 단말 상태 → 형식 → 
 
 외부 송신 요청은 core와 egress 사이의 전용 키로 인증한다. 경로 ①·②에는 서명된 실험 정책과 `n2sf-experimenter` 역할이 필요하다.
 
-경로 ①·③의 외부 노드는 외부용 확인서 v2(FR-CRT-03~08, DR-SCH-04)만 받는다. 담기는 필드는 11개다: xcert_version, nonce, issued_at, expires_at, dest_id, grade_ceiling, salt, body_digest, cert_commitment, boundary_kid, boundary_sig.
+경로 ①·③의 외부 노드는 외부용 확인서(FR-CRT-03~08, DR-SCH-04, 분석서 4.6.2 계약 xcert_version "1")만 받는다. dest_id 는 정책 목적지의 `xcert_dest_id`(노드 공용 식별자, 예 node-01, 모든 기관이 같은 값), nonce·salt 는 내부 확인서와 같은 바이트를 base64url 로 적고(16·32바이트), 유효기간은 60초다. 담기는 필드는 11개다: xcert_version, nonce, issued_at, expires_at, dest_id, grade_ceiling, salt, body_digest, cert_commitment, boundary_kid, boundary_sig.
 - 기관 확인서 키 ID, 세션 연쇄, 정책·등록부·카탈로그 판, 사용자·단말·요청 참조값은 넣지 않는다. 대신 `cert_commitment = SHA-256(c_salt ‖ JCS(내부 확인서))` 로만 가리킨다.
 - c_salt 는 요청마다 32바이트 무작위다. core 의 내부 확인서 보관소(`S_STORE/commitment_salts.jsonl`)에만 두며 판정 기록·읽기 API·텔레메트리에는 넣지 않는다.
 - 서명은 승인된 기관 게이트웨이들이 함께 쓰는 공용 경계 키(`state/core/keys/boundary_shared_signing.json`, 키 ID `bnd-2026-12`)로 한다. 시각은 10초 단위로 내리고 유효기간은 120초로 모든 기관이 같다.
@@ -63,7 +63,7 @@ N2SF_STATE=state/egress N2SF_RELAY_URL=http://127.0.0.1:8082 N2SF_PATHMON_URL=ht
 | `N2SF_RUNTIME_DIR` | 재전송 장부(텔레메트리·반입 nonce·봉투·위임)를 파일로 남기는 곳. 비우면 기동 시각 이전 값을 거부하는 울타리로 동작(R2-L1) |
 | `N2SF_STORE_RECHECK_SECONDS` | 쓰기 실패 후 봉인 사슬을 재검증할 수 있는 최소 간격(기본 5초, 유한한 양수). 기다리는 동안에는 쓰기를 거부한다 |
 | `N2SF_STORE_LOCK_WAIT_SECONDS` | core 기동 시 사용 중인 봉인 저장소 잠금의 최대 대기 시간(기본 5초, 유한한 0 이상). 0이면 즉시 거부한다 |
-| `N2SF_GUARD_CHECKS` | egress 송신 검사 목록. path 는 항상 맨 앞, idn 은 맨 뒤. 비었거나 모르는 이름이면 egress 가 기동하지 않는다(R2-M3) |
+| `N2SF_GUARD_CHECKS` | 예전 설정과의 호환용. egress 송신 검사는 설정과 무관하게 path → key → idn 이 늘 들어간다(D1). 비었거나 모르는 이름이면 egress 가 기동하지 않는다(R2-M3) |
 
 저장소 3판은 판정 기록·내부 확인서·열기 재료를 AES-256-GCM으로 봉인한다. 기동 시 파일 종류마다 순번·사슬 해시·봉인한 마지막 위치를 검증한다. 판 1·2는 읽을 수 있고 다음 쓰기부터 사슬에 포함된다. 기본 경로는 `./secure/sealed_audit` 이다. 열쇠와 암호문에 모두 접근할 수 있는 호스트 사용자는 복호할 수 있다. 운영에서는 별도 보호를 적용한 호스트 볼륨을 `S_STORE`로 지정한다.
 

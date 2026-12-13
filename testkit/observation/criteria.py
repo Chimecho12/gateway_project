@@ -42,3 +42,22 @@ O01PLUS_EXPECT = {"plain": "중계자가 평문을 봄(노출 = 표본 수)", "o
 
 # 2판의 기관 식별 필드에서 세지 않는 것(모든 기관이 같은 값이거나 운반 수단 자체)
 NOT_COUNTED = ("certificate.boundary_kid", "header.n2sf-certificate")
+
+# 발표 뒤 시험(FR-TST-05 의 AT02·AT03·LK01·AN02~AN05, O03). 2판 기준·시드는 그대로 두고 이 절만 더했다(testkit/observation/later.py).
+# 같은 단계 커밋에 기준과 측정이 함께 들어갔다(측정 전에 이 값을 고정했다: criteria.md '발표 뒤 시험' 절).
+LATER_FIXED_AT = "2026-12-12T10:00+09:00"
+LATER_N = 5  # 합성 기관 A~E
+LATER_TRAIN = 40
+LATER_TEST = 60
+AT03_N = (1, 2, 5)
+LINK_MARGIN = 0.05  # LK01: |AUC(O2) − AUC(내용 기준선)| 허용폭
+LATER_CRITERIA = {
+    "AT02": ("below_h", "a(O2) < a(H), 차이를 보고", "확정 미탐 표본에서 a(O2) < a(H)"),
+    "AT03": ("at_chance", "중립 a ≈ 1/N", "N 마다 Wilson 95% 구간이 1/N 을 포함"),
+    "O03": ("at_chance", "노드 기록만으로 기관 A·B 구분 불가", "Wilson 95% 구간이 1/2 을 포함"),
+    "LK01": ("link_baseline", "O2 의 연결 AUC 가 내용 기준선 수준", "|AUC(O2) − AUC(내용)| ≤ 0.05"),
+    "AN02": ("link_one", "연결 AUC ≈ 1(C3 위반)", "AUC ≥ 0.9"),
+    "AN03": ("link_one", "세션 안 연결 AUC ≈ 1(경계 사례)", "AUC ≥ 0.9"),
+    "AN04": ("near_one", "a ≈ 1(C2 위반)", "Wilson 95% 하한 > 1/N, a ≥ 0.9"),
+    "AN05": ("near_one", "a ≈ 1(C1 위반, 공모 모사)", "Wilson 95% 하한 > 1/N, a ≥ 0.9"),
+}

@@ -28,7 +28,7 @@ RAW_KEYS = {"messages", "content", "prompt", "text", "raw", "body", "sub", "term
 
 
 def event(ref: str, stage: str, verdict: str = "pass", codes=(), pv: str | None = None, **kw) -> dict:
-    e = {"event_version": "2", "ts": time.time(), "source": "core", "stage": stage, "verdict": verdict, "request_ref": ref,
+    e = {"event_version": "3", "ts": time.time(), "source": "core", "stage": stage, "verdict": verdict, "request_ref": ref,
          "terminal_ref": "d" * 64, "actor_ref": "e" * 64, "transport": "ohttp", "relay_id": None, "dest_id": "ext-ai", "key_id": 1,
          "key_config_sha256": "f" * 64, "attestation": None, "req_bytes_bucket": 1024, "resp_kind": None, "latency_ms": 1.0,
          "codes": list(codes), "policy_version": pv}

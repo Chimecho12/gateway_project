@@ -1,0 +1,85 @@
+{
+  "dictionary_version": "1",
+  "codes": [
+    {
+      "code": "A-OK",
+      "scope": "sample",
+      "meaning": "일치",
+      "condition": "검증 성공, 증명된 출력과 서빙 출력이 같음(Gemma 3 는 증명 쪽 뒤 이어짐 허용)",
+      "follow_up": "없음",
+      "proposal": null
+    },
+    {
+      "code": "A-QNT",
+      "scope": "sample",
+      "meaning": "정수·실수 불일치(정직)",
+      "condition": "검증 성공, 출력 다름, 보조 판정에서 서빙 출력 = 승인 실수 모델 출력",
+      "follow_up": "기준선 누적",
+      "proposal": null
+    },
+    {
+      "code": "A-MDL",
+      "scope": "sample",
+      "meaning": "모델 불일치",
+      "condition": "검증 성공, 출력 다름, 보조 판정에서 서빙 출력 ≠ 승인 실수 모델 출력",
+      "follow_up": "목적지 정지 제안",
+      "proposal": "suspend_destination"
+    },
+    {
+      "code": "A-UNK",
+      "scope": "sample",
+      "meaning": "불일치(개별 판단 불가)",
+      "condition": "검증 성공, 출력 다름, 보조 판정 없음(O 모드)",
+      "follow_up": "집계 판정으로",
+      "proposal": null
+    },
+    {
+      "code": "A-VRF",
+      "scope": "sample",
+      "meaning": "검증 실패",
+      "condition": "verify 종료 코드 ≠ 0, 키·창·EOS 불일치, 프롬프트 불일치",
+      "follow_up": "2건 이상이면 증명자 점검 제안",
+      "proposal": "check_prover"
+    },
+    {
+      "code": "A-BND",
+      "scope": "sample",
+      "meaning": "결속 실패",
+      "condition": "다이제스트 재계산 또는 토큰 왕복 확인 실패",
+      "follow_up": "저장소·노드 메타데이터 점검",
+      "proposal": null
+    },
+    {
+      "code": "A-ERR",
+      "scope": "sample",
+      "meaning": "도구·자원 오류",
+      "condition": "메모리 부족, 시간 초과, 실행 오류(재시도 1회 뒤)",
+      "follow_up": "자원 점검",
+      "proposal": null
+    },
+    {
+      "code": "A-EXP",
+      "scope": "sample",
+      "meaning": "기한 초과",
+      "condition": "보관 기한 안에 감사하지 못함(게이트웨이가 씀)",
+      "follow_up": "표본 상한 재조정",
+      "proposal": null
+    },
+    {
+      "code": "G-OK",
+      "scope": "aggregate",
+      "meaning": "집계 정상",
+      "condition": "최근 n건 불일치 수 < m*",
+      "follow_up": "없음",
+      "proposal": null
+    },
+    {
+      "code": "G-ALM",
+      "scope": "aggregate",
+      "meaning": "집계 경보",
+      "condition": "최근 n건 불일치 수 ≥ m*",
+      "follow_up": "목적지 정지 제안, 기준선 재측정",
+      "proposal": "suspend_destination"
+    }
+  ]
+}

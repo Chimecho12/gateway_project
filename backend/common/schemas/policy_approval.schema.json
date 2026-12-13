@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:policy:approval:1",
+  "title": "정책 초안 승인서 판 1(GOV-POL-01, INV-POL-01, FR-OPS-03)",
+  "description": "control 이 작성자와 다른 관리자의 승인을 받은 정책 초안에 승인 전용 열쇠(POL-APPROVE-01, control 만 가짐)로 서명한 승인서. 관리 PC 도구(lab.tools.policy)는 이 승인서의 서명·작성자 ≠ 승인자·초안 해시·유효기간·한 번만 쓰기를 확인한 뒤에만 정책 서명 열쇠로 묶음을 서명하고, 서명한 묶음의 approval 칸에 승인서를 그대로 넣는다(결정 4). 행위자는 HMAC 참조값만 둔다",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["typ", "approval_version", "draft_id", "draft_hash", "base_issue", "base_policy_version", "policy_version", "author_ref", "approver_ref", "approved_at", "expires_at", "sig"],
+  "properties": {
+    "typ": {"const": "n2sf-policy-approval"},
+    "approval_version": {"const": "1"},
+    "draft_id": {"type": "string", "pattern": "^D[0-9]{4,8}$"},
+    "draft_hash": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "승인한 초안 내용(묶음에서 issue·approval·sig 를 뺀 객체)의 JCS SHA-256"},
+    "base_issue": {"type": "integer", "minimum": 0, "description": "초안을 만들 때 control 이 적재하고 있던 묶음의 발행 번호"},
+    "base_policy_version": {"type": "string"},
+    "policy_version": {"type": "string", "pattern": "^p-[A-Za-z0-9.-]{1,60}$"},
+    "author_ref": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "approver_ref": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "approved_at": {"type": "integer", "minimum": 0},
+    "expires_at": {"type": "integer", "minimum": 0, "description": "이 시각이 지나면 관리 PC 도구가 서명하지 않는다"},
+    "sig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key_id", "value"],
+      "properties": {"key_id": {"type": "string"}, "value": {"type": "string"}}
+    }
+  }
+}

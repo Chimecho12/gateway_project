@@ -7,6 +7,7 @@
 | `corpus/labels/<doc_id>.label.json` | 문서별 등급 표지 | 아래 형식 |
 | `corpus/index.json` | 목록과 등급별 건수 | |
 | `templates/` | 자료용 템플릿 6종(영어 시연 1종 포함)과 슬롯 타입 | 시나리오 카탈로그(`backend/catalog/data`)와 따로 둔다 |
+| `institutions.py` | 비식별 실험 자료(FR-LAB-11): 합성 기관 A~E(교통·보건·교육·환경·재난안전) 기관당 공개 30건·S 원문 20건, S 원문 변형 5종(그대로·숫자·용어·순서·요지). 시드 20261207 로 코드가 만든다(파일 없음) | 실제 기관·인물이 아니다. 결과에는 글 대신 해시(`digest`)만 남긴다. 쓰는 곳: `testkit/observation/later.py` |
 
 ## 등급 표지 형식(label v1)
 

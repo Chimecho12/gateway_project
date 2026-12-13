@@ -11,3 +11,7 @@ pydantic==2.14.4
 uvicorn==0.55.0
 httpx==0.29.0
 pytest==9.2.0
+# 사후 표본 감사 묶음 암호화(age 형식, rage 바인딩). core 가 쓴다
+pyrage==1.4.0
+# 사후 표본 감사 입력 재현(등록부 tokenizer hf 의 tokenizer.json 읽기). core 가 쓴다. 노드 이미지(requirements-node.txt)와 같은 판
+tokenizers==0.23.3

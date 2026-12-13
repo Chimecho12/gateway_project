@@ -1,0 +1,10 @@
+# 팀 PC 증명자(dpprove) venv. torch 는 dp_install.sh 가 CPU 휠 색인에서 먼저 받는다(torch==2.15.0).
+# 판은 노드 서빙(requirements-node.txt)과 같게 둔다: 보조 재실행이 노드와 같은 transformers 설정을 쓴다(FR-DPC-02).
+torch==2.15.0
+transformers==5.25.1
+safetensors==0.8.0
+tokenizers==0.23.3
+huggingface_hub==2.5.0
+numpy==2.5.5
+cryptography==51.0.0
+pyrage==1.4.0

@@ -30,8 +30,10 @@ python -m backend.node.serving.fetch distilgpt2 --out lab/models/hf/distilgpt2  
 docker build -f Dockerfile.node -t n2sf-node:local .
 # .env 의 COMPOSE_FILE 에 :deploy/compose.gpt2.yml 을 더하고 다시 켠다
 docker compose up -d node
-# 관리 PC 에서 gpt2 해시를 승인 목록에 넣은 정책 판을 서명해 gw 의 운영 중 정책 폴더로 보낸다(정책 묶음 열쇠는 관리 PC 에만)
-python -m lab.tools.policy apply gpt2 --state state --live <gw 로 보낼 policy_live 폴더>
+# 관리 PC 에서 gpt2 해시를 승인 목록에 넣은 정책 판: control 초안(관리자 A) → 승인(관리자 B) → 관리 PC 서명 → gw 의 운영 중 정책 폴더
+# (정책 묶음 열쇠는 관리 PC 에만. 관리자 토큰은 N2SF_TOKEN_ADMIN_AUTHOR·N2SF_TOKEN_ADMIN, control 주소는 N2SF_CONTROL_URL)
+# apply 는 한 사람이 두 토큰을 쓰는 시험용 자동 2인 승인이라 N2SF_LAB_ONLY=1 일 때만 돈다. 운영은 propose → 대시보드 승인 → sign <초안 번호>
+N2SF_LAB_ONLY=1 python -m lab.tools.policy apply gpt2 --state state --live <gw 로 보낼 policy_live 폴더>
 ```
 
 Gemma 3 270M-it 로 돌릴 때(선택): PC 도구로는 설정 `model` 을 `gemma3` 로 두고 `vm-prepare`(node 3072MB) → `build` → `push` → `model gemma3` 이다(`docs/live_demo/GUIDE.md` 9장). 손으로 할 때는 위 gpt2 순서에서 `fetch gemma3 --out lab/models/hf/gemma-3-270m-it`(Hugging Face 약관 동의 계정의 Read 토큰 필요. 토큰은 PC 에만 두고 VM 에는 보내지 않는다), `COMPOSE_FILE` 에 `:deploy/compose.gpt2.yml:deploy/compose.gemma3.yml`, `policy apply gemma3` 로 바꾼다. 가중치 재배포는 Gemma Terms of Use 를 따르며 묶음은 팀 내부 VM 으로만 보낸다.

@@ -4,7 +4,7 @@
 
 | 파일 | 내용 |
 |---|---|
-| `precheck.py` | 사전 확인. 외부 노드는 외부용 확인서 v2 만 받는다: 공용 경계 공개키 링으로 `boundary_sig` 검증(기관별 키·기관 확인서 키·금지 필드는 N-SIG), 목적지 N-DST, 등급 상한 N-GRD, 시한 N-EXP, nonce N-RPL, 확인서 안 salt 로 본문 결속 N-DIG. 내부 노드는 기관 확인서 키로 서명한 내부 확인서 |
+| `precheck.py` | 사전 확인. 외부 노드는 외부용 확인서(분석서 4.6.2 계약 xcert_version "1")만 받는다: 공용 경계 공개키 링으로 `boundary_sig` 검증(기관별 키·기관 확인서 키·금지 필드는 N-SIG), 목적지가 노드 공용 식별자(`N2SF_NODE_ID`, 기본 node-01)가 아니면 N-DST, 등급 상한 N-GRD, 시한 N-EXP, nonce N-RPL, 확인서 안 salt 로 본문 결속 N-DIG. 내부 노드는 기관 확인서 키로 서명한 내부 확인서 |
 | `evidence.py` | 처리 증거 v1(`backend/common/schemas/node_evidence.schema.json`) |
 | `runtime.py` | 노드 처리 흐름과 공격 훅: `model_swap`(R01), `stale_replay`(R02), `replay_verbatim`(R02 변형), `foreign_key`(R03), `skip_precheck`(R04), `swap_response`(C07), `no_evidence`, `tamper_body`(경로 비교) |
 | `weights.py` | 모델 파일 해시 |

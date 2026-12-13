@@ -1,0 +1,112 @@
+{
+  "board_version": "1",
+  "policy_version": "p-2026-12-04-lab-1",
+  "conditions": [
+    {
+      "id": "C1",
+      "title": "릴레이와 AI 쪽 운영 주체 분리(비공모)",
+      "owner": "운영",
+      "basis": "RFC 9458 초록·6.1절",
+      "rule": "PC06",
+      "state": "met",
+      "note": "릴레이 운영 주체 라벨이 AI 쪽과 다르다(라벨 비교. 실제 비공모는 운영 약정으로 확인)",
+      "detail": {
+        "primary_relay": "relay-a",
+        "relays": [
+          {
+            "relay_id": "relay-a",
+            "operator": "relay-co-a",
+            "role": "primary"
+          },
+          {
+            "relay_id": "relay-b",
+            "operator": "relay-co-b",
+            "role": "backup"
+          }
+        ],
+        "ai_operators": [
+          {
+            "dest_id": "ext-ai",
+            "operator": "ai-co"
+          }
+        ],
+        "same_operator": [],
+        "pc06_hits": 0
+      }
+    },
+    {
+      "id": "C2",
+      "title": "여러 기관이 같은 릴레이·같은 키 설정 사용",
+      "owner": "운영",
+      "basis": "RFC 9458 7절·6.2.3절",
+      "rule": "PC08",
+      "state": "met",
+      "note": "egress 가 받은 키 설정이 공용 게시값 사본과 같다(이 기관 기준. 다른 기관 사용은 운영에서 확인, AT03)",
+      "detail": {
+        "primary_relay": "relay-a",
+        "posting_state": "match",
+        "observed_key_id": 1,
+        "pc08_hits": 1
+      }
+    },
+    {
+      "id": "C3",
+      "title": "캡슐 안에 기관 식별 정보 없음",
+      "owner": "게이트웨이(강제)",
+      "basis": "RFC 9458 6.1절",
+      "rule": "PC04",
+      "state": "enforced",
+      "note": "송신 검사 path·key·idn 이 늘 켜져 있고 식별 위생 검사(B-IDN)가 외부용 확인서·헤더 허용 목록을 강제한다",
+      "detail": {
+        "guard": [
+          "path",
+          "key",
+          "idn"
+        ],
+        "b_idn_blocks": 1,
+        "experiments": []
+      }
+    },
+    {
+      "id": "C4",
+      "title": "내용 속 기관 식별 정보 없음",
+      "owner": "AI-DLP",
+      "basis": "RFC 9458 7절",
+      "rule": null,
+      "state": "partial",
+      "note": "범위표 '기관 식별자' 칸이 경보 강도라 탐지되면 보류(결정 아님). 기관 식별자 규칙을 등록하기 전까지 한계로 둔다",
+      "detail": {
+        "item": "AGY_ID",
+        "cells": [
+          {
+            "target": "free_text",
+            "status": "default",
+            "apply": "advisory"
+          },
+          {
+            "target": "slot",
+            "status": "default",
+            "apply": "advisory"
+          },
+          {
+            "target": "attachment_rag",
+            "status": "default",
+            "apply": "advisory"
+          },
+          {
+            "target": "history",
+            "status": "default",
+            "apply": "advisory"
+          },
+          {
+            "target": "response",
+            "status": "na",
+            "apply": "off"
+          }
+        ],
+        "scope_match": true,
+        "scope_version": "s-2026-12-04-test"
+      }
+    }
+  ]
+}

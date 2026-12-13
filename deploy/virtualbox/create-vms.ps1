@@ -12,12 +12,14 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $vbm = "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
+# Memory start values (NFR-ENV-08, 16GB host profile, total 10240MB): gw 5120, term1 1536, term2 768, relay 768, node 2048.
+# Measure after the first boot and adjust. node needs 3072MB for Gemma 3 (n2sf.ps1 vm-prepare sets it from the config model).
 $vms = [ordered]@{
-  "n2sf-gw"    = @{ mem = 4096; cpus = 1; ssh = 2231; nics = @(@{ n = 2; net = "n2sf-pub" }, @{ n = 3; net = "n2sf-ext" }) }
-  "n2sf-term1" = @{ mem = 1024; cpus = 1; ssh = 2232; nics = @(@{ n = 2; net = "n2sf-pub" }) }
-  "n2sf-term2" = @{ mem = 1024; cpus = 1; ssh = 2233; nics = @(@{ n = 2; net = "n2sf-pub" }) }
-  "n2sf-relay" = @{ mem = 1024; cpus = 1; ssh = 2234; nics = @(@{ n = 2; net = "n2sf-ext" }, @{ n = 3; net = "n2sf-cloud" }) }
-  "n2sf-node"  = @{ mem = 1024; cpus = 1; ssh = 2235; nics = @(@{ n = 2; net = "n2sf-cloud" }) }
+  "n2sf-gw"    = @{ mem = 5120; cpus = 1; ssh = 2231; nics = @(@{ n = 2; net = "n2sf-pub" }, @{ n = 3; net = "n2sf-ext" }) }
+  "n2sf-term1" = @{ mem = 1536; cpus = 1; ssh = 2232; nics = @(@{ n = 2; net = "n2sf-pub" }) }
+  "n2sf-term2" = @{ mem = 768;  cpus = 1; ssh = 2233; nics = @(@{ n = 2; net = "n2sf-pub" }) }
+  "n2sf-relay" = @{ mem = 768;  cpus = 1; ssh = 2234; nics = @(@{ n = 2; net = "n2sf-ext" }, @{ n = 3; net = "n2sf-cloud" }) }
+  "n2sf-node"  = @{ mem = 2048; cpus = 1; ssh = 2235; nics = @(@{ n = 2; net = "n2sf-cloud" }) }
 }
 
 if (-not $SkipClone) {

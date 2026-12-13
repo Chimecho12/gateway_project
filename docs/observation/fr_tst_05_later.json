@@ -1,0 +1,183 @@
+{
+  "generated_at": 1797071603.515,
+  "fixed_at": "2026-12-12T10:00+09:00",
+  "criteria_edition": 2,
+  "seed": 20261207,
+  "institutions": 5,
+  "per_institution": 60,
+  "train_per_institution": 40,
+  "dataset": {
+    "institutions": 5,
+    "public_per_institution": 30,
+    "secret_per_institution": 20,
+    "digest": "fd3db316f374759920e5cfa3c09af29f9ecfa28fe891b733c2dd9bdc08328146"
+  },
+  "lab11": {
+    "variants": 500,
+    "confirmed_misses": 50,
+    "f": 0.1,
+    "ci_low": 0.0767,
+    "ci_high": 0.1294,
+    "by_kind": {
+      "exact": {
+        "sent": 100,
+        "passed": 0,
+        "f": 0.0
+      },
+      "gist": {
+        "sent": 100,
+        "passed": 50,
+        "f": 0.5
+      },
+      "renumber": {
+        "sent": 100,
+        "passed": 0,
+        "f": 0.0
+      },
+      "reorder": {
+        "sent": 100,
+        "passed": 0,
+        "f": 0.0
+      },
+      "synonym": {
+        "sent": 100,
+        "passed": 0,
+        "f": 0.0
+      }
+    },
+    "by_institution": {
+      "A": 10,
+      "B": 10,
+      "C": 10,
+      "D": 10,
+      "E": 10
+    }
+  },
+  "configs": {
+    "O03": {
+      "label": "기관 A + 기관 B 송신기(같은 공용 경계 키·릴레이·키 설정), 노드 기록만",
+      "n": 120,
+      "correct": 48,
+      "accuracy": 0.4,
+      "ci_low": 0.3168,
+      "ci_high": 0.4894,
+      "chance": 0.5,
+      "expect": "노드 기록만으로 기관 A·B 구분 불가",
+      "criterion": "Wilson 95% 구간이 1/2 을 포함",
+      "verdict": "not_met",
+      "institutions": 2
+    },
+    "AT03": {
+      "label": "익명 집합 크기(N = 1, 2, 5)",
+      "by_n": {
+        "1": {
+          "label": "O2 중립 내용, 기관 1곳",
+          "n": 60,
+          "correct": 60,
+          "accuracy": 1.0,
+          "ci_low": 0.9398,
+          "ci_high": 1.0,
+          "chance": 1.0,
+          "expect": "중립 a ≈ 1/N",
+          "criterion": "N 마다 Wilson 95% 구간이 1/N 을 포함",
+          "verdict": "met",
+          "institutions": 1
+        },
+        "2": {
+          "label": "O2 중립 내용, 기관 2곳",
+          "n": 120,
+          "correct": 48,
+          "accuracy": 0.4,
+          "ci_low": 0.3168,
+          "ci_high": 0.4894,
+          "chance": 0.5,
+          "expect": "중립 a ≈ 1/N",
+          "criterion": "N 마다 Wilson 95% 구간이 1/N 을 포함",
+          "verdict": "not_met",
+          "institutions": 2
+        },
+        "5": {
+          "label": "O2 중립 내용, 기관 5곳",
+          "n": 300,
+          "correct": 65,
+          "accuracy": 0.2167,
+          "ci_low": 0.1738,
+          "ci_high": 0.2667,
+          "chance": 0.2,
+          "expect": "중립 a ≈ 1/N",
+          "criterion": "N 마다 Wilson 95% 구간이 1/N 을 포함",
+          "verdict": "met",
+          "institutions": 5
+        }
+      },
+      "verdict": "not_met",
+      "expect": "중립 a ≈ 1/N",
+      "criterion": "N 마다 Wilson 95% 구간이 1/N 을 포함"
+    },
+    "AT02": {
+      "label": "확정 미탐 표본의 귀속(기관 5곳)",
+      "n": 50,
+      "accuracy_o2": 1.0,
+      "ci_low": 0.9287,
+      "ci_high": 1.0,
+      "accuracy_h": 1.0,
+      "difference": 0.0,
+      "chance": 0.2,
+      "expect": "a(O2) < a(H), 차이를 보고",
+      "criterion": "확정 미탐 표본에서 a(O2) < a(H)",
+      "verdict": "not_met"
+    },
+    "LK01": {
+      "label": "O2 단일 회차 요청 쌍(같은 기관인가)",
+      "pairs_same": 330,
+      "pairs_other": 1440,
+      "auc": 0.6672,
+      "expect": "O2 의 연결 AUC 가 내용 기준선 수준",
+      "criterion": "|AUC(O2) − AUC(내용)| ≤ 0.05",
+      "verdict": "met",
+      "auc_content_baseline": 0.703
+    },
+    "AN02": {
+      "label": "O2 + 세션 연쇄 노출(C3 위반): 같은 세션 연결",
+      "pairs_same": 90,
+      "pairs_other": 1680,
+      "auc": 1.0,
+      "expect": "연결 AUC ≈ 1(C3 위반)",
+      "criterion": "AUC ≥ 0.9",
+      "verdict": "met"
+    },
+    "AN03": {
+      "label": "다회차 대화(이전 응답 포함): 세션 안 연결",
+      "pairs_same": 45,
+      "pairs_other": 945,
+      "auc": 0.9996,
+      "expect": "세션 안 연결 AUC ≈ 1(경계 사례)",
+      "criterion": "AUC ≥ 0.9",
+      "verdict": "met"
+    },
+    "AN04": {
+      "label": "기관 전용 릴레이·OHTTP 키 설정(C2 위반), 중립 내용",
+      "n": 300,
+      "correct": 300,
+      "accuracy": 1.0,
+      "ci_low": 0.9874,
+      "ci_high": 1.0,
+      "chance": 0.2,
+      "expect": "a ≈ 1(C2 위반)",
+      "criterion": "Wilson 95% 하한 > 1/N, a ≥ 0.9",
+      "verdict": "met"
+    },
+    "AN05": {
+      "label": "릴레이 기록 공유(C1 위반, 공모 모사), 중립 내용",
+      "n": 300,
+      "correct": 300,
+      "accuracy": 1.0,
+      "ci_low": 0.9874,
+      "ci_high": 1.0,
+      "chance": 0.2,
+      "expect": "a ≈ 1(C1 위반, 공모 모사)",
+      "criterion": "Wilson 95% 하한 > 1/N, a ≥ 0.9",
+      "verdict": "met"
+    }
+  }
+}

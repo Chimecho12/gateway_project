@@ -1,5 +1,7 @@
 // 위험·통제 패널(IF-UI-03): 규칙 상태, 자동 동작(닫는 방향), 제안 통제, 재개 요청·승인 버튼, 정책 변경 이력.
 // 승인은 control 의 승인 API 를 부른다. 작성자와 승인자가 같으면 control 이 GOV-POL-01 로 거부한다.
+// 정책 변경 제안(FR-PTH-11: PC03 핀 갱신, PC05 릴레이 전환, PC07 목적지 보류)은 자동으로 적용하지 않는다. '초안으로 불러오기' 는
+// control 정책 초안(작성자)만 만들고, 다른 관리자의 승인과 관리 PC 서명을 거쳐야 운영 중 판이 된다(GOV-POL-03, 결정 4).
 import { useState } from "react";
 import { useToken } from "../../../shared/auth";
 import { ErrorBanner } from "../../../shared/components/Banner";
@@ -9,14 +11,14 @@ import { PageHead } from "../../../shared/components/Shell";
 import { Loadable, Refresh } from "../../../shared/components/Status";
 import { apiPost, describeError } from "../../../shared/api";
 import { CLAIMS } from "../../../shared/claims";
-import { fmtTime } from "../../../shared/format";
-import type { ActionsView, ApprovalProposal, ApprovalsView, RuleRow, RulesView } from "../../../shared/types/api";
+import { fmtTime, shortRef } from "../../../shared/format";
+import type { ActionsView, ApprovalProposal, ApprovalsView, ControlProposal, RuleRow, RulesView } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
 
 const RULE_STATE: Record<string, { tone: string; label: string }> = {
   idle: { tone: "ok", label: "대기" },
   triggered: { tone: "bad", label: "발화" },
-  not_implemented: { tone: "idle", label: "12/7 뒤" },
+  not_implemented: { tone: "idle", label: "미구현" },
 };
 const KIND: Record<string, string> = {
   block: "차단",
@@ -25,7 +27,23 @@ const KIND: Record<string, string> = {
   resume_destination: "목적지 재개",
   switch_relay: "릴레이 전환",
   update_pin: "핀 갱신",
+  hold_destination: "목적지 보류",
 };
+/** control 정책 초안으로 불러올 수 있는 제안(정책 묶음을 바꾸는 것) */
+export const DRAFTABLE: ReadonlySet<ControlProposal["kind"]> = new Set(["update_pin", "switch_relay", "hold_destination"]);
+
+/** 제안의 근거 값(공개 값·라벨·건수만). */
+export function proposalDetail(p: ControlProposal): string {
+  const d = p.detail as Record<string, unknown> | null | undefined;
+  if (!d) return "-";
+  if (p.kind === "update_pin" && typeof d.config_sha256 === "string") return `key_id ${String(d.key_id)} · ${shortRef(d.config_sha256, 12)}`;
+  if (p.kind === "switch_relay") return `${String(d.from_relay)} → ${String(d.to_relay)}(운영 주체 ${String(d.to_operator)})`;
+  if (p.kind === "hold_destination") {
+    const ratio = typeof d.ratio === "number" ? `${Math.round(d.ratio * 100)}%` : "-";
+    return `최근 ${String(d.window_s)}초 반입 ${String(d.samples)}건 중 증거 위반 ${String(d.violations)}건(${ratio})`;
+  }
+  return "-";
+}
 const HISTORY_KIND: Record<string, string> = {
   suspend: "정지(수동)",
   request_resume: "재개 요청",
@@ -70,6 +88,7 @@ export function RiskPage() {
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [reason, setReason] = useState("노드 정상화 확인");
+  const [draftReason, setDraftReason] = useState("경로 관제 제안 검토");
 
   const act = async (label: string, path: string, body?: unknown) => {
     setBusy(true);
@@ -185,7 +204,17 @@ export function RiskPage() {
       </div>
       <div className="grid-2">
         <div className="card">
-          <h2>제안 통제(여는 방향, 미적용)</h2>
+          <h2>제안 통제(여는 방향·정책 변경, 자동 적용 없음)</h2>
+          <p className="small">
+            제안은 적용되지 않는다. 정책 묶음을 바꾸는 제안(핀 갱신·릴레이 전환·목적지 보류)은 &lsquo;초안으로 불러오기&rsquo; 로 control 정책 초안만 만들고, 다른 관리자가
+            관리 대시보드에서 승인한 뒤 관리 PC 가 서명해야 운영 중 판이 된다(GOV-POL-03).
+          </p>
+          {token ? (
+            <label className="field">
+              초안 사유
+              <input value={draftReason} onChange={(e) => setDraftReason(e.target.value)} maxLength={120} />
+            </label>
+          ) : null}
           <Loadable state={actions}>
             {(a) => (
               <DataTable
@@ -196,8 +225,38 @@ export function RiskPage() {
                   { key: "t", header: "시각", render: (p) => fmtTime(p.ts) },
                   { key: "k", header: "제안", render: (p) => `${KIND[p.kind] ?? p.kind}(${p.rule_id})` },
                   { key: "d", header: "목적지", render: (p) => p.dest_id ?? "-" },
-                  { key: "c", header: "사유", render: (p) => <CodeBadge code={p.reason_code} /> },
+                  { key: "c", header: "사유", render: (p) => (p.reason_code ? <CodeBadge code={p.reason_code} /> : "-") },
+                  { key: "v", header: "근거 값", render: (p) => <span className="small mono">{proposalDetail(p)}</span> },
                   { key: "r", header: "필요", render: (p) => <span className="small">{p.requires}</span> },
+                  {
+                    key: "s",
+                    header: "상태",
+                    render: (p) =>
+                      p.applied ? (
+                        <span className="badge tone-ok" title={p.applied_in ?? undefined}>
+                          반영됨{p.applied_in ? `(${p.applied_in})` : ""}
+                        </span>
+                      ) : (
+                        <span className="badge tone-warn">대기</span>
+                      ),
+                  },
+                  {
+                    key: "b",
+                    header: "처리",
+                    render: (p) =>
+                      token && !p.applied && DRAFTABLE.has(p.kind) ? (
+                        <button
+                          type="button"
+                          className="btn"
+                          disabled={busy}
+                          onClick={() => void act(`제안 #${p.proposal_id} 초안`, "/admin/policy/drafts", { from_proposal: p.proposal_id, reason: draftReason })}
+                        >
+                          초안으로 불러오기
+                        </button>
+                      ) : (
+                        "-"
+                      ),
+                  },
                 ]}
               />
             )}

@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:audit:result:1",
+  "title": "감사 결과 1판(IF-DP-08)",
+  "description": "팀 PC 가 쓰고 AUDIT-RESULT-01 로 서명한다(sig 칸은 이 스키마 밖, 서명 대상은 sig 를 뺀 JCS). 게이트웨이는 bundle_sha256(내보낸 봉투의 JCS 해시)·vk_sha256 을 대조한다. 집계(aggregate)는 팀 PC 값을 받지 않고 게이트웨이가 셈한다. 원문·토큰 열은 담지 않는다.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["result_version", "sample_id", "request_ref", "dp_reg_id", "code", "trust_mode", "aux_check", "proof_sha256", "vk_sha256",
+               "verify_exit", "prove_sec", "verify_sec", "peak_rss_mib", "first_divergence", "match_len", "baseline_id", "bundle_sha256", "tool",
+               "produced_at"],
+  "properties": {
+    "result_version": {"const": "1"},
+    "sample_id": {"type": "string", "pattern": "^smp-[0-9]{8}-[0-9]{4}$"},
+    "request_ref": {"$ref": "#/$defs/hex64"},
+    "dp_reg_id": {"type": "string", "pattern": "^dp-[a-z0-9-]{1,60}$"},
+    "code": {"enum": ["A-OK", "A-QNT", "A-MDL", "A-UNK", "A-VRF", "A-BND", "A-ERR"]},
+    "trust_mode": {"const": "L"},
+    "aux_check": {"oneOf": [{"type": "null"}, {
+      "type": "object", "additionalProperties": false, "required": ["label", "equal", "settings_sha256"],
+      "properties": {"label": {"const": "보조"}, "equal": {"type": "boolean"}, "settings_sha256": {"$ref": "#/$defs/hex64"}}
+    }]},
+    "proof_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "vk_sha256": {"oneOf": [{"$ref": "#/$defs/hex64"}, {"type": "null"}]},
+    "verify_exit": {"type": ["integer", "null"]},
+    "prove_sec": {"type": ["number", "null"], "minimum": 0},
+    "verify_sec": {"type": ["number", "null"], "minimum": 0},
+    "peak_rss_mib": {"type": ["number", "null"], "minimum": 0},
+    "first_divergence": {"type": ["integer", "null"], "minimum": 0},
+    "match_len": {"type": ["integer", "null"], "minimum": 0},
+    "baseline_id": {"type": ["string", "null"], "maxLength": 80},
+    "bundle_sha256": {"$ref": "#/$defs/hex64"},
+    "tool": {"type": "object", "additionalProperties": false, "required": ["deepprove_commit", "dptools_sha256"],
+             "properties": {"deepprove_commit": {"type": "string", "maxLength": 64}, "dptools_sha256": {"type": "string", "maxLength": 64}}},
+    "produced_at": {"type": "string", "maxLength": 40}
+  },
+  "$defs": {"hex64": {"type": "string", "pattern": "^[0-9a-f]{64}$"}}
+}

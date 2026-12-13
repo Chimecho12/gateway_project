@@ -30,6 +30,7 @@ from . import http as safe_http
 
 REQUIRED_CLAIMS = ["exp", "iat", "iss", "aud", "sub"]
 ADMIN_ROLE = "n2sf-admin"
+AUDITOR_ROLE = "n2sf-auditor"  # 사후 표본 감사 열람(NFR-DPS-02). 관리자와 따로 준다
 EXPERIMENTER_ROLE = "n2sf-experimenter"
 TERMINAL_CLAIM = "n2sf_tid"
 MAX_JWKS_BYTES = 256 * 1024
@@ -62,6 +63,7 @@ class Principal:
     role: str
     roles: tuple[str, ...] = field(default_factory=tuple)
     terminal: str | None = None  # 토큰의 n2sf_tid 클레임(없으면 None)
+    issued_at: int | None = None  # 토큰의 iat(단말 정책 '세션 종료' 시각과 비교, FR-OPS-05)
 
 
 def jwk_thumbprint(jwk: dict) -> str:
@@ -181,7 +183,8 @@ class TokenVerifier:
         terminal = claims.get(TERMINAL_CLAIM)
         if terminal is not None and (not isinstance(terminal, str) or not 0 < len(terminal) <= 128):
             raise AuthError("invalid")
-        return Principal(claims["sub"], allowed[0], tuple(roles), terminal)
+        iat = claims.get("iat")
+        return Principal(claims["sub"], allowed[0], tuple(roles), terminal, int(iat) if isinstance(iat, (int, float)) and not isinstance(iat, bool) else None)
 
     def verify_terminal(self, authorization: str | None, terminal_id: str | None) -> Principal:
         principal = self.verify(authorization)

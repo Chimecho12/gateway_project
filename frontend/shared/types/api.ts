@@ -1,8 +1,20 @@
 // control·pathmon 읽기 API 응답 타입. 스키마 파일이 있는 자료는 생성 타입(./generated)을 그대로 쓰고,
 // 여기에는 스키마가 없는 관제·승인·관측 응답만 둔다(w2-dev-b 보고서 (다) 형식). 같은 필드를 다시 정의하지 않는다.
-import type { EmitterStats, PolicyBundle, TelemetryEvent, VerdictRecord } from "./generated";
+import type {
+  AdminAuditRow,
+  EmitterStats,
+  EvidenceExport,
+  PolicyApproval,
+  PolicyBundle,
+  PolicyDraft,
+  TelemetryEvent,
+  TerminalApproval,
+  TerminalDraft,
+  VerdictRecord,
+} from "./generated";
+import type { Provenance } from "./generated/policy_bundle";
 
-export type { EmitterStats, VerdictRecord, TelemetryEvent, PolicyBundle };
+export type { AdminAuditRow, EmitterStats, EvidenceExport, VerdictRecord, TelemetryEvent, PolicyBundle, PolicyApproval, PolicyDraft, Provenance };
 
 export type Health = "ok" | "warn" | "bad";
 export type Transport = NonNullable<TelemetryEvent["transport"]>;
@@ -18,30 +30,140 @@ export interface VerdictList {
 type Destination = PolicyBundle["destinations"][number];
 type BundleTransport = PolicyBundle["transport"];
 
-/** GET /v1/policy(control): 서명된 정책 묶음에서 화면에 필요한 칸만, 목적지는 실효 상태와 함께 */
+/** 운영 중 묶음에 든 2인 승인서 요약(서명 값 뺌). 기준 판(provision)은 null */
+export type ApprovalSummary = Pick<
+  PolicyApproval,
+  "draft_id" | "draft_hash" | "base_issue" | "base_policy_version" | "author_ref" | "approver_ref" | "approved_at" | "expires_at"
+> & { key_id: string | null };
+
+/** control 의 묶음 적재 상태(정책 묶음 상태 Rejected, NFR-AVL-03): 거부한 묶음은 적재하지 않고 이전 판을 유지한다 */
+export interface PolicyLoader {
+  policy_version: string;
+  issue: number;
+  bundle_hash: string;
+  rejected: number;
+  rollbacks: number;
+  last_rejection: {
+    at: number;
+    kind: "verify" | "rollback";
+    reason: string | null;
+    file_sha256: string | null;
+    issue: number | null;
+    policy_version: string | null;
+    draft_id: string | null;
+  } | null;
+}
+
+/** GET /admin/policy(control, 옛 경로 /v1/policy): 서명된 정책 묶음에서 화면에 필요한 칸만, 목적지는 실효 상태와 함께 */
 export interface PolicyView {
   policy_version: PolicyBundle["policy_version"];
+  issue: number;
   scope_version: PolicyBundle["scope_version"];
   bundle_hash: string;
   signer_key_id: string;
+  bundle_version: PolicyBundle["bundle_version"];
+  /** 판 6 묶음이 묶은 범위표 내용 해시(판 4·5 는 null) */
+  scope_sha256: string | null;
+  approval: ApprovalSummary | null;
+  loader?: PolicyLoader;
   transport: {
     mode: BundleTransport["mode"];
     relays: BundleTransport["relays"];
     key_pins: BundleTransport["key_pins"];
     padding: BundleTransport["padding"];
     unencapsulated_response: BundleTransport["unencapsulated_response"];
+    /** 키 설정이 공용 게시값과 다를 때 PC08 동작(판 4 묶음은 warn) */
+    key_posting: { on_mismatch: "warn" | "suspend" };
   };
   experiments: PolicyBundle["experiments"];
   auto_rules: PolicyBundle["auto_rules"];
   destinations: {
     dest_id: Destination["dest_id"];
+    /** 외부용 확인서 dest_id(노드 공용 식별자, 없으면 dest_id) */
+    xcert_dest_id: string;
     operator: Destination["operator"];
     grade_ceiling: Destination["grade_ceiling"];
     route: Destination["route"];
     status: "active" | "suspended" | null;
     approved_node_kids: Destination["approved_node_kids"];
-    approved_models: { model_id: string; file_sha256: string }[];
+    /** 승인 노드 키별 근거(GOV-REF-01). 판 4·5 묶음은 provenance 가 null */
+    approved_nodes?: { kid: string; provenance: Provenance | null }[];
+    approved_models: { model_id: string; file_sha256: string; deepprove_commitment?: string | null; provenance?: Provenance | null }[];
   }[];
+}
+
+/** GET /admin/policy/drafts(control): 정책 초안 목록(최근 것부터) */
+export interface PolicyDraftList {
+  drafts: PolicyDraft[];
+  base: { issue: number; policy_version: string };
+  approval_ttl_seconds: number;
+}
+
+/** 초안 내용: 묶음에서 발행 번호·승인서·서명을 뺀 것 */
+export type PolicyContent = Omit<PolicyBundle, "issue" | "approval" | "sig">;
+
+/** GET /admin/policy/drafts/{id}: 요약, 내용(승인됐으면 근거를 채운 최종 내용), 승인서(승인 전 null) */
+export interface PolicyDraftDetail {
+  draft: PolicyDraft;
+  proposed: PolicyContent;
+  approval: PolicyApproval | null;
+}
+
+/** GET /admin/policy/draft-template: 지금 적재된 판의 초안 내용(편집기 시작점) */
+export interface PolicyDraftTemplate {
+  base_issue: number;
+  base_policy_version: string;
+  proposed: PolicyContent;
+}
+
+/** GET /admin/policy/versions: control 이 적재한 판 이력(GOV-POL-02) */
+export interface PolicyVersionRow {
+  issue: number;
+  policy_version: string | null;
+  bundle_hash: string | null;
+  bundle_version: string | null;
+  loaded_at: number | null;
+  draft_id: string | null;
+  scope_version: string | null;
+  scope_sha256: string | null;
+  archived: boolean;
+  scope_archived: boolean;
+  author_ref: string | null;
+  approver_ref: string | null;
+}
+
+export interface PolicyVersions {
+  count: number;
+  versions: PolicyVersionRow[];
+}
+
+/** GET /admin/dlp-scope: 검사 범위표 현황(FR-OPS-08). defaults_used 는 그 기본값 칸으로 판정된 건수(core 에 닿지 않으면 null) */
+export interface DlpScopeView {
+  scope_version: string;
+  approved_by: string | null;
+  scope_sha256: string;
+  bundle: { policy_version: string; scope_version: string; scope_sha256: string | null };
+  matches: { version: boolean; sha256: boolean | null };
+  counts: { blank: number; default: number; filled: number; fixed: number; na: number };
+  items: { item: string; title: string }[];
+  cells: {
+    item: string;
+    target: string;
+    status: "filled" | "default" | "fixed" | "na";
+    apply: string;
+    threshold: number | null;
+    basis: string;
+    defaults_used: number | null;
+  }[];
+  usage: {
+    records: number;
+    with_defaults: number;
+    by_cell: Record<string, number>;
+    by_scope_version: Record<string, number>;
+    since: number | null;
+    until: number | null;
+  } | null;
+  usage_error: string | null;
 }
 
 export interface StatBlock {
@@ -64,12 +186,35 @@ export interface Segment extends StatBlock {
   sees: Record<string, string>;
 }
 
+/** 릴레이 하나의 최근 창 통계(PC05 판단 근거, 원문 없음) */
+export interface RelayWindow {
+  window_s: number;
+  samples: number;
+  errors: number;
+  error_rate: number | null;
+  p95_ms: number | null;
+  unencapsulated: number;
+}
+
+/** 흐름도의 릴레이 행: 정책의 주·예비 릴레이(운영 주체 라벨)와 정책에 없는데 관측된 릴레이(unlisted) */
+export interface RelayRow extends StatBlock {
+  relay_id: string;
+  role: "primary" | "backup" | "unlisted";
+  operator: string | null;
+  primary: boolean;
+  /** PC05 창 상태: bad 임계 넘음, ok 표본 있고 정상, idle 표본 없음 */
+  pc05: "ok" | "bad" | "idle";
+  window: RelayWindow;
+}
+
 /** GET /v1/pathmon/flow */
 export interface FlowView {
   policy_version: string;
   transport_mode: BundleTransport["mode"];
+  /** 운영 중 판의 주 릴레이(없거나 둘 이상이면 null) */
+  primary_relay: string | null;
   segments: Segment[];
-  relays: (StatBlock & { relay_id: string })[];
+  relays: RelayRow[];
   destinations: (StatBlock & { dest_id: string; status: "active" | "suspended" | "unknown" })[];
 }
 
@@ -154,8 +299,21 @@ export interface OhttpView {
   suite: string;
   key_config_sha256: string | null;
   pins: { dest_id: string; key_id: number; config_sha256: string; state: "match" | "mismatch" | "unknown" }[];
+  /** 공용 게시값(FR-ENC-06, PC08): 등록 때 나눈 사본과 egress 가 마지막으로 받아 쓴 키 설정 */
+  posting: {
+    reference_sha256: string | null;
+    observed_key_id: number | null;
+    observed_sha256: string | null;
+    observed_ts: number | null;
+    state: "match" | "split" | "unknown";
+    on_mismatch: "warn" | "suspend";
+  };
+  /** 정책 패딩(FR-ENC-08, PC09) */
+  padding: { enabled: boolean; bucket_bytes: number };
   counts: { "message/ohttp-req": number; "message/ohttp-res": number };
   unencapsulated_responses: number;
+  /** 최근 1분 비캡슐 응답 수(PC05 입력) */
+  unencapsulated_window: { window_s: number; count: number };
   unencapsulated_policy: BundleTransport["unencapsulated_response"] | null;
 }
 
@@ -196,15 +354,60 @@ export interface ActionsView {
     applied_by?: "core" | "pathmon" | null;
     result: string;
   }[];
-  proposals: {
-    proposal_id: number;
-    rule_id: string;
-    kind: "resume_destination" | "switch_relay" | "update_pin";
-    dest_id: string | null;
-    reason_code: string;
-    ts: number;
-    requires: string;
-    applied: boolean;
+  proposals: ControlProposal[];
+}
+
+/** update_pin: 관측한 공개 값(키 설정 key_id·SHA-256) */
+export interface PinProposalDetail {
+  key_id: number;
+  config_sha256: string;
+}
+/** switch_relay(PC05): 지금 주 릴레이 → 운영 주체가 다른 예비 릴레이 */
+export interface RelayProposalDetail {
+  from_relay: string;
+  to_relay: string;
+  to_operator: string;
+}
+/** hold_destination(PC07): 창 안 반입 판정 가운데 증거 위반(D-EVI·D-RPL) 비율 */
+export interface HoldProposalDetail {
+  window_s: number;
+  samples: number;
+  violations: number;
+  ratio: number;
+}
+
+/** 경로 관제의 제안(여는 방향 또는 정책 변경, 자동 적용 없음. 초안 → 2인 승인 → 관리 PC 서명으로만 반영) */
+export interface ControlProposal {
+  proposal_id: number;
+  rule_id: string;
+  kind: "resume_destination" | "switch_relay" | "update_pin" | "hold_destination";
+  dest_id: string | null;
+  /** 릴레이 이상 제안은 판정 코드가 없을 수 있다 */
+  reason_code: string | null;
+  ts: number;
+  requires: string;
+  applied: boolean;
+  /** 반영된 운영 중 정책 판(applied 일 때) */
+  applied_in?: string | null;
+  detail?: PinProposalDetail | RelayProposalDetail | HoldProposalDetail | null;
+}
+
+export type ConditionId = "C1" | "C2" | "C3" | "C4";
+export type ConditionState = "met" | "unmet" | "partial" | "enforced" | "unknown";
+
+/** GET /v1/pathmon/conditions: 비식별 조건판 C1~C4(FR-PTH-09, NFR-SEC-07). 라벨·건수·해시만, 원문 없음 */
+export interface ConditionsView {
+  board_version: "1";
+  policy_version: string;
+  conditions: {
+    id: ConditionId;
+    title: string;
+    owner: string;
+    basis: string;
+    rule: string | null;
+    state: ConditionState;
+    note: string;
+    detail: Record<string, unknown>;
   }[];
 }
 
@@ -225,7 +428,8 @@ export interface DeliveryView {
 export interface AlertsView {
   alerts: {
     rule_id: string;
-    code: string;
+    /** 권고 규칙(PC09)은 판정 코드가 없다 */
+    code: string | null;
     dest_id: string | null;
     request_ref: string | null;
     stage: Stage;
@@ -235,6 +439,10 @@ export interface AlertsView {
     ts: number;
     count: number;
     last_request_ref: string | null;
+    /** PC05·PC06: 릴레이 이름(별칭을 맞춘 값) */
+    relay_id?: string | null;
+    /** PC05~PC07: 창 통계 등 판단 근거(원문 없음) */
+    detail?: Record<string, unknown>;
   }[];
 }
 
@@ -379,4 +587,200 @@ export interface ExperimentsView {
     };
     path_comparison?: { generated_at: number; policy_version: string | null; rows: PathRow[] };
   };
+}
+
+/** GET /v1/audit(control): 관리 조작·조회 기록(FR-LOG-08, GOV-PRV-02). 행은 최근 것부터. */
+export interface AuditView {
+  trail: {
+    trail_version: string;
+    rows: number;
+    legacy_rows: number;
+    head: string;
+    kid: string;
+    broken: string | null;
+    verify: { ok: boolean; reason: string | null; rows: number | null; legacy_rows: number | null; head: string | null };
+  };
+  count: number;
+  rows: AdminAuditRow[];
+}
+
+/** 단말 상태(core 와 같은 판단). allowed 허용, unknown 미확인(보고 없음·규칙 불일치·자체 점검 실패), stale 시한 초과, isolated 격리 */
+export type TerminalState = "allowed" | "unknown" | "stale" | "isolated";
+
+/** GET /v1/terminals(control) 한 줄: 단말 상태 등록부(에이전트 보고)의 단말마다. 단말 ID 원값·인증서 지문은 없다.
+ * 판 2(D5): 에이전트가 적용한 단말 정책 발행 번호·프로필·적용기와 서명 단말 정책의 항목(격리·폐기·공지). 서명 단말 정책에만
+ * 있고 보고가 없는 단말도 한 줄로 오며, 그때 보고 칸은 null 이다. */
+export interface TerminalRow {
+  terminal_ref: string;
+  ref_kid: string | null;
+  state: TerminalState;
+  reason: string;
+  compliance: "COMPLIANT" | "NONCOMPLIANT" | "UNKNOWN";
+  received_at: number;
+  age_seconds: number | null;
+  seq: number | null;
+  self_check: "COMPLIANT" | "NONCOMPLIANT" | null;
+  profile_id: string | null;
+  rule_count: number | null;
+  rules_match: boolean;
+  agent_version: string | null;
+  collector: string | null;
+  os: string | null;
+  applied_issue?: number | null;
+  applied_profile?: "base" | "isolate" | null;
+  enforcer?: "nft" | "sim" | "none" | null;
+  policy_state?: "allowed" | "isolated";
+  policy_action?: TerminalAction | null;
+  policy_draft_id?: string | null;
+  cert_revoked?: boolean;
+  notice?: string | null;
+  sessions_not_before?: number | null;
+  pending_draft?: string | null;
+}
+
+/** 단말 고정 동작(FR-OPS-05): 허용·격리·격리 해제·세션 종료·목록 갱신·공지·인증서 폐기 */
+export type TerminalAction = TerminalDraft["action"];
+
+/** 서명 단말 정책 요약(control 이 적재한 판) */
+export interface TerminalPolicyView {
+  issue: number;
+  issued_at: number;
+  expires_at: number;
+  draft_id: string | null;
+  policy_hash: string;
+  advisor: { threshold: number; window_seconds: number; codes: string[] };
+  profiles: Record<string, { profile_id: string; rules_sha256: string }>;
+  isolated: number;
+  revoked: number;
+  entries: number;
+}
+
+/** 격리 제안(IsolationAdvisor): core 판정 색인의 단말별 B-RSK·D-COV·B-AUT 건수가 정책 기준 이상인 단말 */
+export interface TerminalSuggestion {
+  terminal_ref: string;
+  count: number;
+  last_at: number | null;
+  threshold: number;
+  pending_draft: string | null;
+}
+
+/** GET /v1/terminals(control): 단말 상태 목록(IF-API-03, FR-OPS-01). settings 는 서명 정책 terminals 칸(판 7).
+ * 판 2: 서명 단말 정책 요약(policy)과 격리 제안(suggestions)을 더한다. 판 1 응답에는 두 칸이 없다. */
+export interface TerminalsView {
+  view_version: "1" | "2";
+  now: number;
+  settings: {
+    enforce: boolean;
+    heartbeat_ttl_seconds: number;
+    report_interval_seconds: number;
+    profile_id: string | null;
+    rules_sha256: string | null;
+  };
+  counts: Record<TerminalState, number>;
+  terminals: TerminalRow[];
+  policy?: TerminalPolicyView | null;
+  suggestions?: TerminalSuggestion[];
+  suggestions_error?: string | null;
+  note: string;
+}
+
+/** GET /admin/terminal-drafts */
+export interface TerminalDraftList {
+  drafts: TerminalDraft[];
+}
+
+/** GET /admin/terminal-drafts/{id}: 요약, 승인된 최종 내용(서명 전 단말 정책 내용), 승인서 */
+export interface TerminalDraftDetail {
+  draft: TerminalDraft;
+  final: Record<string, unknown> | null;
+  approval: TerminalApproval | null;
+}
+
+// 사후 표본 감사(DeepProve) 읽기 응답(control /admin/dp-audit/*, 감사자 역할). 첨부는 생성 타입 AuditAttachment.
+export type { AuditAttachment } from "./generated";
+
+export interface DpSettings {
+  rate: number;
+  daily_cap: number;
+  retention_days: number;
+  window_n: number;
+  force: boolean;
+}
+
+export interface DpSampleRow {
+  sample_id: string;
+  request_ref: string | null;
+  dest_id: string | null;
+  dp_reg_id: string | null;
+  state: "sampled" | "exported" | "resulted" | "expired" | "bind_failed" | "purged" | string;
+  purged: boolean;
+  expires_at: string | null;
+  window: number | null;
+  code: string | null;
+  updated: number | null;
+}
+
+export interface DpRegistryRow {
+  dp_reg_id: string;
+  model_id: string;
+  model_hash: string;
+  capacity: number;
+  status: "pending" | "active" | "retired";
+  trailing: "none" | "gemma";
+  vk_sha256: string | null;
+  prompt_rule: string;
+  baseline: DpBaselineSummary | null;
+}
+
+export interface DpBaselineSummary {
+  baseline_id: string;
+  n: number;
+  k: number;
+  ci95?: number[] | null;
+  u: number;
+  window_n: number;
+  m_star: number;
+  measured_at?: string | null;
+  method?: string | null;
+}
+
+export interface DpAggregate {
+  n: number;
+  mismatches: number;
+  m_star: number | null;
+  verdict: "G-OK" | "G-ALM" | null;
+}
+
+export interface DpBaselineRow {
+  dp_reg_id: string;
+  baseline: DpBaselineSummary | null;
+  aggregate: DpAggregate;
+}
+
+export interface DpLedgerRow {
+  ts: number;
+  event: string;
+  sample_id?: string;
+  request_ref?: string;
+  dest_id?: string;
+  dp_reg_id?: string;
+  reason?: string;
+  code?: string;
+  proposal_id?: string;
+  proposal?: string;
+}
+
+export interface DpProposalRow extends DpLedgerRow {
+  proposal_id: string;
+  proposal: "suspend_destination" | "check_prover" | "check_node" | string;
+  decision: "accept" | "reject" | null;
+  decided_by: string | null;
+  decided_at: number | null;
+}
+
+export interface DpView<T> {
+  enabled: boolean;
+  view: string;
+  settings?: DpSettings;
+  rows: T[];
 }

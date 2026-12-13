@@ -9,17 +9,21 @@ import base64
 from dataclasses import dataclass
 from pathlib import Path
 
+from backend.audit.service import AuditService
 from backend.catalog.store import CatalogStore
 from backend.common import xcert
 from backend.common.delegation import RING_FILE as DELEGATION_RING_FILE
 from backend.common.delegation import DelegationVerifier
 from backend.common.policy import load_bundle
 from backend.common.policy_live import BUNDLE_FILE, BundleWatcher, floor_path, status_mark
-from backend.common.refs import InstitutionRefs
+from backend.common.refs import KEY_FILE as REFS_KEY_FILE
+from backend.common.refs import load_refs
 from backend.common.replay import ReplayLedger, ledger_for
 from backend.common.sealed import StoreKey
 from backend.common.signing import KeyRing
 from backend.common.telemetry import TelemetryEmitter
+from backend.common import terminal_policy as tpol
+from backend.common.tls import DeviceVerifier
 from backend.gateway.core.auth import OidcConfig, TokenVerifier
 from backend.gateway.core.certificate import CertificateIssuer
 from backend.gateway.core.dlp_client import DlpHttpClient
@@ -28,6 +32,7 @@ from backend.gateway.core.labels.registry import RegistryStore
 from backend.gateway.core.labels.session import ResponseLedger, SessionStore
 from backend.gateway.core.pipeline import GatewayPipeline
 from backend.gateway.core.policy_store import PolicyStore
+from backend.gateway.core.posture import RegistryPosture
 from backend.gateway.core.records import RECHECK_SECONDS, VerdictStore
 from lab import config
 from lab.store import load_ring, load_signing_key, read_json
@@ -42,6 +47,8 @@ class CoreRuntime:
     telemetry: TelemetryEmitter
     egress_key: bytes
     delegation: DelegationVerifier | None = None
+    devices: DeviceVerifier | None = None  # 단말 인증서 확인(mTLS, FR-GW-02). 인증서를 요구하지 않는 조립이면 None
+    audit: AuditService | None = None  # 사후 표본 감사(DeepProve, 열쇠가 없는 옛 상태 폴더면 None)
 
 
 def load_catalog(state: Path) -> CatalogStore:
@@ -108,8 +115,34 @@ def load_resume_ring(state: Path) -> KeyRing:
     return ring
 
 
+def terminal_policy_watcher(state: Path, approval_ring: KeyRing | None = None,
+                            floor_dir: Path | None = None) -> tpol.TerminalPolicyWatcher | None:
+    """서명 단말 정책 감시자(core·control·에이전트 수신, FR-OPS-05). 검증 공개키는 상태 폴더 rings/policy.json(관리 PC 정책 서명
+    열쇠의 공개 부분). 기준 판은 상태 폴더 policy/terminal_policy.json(provision), 운영 중 판은 N2SF_TERMINAL_POLICY_DIR.
+    받은 가장 큰 발행 번호는 N2SF_RUNTIME_DIR 에 남긴다(재기동 뒤 롤백 거부). 공개키가 없으면 None(단말 정책 없음)."""
+    ring_path = state / "rings" / "policy.json"
+    if not ring_path.exists():
+        return None
+    ring = load_ring(ring_path)
+    base = state / "policy" / tpol.POLICY_FILE
+    fallback = None
+    if base.exists():
+        try:
+            fallback = tpol.load_policy(read_json(base), ring, approval_ring)
+        except tpol.TerminalPolicyError:
+            fallback = None
+    live = Path(config.TERMINAL_POLICY_DIR) / tpol.POLICY_FILE if config.TERMINAL_POLICY_DIR else None
+    if floor_dir is None and config.RUNTIME_DIR:
+        floor_dir = Path(config.RUNTIME_DIR)
+    floor = floor_dir / tpol.FLOOR_FILE if floor_dir is not None else None
+    return tpol.TerminalPolicyWatcher(live, ring, fallback, floor, approval_ring)
+
+
 def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
-    refs = InstitutionRefs(base64.b64decode(read_json(state / "keys" / "hmac_key.json")["key"]))
+    if not config.DEVICE_MTLS and not config.lab_only():
+        # 단말 인증서 요구를 끄면 헤더만으로 단말 신원이 선다(FR-GW-02). 서명 정책 밖의 환경 값이므로 시험 조립 명시가 없으면 기동하지 않는다
+        raise RuntimeError(f"N2SF_DEVICE_MTLS=0 은 시험 조립({config.LAB_ONLY_ENV}=1)에서만 기동한다")
+    refs = load_refs(state / "keys" / REFS_KEY_FILE)  # 키 ID(HMAC-01 등)와 함께 읽는다(GOV-PRV-01)
     catalog = load_catalog(state)
     registry = RegistryStore.build(read_json(state / "registry.json"), load_documents(state), load_ring(state / "rings" / "classifier.json"))
     policy_ring = load_ring(state / "rings" / "policy.json")
@@ -144,11 +177,16 @@ def build_core(state: Path, audit_dir: Path | None = None) -> CoreRuntime:
             importer=ImportJudge(load_ring(state / "rings" / "nodes.json"), NonceLedger(ledger=ledger("import-nonce", xcert.TIME_QUANTUM))),
             telemetry=telemetry,
             store=store,
+            posture=RegistryPosture(Path(config.TERMINALS_DIR) if config.TERMINALS_DIR else None,
+                                    terminal_policy=terminal_policy_watcher(state)),
+            device_required=config.DEVICE_MTLS,
         )
+        devices = DeviceVerifier(config.tls_dir()) if config.DEVICE_MTLS else None
+        audit = AuditService.build(state, audit_dir if audit_dir is not None else config.AUDIT_DIR, store, pipeline.importer.node_keys)
     except BaseException:
         store.close()
         raise
-    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation)
+    return CoreRuntime(pipeline, policy, registry, store, telemetry, egress_key, delegation, devices, audit)
 
 
 def build_dlp(state: Path, scope_path: str = ""):

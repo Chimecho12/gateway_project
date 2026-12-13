@@ -1,0 +1,29 @@
+{
+  "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+  "sample_id": "smp-20270115-0002",
+  "dp_reg_id": "dp-mock-gpt2",
+  "dest_id": "ext-ai",
+  "code": "A-MDL",
+  "trust_mode": "L",
+  "proof_sha256": "02a3a4a2d9531efdb0393d71aaf9aea1f8cd981054707daa26eb72050cca422b",
+  "vk_sha256": "fda82a88adc06d5d82cbf5b105dfbfb4d10e9a3834dd7d814e2c6685587efc4f",
+  "verify_exit": 0,
+  "prove_sec": 1.5,
+  "verify_sec": 0.4,
+  "first_divergence": 1,
+  "match_len": 1,
+  "baseline_id": "bl-mock-gpt2-1",
+  "aux_check": {
+    "label": "보조",
+    "equal": false,
+    "settings_sha256": "3e169704eb0fda11206eed6a88353979333bc676cfb1b7c2ab2572e632f63bfc"
+  },
+  "aggregate": {
+    "n": 2,
+    "mismatches": 1,
+    "m_star": 6,
+    "verdict": "G-OK"
+  },
+  "attached_at": 1800000000.0,
+  "result_sha256": "e5bcc9fa054a17643230ed09e68c36d284cee4122d6b2e6cd093bbb10f29bb55"
+}

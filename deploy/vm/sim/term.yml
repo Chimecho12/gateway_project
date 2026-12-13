@@ -1,3 +1,7 @@
 # 다중 VM 모의 전용. term 의 macvlan(enp0s8)을 같은 대역의 Docker 브리지 n2sf-sim-pub 로 바꾼다.
+# 단말 방화벽 적용기: 실제 VM 은 호스트 서비스(n2sf-term-fw)지만 모의에는 호스트가 없으므로 NET_ADMIN 컨테이너(terminal_fw)를 다시 켠다(plan D-4).
 networks:
   zone_a: !override {external: true, name: n2sf-sim-pub}
+
+services:
+  terminal_fw: {profiles: !reset []}

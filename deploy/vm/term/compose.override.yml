@@ -1,5 +1,9 @@
 # term-1·term-2: 공공망(n2sf-pub, enp0s8) 단말. 주소는 .env 의 N2SF_TERM_ADDR(10.10.1.21 / 10.10.1.22).
 # 나머지 이름은 격리 시험이 이름이 아닌 실제 주소로 시도해 보게 하려고 적는다(닿지 않아야 정상).
+# 모의 단말 에이전트(terminal_agent)는 terminal 의 망을 같이 쓰므로(network_mode) 주소가 늘지 않고 아래 이름 표도 같이 쓴다.
+# 에이전트 수신(control_agent)은 gw 의 업무망 주소 10.10.1.12:8089(/agent/* 만, 단말 인증서 mTLS)다.
+# term-2 는 .env 에 N2SF_TERMINAL_STATE=terminal2, N2SF_AGENT_STATE=agent2(TERM-LAB-002 단말 인증서)를 둔다(install-bundle.sh term2).
+# 단말 방화벽 적용기는 이 VM 에서 컨테이너가 아니라 호스트 서비스(n2sf-term-fw, deploy/vm/term/n2sf-term-fw.service)다.
 networks:
   zone_a: !override
     driver: macvlan
@@ -13,8 +17,10 @@ services:
     extra_hosts:
       - "gateway_core:10.10.1.10"
       - "keycloak:10.10.1.11"
+      - "control_agent:10.10.1.12"
       - "gateway_egress:10.20.1.10"
       - "relay:10.20.1.20"
+      - "relay_b:10.20.1.21"
       - "node:10.30.1.30"
       - "control:192.168.60.10"
   gateway_core: {profiles: [not-on-this-vm]}
@@ -24,6 +30,9 @@ services:
   pathmon: {profiles: [not-on-this-vm]}
   control: {profiles: [not-on-this-vm]}
   relay: {profiles: [not-on-this-vm]}
+  relay_b: {profiles: [not-on-this-vm]}
   node: {profiles: [not-on-this-vm]}
   control_gate: {profiles: [not-on-this-vm]}
+  control_agent: {profiles: [not-on-this-vm]}
+  terminal_fw: {profiles: [not-on-this-vm]}  # 실제 VM 은 호스트 서비스 n2sf-term-fw 가 같은 일을 한다
   keycloak: {profiles: !override [not-on-this-vm]}

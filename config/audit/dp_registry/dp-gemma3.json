@@ -1,0 +1,19 @@
+{
+  "dp_reg_id": "dp-gemma3",
+  "version": 1,
+  "model_id": "gemma-3-270m-it",
+  "model_hash": "700b710a9a99c295ed546647aa81cacf9f81f4c573ea2be613a0e2517a44afab",
+  "revision": "ac82b4e820549b854eebf28ce6dedaf9fdfa17b3",
+  "capacity": 256,
+  "prompt_rule": "gemma3",
+  "prompt_limit": null,
+  "tokenizer": "hf",
+  "tokenizer_sha256": "7d4046bf0505a327dd5a0abbb427ecd4fc82f99c2ceaa170bc61ecde12809b0c",
+  "stop_ids": [106, 1],
+  "trailing": "gemma",
+  "status": "pending",
+  "vk_sha256": null,
+  "registered_at": null,
+  "note": "Gemma 3 270M-it 고정 리비전. 용량 256(대안 128). 대조는 <end_of_turn>(106) 뒤 증명 쪽 이어짐만 허용. 어휘 262,144 라 extract-logits 출력이 크다. 정직 일치율 기준선은 팀 PC 에서 잰다(결정 9).",
+  "baseline": null
+}

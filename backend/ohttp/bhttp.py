@@ -2,6 +2,8 @@
 
 OHTTP(RFC 9458)는 캡슐 안에 HTTP 메시지를 Binary HTTP로 담는다.
 이 모듈은 요청·응답 한 건을 바이트로 바꾸고 되돌리는 데 필요한 부분만 구현한다.
+패딩(RFC 9292 3.8절, FR-ENC-08): 메시지 끝(뒷부분 필드 구역 다음)에 0 바이트를 덧붙일 수 있다. pad 는 길이를
+구간 크기의 배수로 맞추고, 푸는 쪽은 뒷부분 필드 구역을 읽은 뒤 남은 바이트가 모두 0 이어야 받는다(아니면 BhttpError).
 """
 from __future__ import annotations
 
@@ -60,6 +62,23 @@ def _fields(headers: list[tuple[str, str]]) -> bytes:
     return _lp(body)
 
 
+def pad(message: bytes, bucket: int) -> bytes:
+    """메시지 끝에 0 바이트를 붙여 길이를 bucket 의 배수로 맞춘다(bucket <= 0 이면 그대로). 뒷부분 필드 구역이 있어야 한다."""
+    if bucket <= 0:
+        return message
+    return message + b"\x00" * (-len(message) % bucket)
+
+
+def _end(r: _Reader) -> None:
+    """내용 뒤: 뒷부분 필드 구역(있으면)을 건너뛰고 남은 패딩이 모두 0 인지 본다."""
+    if r.done():
+        return
+    _read_fields(r)
+    rest = r.take(len(r._data) - r._pos)
+    if rest.strip(b"\x00"):
+        raise BhttpError("패딩에 0 이 아닌 바이트")
+
+
 def _read_fields(r: _Reader) -> list[tuple[str, str]]:
     if r.done():
         return []
@@ -107,6 +126,7 @@ def decode_request(data: bytes) -> Request:
     method, scheme, authority, path = (r.chunk().decode() for _ in range(4))
     headers = _read_fields(r)
     content = b"" if r.done() else r.chunk()
+    _end(r)
     return Request(method, scheme, authority, path, headers, content)
 
 
@@ -127,4 +147,5 @@ def decode_response(data: bytes) -> Response:
         status = r.varint()
     headers = _read_fields(r)
     content = b"" if r.done() else r.chunk()
+    _end(r)
     return Response(status, headers, content)

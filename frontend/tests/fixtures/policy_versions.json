@@ -1,0 +1,33 @@
+{
+  "count": 2,
+  "versions": [
+    {
+      "issue": 2,
+      "policy_version": "p-2026-12-04-lab-1-gpt2",
+      "bundle_hash": "68fae9018076feb2ac167b16e7fa5b814728bbbe9d90594d50c54c46dd68f043",
+      "bundle_version": "6",
+      "loaded_at": 1796845790.11,
+      "draft_id": "D0001",
+      "scope_version": "s-2026-12-04-test",
+      "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842",
+      "archived": true,
+      "scope_archived": true,
+      "author_ref": "4df75f37dfbc569c",
+      "approver_ref": "1838734bf1955115"
+    },
+    {
+      "issue": 1,
+      "policy_version": "p-2026-12-04-lab-1",
+      "bundle_hash": "61c8d5716bb9fd2fcf17898fd9b22b1cb2f31a4d67137178921434b84f1301f7",
+      "bundle_version": "6",
+      "loaded_at": 1796845789.874,
+      "draft_id": null,
+      "scope_version": "s-2026-12-04-test",
+      "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842",
+      "archived": true,
+      "scope_archived": true,
+      "author_ref": null,
+      "approver_ref": null
+    }
+  ]
+}

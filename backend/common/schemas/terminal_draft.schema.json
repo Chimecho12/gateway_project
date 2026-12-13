@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:control:terminal-draft:1",
+  "title": "단말 제어 초안 요약 판 1(FR-OPS-05, FR-ICN-04)",
+  "description": "control 의 단말 제어 초안 목록·상세가 돌려주는 요약(backend.control.terminal_drafts). 초안 하나는 단말 하나에 고정 동작 하나다. 상태: pending(승인 대기) → approved(작성자와 다른 관리자 승인, 승인서 서명) → deployed(관리 PC 가 서명·배포한 단말 정책을 control 이 적재). rejected(거절), expired(승인서 유효기간 지남), corrupt(초안 파일이 기록 사슬의 해시와 다름). origin advisor 는 격리 제안에서 만든 초안이다. 행위자는 HMAC 참조값만, 단말은 terminal_ref 만 둔다",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["draft_version", "draft_id", "status", "created_at", "author_ref", "origin", "action", "terminal_ref", "notice", "reason", "base_issue",
+               "draft_hash", "approver_ref", "decided_at", "decision_reason", "expires_at", "deployed_issue"],
+  "properties": {
+    "draft_version": {"const": "1"},
+    "draft_id": {"type": "string", "pattern": "^T[0-9]{4,8}$"},
+    "status": {"enum": ["pending", "approved", "rejected", "expired", "deployed", "corrupt"]},
+    "created_at": {"type": "number"},
+    "author_ref": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
+    "origin": {"enum": ["dashboard", "tool", "advisor"]},
+    "action": {"enum": ["allow", "isolate", "release", "end_session", "refresh_list", "notice", "revoke_cert"]},
+    "terminal_ref": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "notice": {"type": ["string", "null"], "maxLength": 200},
+    "reason": {"type": "string", "maxLength": 200},
+    "base_issue": {"type": "integer", "minimum": 0},
+    "draft_hash": {"type": ["string", "null"], "description": "승인한 단말 정책 내용의 해시. 승인 전에는 null"},
+    "approver_ref": {"type": ["string", "null"]},
+    "decided_at": {"type": ["number", "null"]},
+    "decision_reason": {"type": ["string", "null"]},
+    "expires_at": {"type": ["integer", "null"]},
+    "deployed_issue": {"type": ["integer", "null"]}
+  }
+}

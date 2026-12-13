@@ -26,7 +26,7 @@ from lab.store import read_json
 ISSUER = "https://issuer.n2sf.test/realms/n2sf"
 AUDIENCE = "n2sf-gateway"
 ALGORITHM = "EdDSA"
-ROLES = ("n2sf-user", "n2sf-admin")
+ROLES = ("n2sf-user", "n2sf-admin", "n2sf-auditor")
 KEY_FILE = "issuer_key.json"
 
 

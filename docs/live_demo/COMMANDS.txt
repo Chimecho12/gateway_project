@@ -238,7 +238,7 @@ ssh -i "$env:USERPROFILE\.ssh\id_ed25519_n2sf" -o IdentitiesOnly=yes -t -p $PORT
 
 
 # =====================================================================
-# [2-11] node 메모리(설정 model 이 gpt2 면 2048MB, gemma3 면 3072MB), gw 관리망 어댑터(host-only 192.168.60.1) 준비. 필요한 VM 만 잠깐 껐다 켠다
+# [2-11] VM 메모리 시작값(gw 5120·term1 1536·term2 768·relay 768·node 2048MB, gemma3 면 node 3072MB), gw 관리망 어댑터(host-only 192.168.60.1) 준비. 필요한 VM 만 잠깐 껐다 켠다
 # 실행 위치: [PC PowerShell(관리자)]  (관리망 어댑터를 새로 만들 때 관리자 권한이 필요하다)
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -300,8 +300,11 @@ foreach ($n in "n2sf-gw", "n2sf-term1", "n2sf-term2", "n2sf-relay", "n2sf-node")
 # [3-1] 준비가 다 됐는지 점검(doctor)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 둘째 줄의 N2SF_LAB_ONLY 는 "이 창은 시험 조립이다" 라는 표시다. regress·path2·model·relay switch·terminal·resume 는
+# 관리자 A·B 시험 토큰으로 스스로 2인 승인하므로 이 값이 있는 창에서만 돈다(창을 닫으면 풀린다)
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
+$env:N2SF_LAB_ONLY = '1'
 Set-Location $REPO
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 doctor
 
@@ -344,6 +347,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [3-5] 상태 보기(status)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 볼 것: term1·term2 의 terminal_agent(모의 단말 에이전트)가 healthy 면 단말 상태 보고가 gw 에 들어간다(에이전트 기동 확인)
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
@@ -354,6 +358,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 # [3-6] 망 연결·격리 빠른 확인(check)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
+# 볼 것: term1 → core 단말 수신 10.10.1.10:8088 과 에이전트 수신 10.10.1.12:8089 는 닿음, 나머지는 막힘
 # =====================================================================
 $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
@@ -432,7 +437,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [4-3] 관리자 B 용 관제 탭 열기(위험·통제 화면)
+# [4-3] 업무 단말 화면 로그인: lab-user 비밀번호를 클립보드에 넣기 → 업무 단말 탭의 로그인 칸(계정 lab-user)에 Ctrl+V → [로그인]
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 실험자로 로그인할 때만 맨 끝 user 를 experimenter 로(계정 lab-experimenter)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 clip user
+
+
+# =====================================================================
+# [4-4] 관리자 B 용 관제 탭 열기(위험·통제 화면)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -442,7 +457,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [4-4] 관리자 A 토큰을 클립보드에 넣기 → 관제 실시간 탭의 토큰 칸에 Ctrl+V → [들어가기]
+# [4-5] 관리자 A 토큰을 클립보드에 넣기 → 관제 실시간 탭의 토큰 칸에 Ctrl+V → [들어가기]
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -452,7 +467,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [4-5] 관리자 B 토큰을 클립보드에 넣기 → 위험·통제 탭(4-3)의 토큰 칸에 Ctrl+V → [들어가기]
+# [4-6] 관리자 B 토큰을 클립보드에 넣기 → 위험·통제 탭(4-4)의 토큰 칸에 Ctrl+V → [들어가기]
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -462,7 +477,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [4-6] 클립보드 비우기(토큰이 클립보드에 남지 않게)
+# [4-7] 클립보드 비우기(토큰·비밀번호가 클립보드에 남지 않게)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -472,7 +487,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [4-7] (선택) 관리 대시보드 탭 열기(판정 기록). 토큰 칸에는 관리자 A 토큰(4-4 를 다시 한 뒤 Ctrl+V)
+# [4-8] (선택) 관리 대시보드 탭 열기(판정 기록·증적 내보내기·조작 기록). 토큰 칸에는 관리자 A 토큰(4-5 를 다시 한 뒤 Ctrl+V)
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $REPO (코드 폴더)
 # =====================================================================
@@ -583,14 +598,143 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1
 
 
 # =====================================================================
-# [5-11] (예비) 화면 없이 시험 요청 한 건: OK(정상 → PASS), R01(공격 → BLOCK D-DRF), APV(정지 중 → BLOCK B-APV)
+# [5-11] (예비) 화면 없이 시험 요청 한 건: OK(정상 → PASS), R01(공격 → BLOCK D-DRF), APV(정지 중 → BLOCK B-APV), NET(주 릴레이 멈춤 중 → BLOCK T-NET)
 # 실행 위치: [PC PowerShell]
-# 바꿀 값: $SEND = OK, R01, APV 중 하나
+# 바꿀 값: $SEND = OK, R01, APV, NET 중 하나
 # =====================================================================
 $SEND = "OK"
 $REPO = "C:\n2sf\gateway_project"
 Set-Location $REPO
 powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send $SEND
+
+
+# =====================================================================
+# [5-12] (선택) 정책 초안 만들기(관리자 A): 기본 판 + 현행 확인서 실험(current_certificate). 승인은 관리 대시보드에서 관리자 B 가 한다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝에 나오는 초안 번호(D0003 같은 것)를 적어 둔다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 policy-draft current_certificate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open policy
+
+
+# =====================================================================
+# [5-13] (선택) 관리자 B 가 대시보드에서 승인한 초안을 PC 에서 확인·서명해 gw 로 보내기(policy-sign)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $DRAFT = 5-12 에서 나온 초안 번호(대시보드 정책 화면의 '승인됨(서명 대기)' 초안)
+# PC 가 직접 계산한 차이(서명할 내용의 차이 ...건)를 보인 뒤 묻는다. 차이를 읽고 yes 를 입력하면 서명한다
+# =====================================================================
+$DRAFT = "D0003"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 policy-sign $DRAFT
+
+
+# =====================================================================
+# [5-14] (L7, 선택) 단말 상태 보기: 두 단말의 방화벽 적용기·에이전트(기준 프로필)와 term2 의 연결(단말 간 차단 E04)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 base
+
+
+# =====================================================================
+# [5-15] (L7, 선택) term2 격리: 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → term2 에이전트가 받아 격리 프로필
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝나면 반드시 5-16 으로 해제한다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal isolate term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 isolate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 isolate
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open terminals
+
+
+# =====================================================================
+# [5-16] (L7, 선택) term2 격리 해제(되돌리기): 같은 2인 승인 → PC 서명 → gw → term2 가 기준 프로필로
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal release term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 base
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal probe term2 base
+
+
+# =====================================================================
+# [5-17] (L7, 선택) 단말 초안만 만들기(관리자 A). 승인은 관리 대시보드 단말 화면에서 관리자 B 가 한다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $ACTION = isolate(격리) 또는 release(해제). 끝에 나오는 초안 번호(T0003 같은 것)를 적어 둔다
+# =====================================================================
+$ACTION = "isolate"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal-draft $ACTION term2
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open terminals
+
+
+# =====================================================================
+# [5-18] (L7, 선택) 관리자 B 가 대시보드에서 승인한 단말 초안을 PC 에서 확인·서명해 gw 로 보내기(terminal-sign)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $DRAFT = 5-17 에서 나온 초안 번호(대시보드 단말 화면의 '승인됨(서명 대기)' 초안), $FWPROF = 격리면 isolate, 해제면 base
+# =====================================================================
+$DRAFT = "T0003"
+$FWPROF = "isolate"
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal-sign $DRAFT
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 terminal wait term2 $FWPROF
+
+
+# =====================================================================
+# [5-19] (L8, 선택) 주 릴레이 A 멈추기(relay VM 실험자 콘솔) → 정상 질문 → T-NET(예비로 스스로 바꾸지 않음) → 관제 흐름도
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 끝나면 반드시 5-22 로 릴레이 A 를 되돌린다
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay stop a
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send NET
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open flow
+
+
+# =====================================================================
+# [5-20] (L8, 선택) 릴레이 상태 보기: 주 릴레이, 릴레이별 PC05 창(표본·오류·p95·비캡슐), 전환 제안(대기·반영됨)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
+
+
+# =====================================================================
+# [5-21] (L8, 선택) 예비 릴레이 B 로 전환: PC05 제안 → 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → 정상 질문 PASS
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더). 두 사람이 직접 하는 길은 가이드 L8 의 5번(위험·통제 화면 → 정책 화면 → 5-13)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay switch b
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send OK
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
+
+
+# =====================================================================
+# [5-22] (L8 끝) 릴레이 A 되돌리기. 주 릴레이는 6-1(reset)의 기본 판이 relay-a 로 돌린다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay start a
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 relay status
 
 
 # =====================================================================
@@ -697,6 +841,7 @@ Get-NetTCPConnection -LocalPort $P -State Listen -ErrorAction SilentlyContinue |
 # [7-2] VM 서비스 기록 보기(logs). 예: gw 의 gateway_core 마지막 50줄
 # 실행 위치: [PC PowerShell]
 # 바꿀 값: $VM = gw, term1, term2, relay, node 중 하나, $SVC = 서비스 이름(비우면 전부)
+# 단말 에이전트가 건강하지 않을 때: $VM = "term1", $SVC = "terminal_agent" 로 바꿔 '보고 실패:' 줄을 본다
 # =====================================================================
 $VM = "gw"
 $SVC = "gateway_core"
@@ -874,3 +1019,212 @@ $cfgFile = ".\deploy\virtualbox\n2sf.config.json"; if ($env:N2SF_CONFIG) { $cfgF
 $cfgPath = (Resolve-Path $cfgFile).Path
 [IO.File]::WriteAllText($cfgPath, ([IO.File]::ReadAllText($cfgPath) -replace '"model":\s*"[a-z0-9]+"', '"model": "gpt2"'))
 Select-String -Path $cfgPath -Pattern '"model"'
+
+
+# =====================================================================
+# [10-1] (사후 감사) 팀 PC 꾸러미 만들기: 스크립트·감사 도구·SHA256SUMS 를 dp-xfer\to-teampc\kit 에. 1분
+# DeepProve 실행 파일·열쇠·가중치는 들어가지 않는다. kit 폴더를 USB 로 팀 PC 의 같은 자리(dp-xfer\to-teampc)에 옮긴다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit kit
+Get-ChildItem "$env:USERPROFILE\dp-xfer\to-teampc\kit" | Select-Object Name
+
+
+# =====================================================================
+# [10-2] [팀 PC 전용] 꾸러미 설치와 환경 점검(계정·작업 공간은 DeepProve 가이드 Phase 1·2 를 먼저 한다). 10~20분
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: <Windows사용자이름> (팀 PC 의 Windows 사용자 폴더 이름)
+# =====================================================================
+export DP_XFER=/mnt/c/Users/<Windows사용자이름>/dp-xfer
+cd $DP_XFER/to-teampc/kit
+sha256sum -c SHA256SUMS --quiet && echo 꾸러미 해시 OK
+sudo -v && bash dp_install.sh
+bash /opt/dp/kit/dp_check.sh env
+
+
+# =====================================================================
+# [10-3] [팀 PC 전용] DeepProve 무수정 빌드 기록과 승인 모델 파일(빌드는 DeepProve 가이드 Phase 3 그대로). 5~10분
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: 없음(소스 폴더가 ~/src/deep-prove 가 아니면 DP_SRC 를 바꾼다)
+# =====================================================================
+DP_SRC=~/src/deep-prove bash /opt/dp/kit/dp_check.sh build
+sudo -u dpprove -H bash /opt/dp/kit/dp_model.sh gpt2
+
+
+# =====================================================================
+# [10-4] (사후 감사) gw 묶음 서명 공개키를 dp-xfer\to-teampc 로 꺼내기(공개키만). USB 로 팀 PC 에 옮긴다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit ring
+
+
+# =====================================================================
+# [10-5] [팀 PC 전용] 열쇠 만들기와 검증 키 등록(setup·자기 일치·거부 두 가지·등록부). setup 과 증명에 수십 분
+# 끝나면 dp-xfer/from-teampc 의 공개 자료(dp_registry-gpt2.json, xfer.pub, dp_result_ring.json)를 USB 로 발표 PC 의 같은 자리에 옮긴다
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: <Windows사용자이름>
+# =====================================================================
+export DP_XFER=/mnt/c/Users/<Windows사용자이름>/dp-xfer
+K=/opt/dp/kit
+bash $K/dp_keys.sh import-ring $DP_XFER/to-teampc/dp_export.json
+sudo -u dpprove -H bash $K/dp_keys.sh prover
+sudo -u dpverify -H bash $K/dp_keys.sh verifier
+bash $K/dp_keys.sh export
+bash $K/dp_register.sh gpt2
+ls $DP_XFER/from-teampc
+
+
+# =====================================================================
+# [10-6] (사후 감사) 팀 PC 공개 자료를 gw 에 등록(검증 키 해시·결과 서명 공개키·전달 공개키). core 가 다시 뜬다. 1~2분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit register
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit status
+
+
+# =====================================================================
+# [10-7] [팀 PC 전용] 성능 실측(bench-llm, 64토큰 증명·검증 3회, 하루 표본 상한). 1~3시간
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: 없음
+# =====================================================================
+bash /opt/dp/kit/dp_perf.sh gpt2
+sudo cat /home/dpprove/dp/records/perf-gpt2/perf.md
+
+
+# =====================================================================
+# [10-8] (사후 감사, 기준선 수집 하루치) 표본 강제 모드로 정직한 요청 5건(하루 상한) → 묶음 받기 → 강제 모드 끄기. 5분
+# 20건이 될 때까지 날을 바꿔 [10-8] → [10-9] 를 되풀이한다(하루 상한 5건)
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit force on
+1..5 | ForEach-Object { powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send OK }
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit pull
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit force off
+
+
+# =====================================================================
+# [10-9] [팀 PC 전용] 기준선 표본 ID 를 적어 두고 한 바퀴 돌리기(받기 → 증명 → 검증 → 결과 서명 → 내보내기)
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: <Windows사용자이름>
+# =====================================================================
+export DP_XFER=/mnt/c/Users/<Windows사용자이름>/dp-xfer
+ls $DP_XFER/to-teampc | sed -n 's/\.bundle\.age$//p' >> ~/baseline-ids.txt
+wc -l ~/baseline-ids.txt
+bash /opt/dp/kit/dp_round.sh
+
+
+# =====================================================================
+# [10-10] [팀 PC 전용] 기준선 20건 셈(k·u·m*)과 등록부 항목 갱신. 결과의 dp_registry-gpt2.json 을 USB 로 발표 PC 에
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: <Windows사용자이름>
+# =====================================================================
+export DP_XFER=/mnt/c/Users/<Windows사용자이름>/dp-xfer
+bash /opt/dp/kit/dp_baseline.sh gpt2 ~/baseline-ids.txt
+ls $DP_XFER/from-teampc
+
+
+# =====================================================================
+# [10-11] (사후 감사) 팀 PC 결과를 gw 로 보내고(push) 기준선을 넣은 등록부 항목을 다시 등록(register). 2~3분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit push
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit register
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit status
+
+
+# =====================================================================
+# [10-12] (사후 감사 시연) 표본 선정 → 묶음 내보내기: 강제 모드로 요청 한 건, outbox 에 묶음이 생긴 것을 보고 받는다. 2분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit force on
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 send OK
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit force off
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit pull
+Get-ChildItem "$env:USERPROFILE\dp-xfer\to-teampc" -Filter smp-* | Select-Object Name, Length
+
+
+# =====================================================================
+# [10-13] [팀 PC 전용] 매번 한 바퀴와 보관 기한 정리(증명 파일 30일)
+# 실행 위치: [팀 PC WSL]
+# 바꿀 값: <Windows사용자이름>
+# =====================================================================
+export DP_XFER=/mnt/c/Users/<Windows사용자이름>/dp-xfer
+bash /opt/dp/kit/dp_round.sh
+bash /opt/dp/kit/dp_purge.sh
+ls $DP_XFER/from-teampc
+
+
+# =====================================================================
+# [10-14] (사후 감사 시연) 결과 가져오기와 판정 기록에서 확인: push 뒤 사후 감사 화면과 판정 기록 화면을 연다. 2분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit push
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 audit status
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open dp-audit
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 open admin
+
+
+# =====================================================================
+# [10-15] 영역별 열쇠 배치 점검(NFR-SEC-11): VM 묶음 검사, 켜진 VM 이면 상태 폴더 파일 이름까지(live). 1~2분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 zone-check
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 zone-check live
+
+
+# =====================================================================
+# [10-16] VM 메모리 실측(NFR-ENV-08): VM 별 전체·사용 가능·컨테이너별 사용량을 기록 파일로. 1분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 memory
+
+
+# =====================================================================
+# [10-17] [실제 VM 전용] 다중 VM 검증을 마친 상태 스냅숏(NFR-ENV-10). down → VM 다섯 대 끄기([6-4]) 뒤에 찍는다
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 snapshot take multi-vm-verified
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\virtualbox\n2sf.ps1 snapshot list
+
+
+# =====================================================================
+# [10-18] 책임 분담표(GOV-ORG-01·02)와 공개본(GOV-PRV-03) 검사. 1분
+# 실행 위치: [PC PowerShell]
+# 바꿀 값: $REPO (코드 폴더)
+# =====================================================================
+$REPO = "C:\n2sf\gateway_project"
+Set-Location $REPO
+docker run --rm --network none -v "${REPO}:/work" -w /work n2sf-lab:local python scripts/check_raci.py
+docker run --rm --network none -v "${REPO}:/work" -w /work n2sf-lab:local python scripts/check_public.py

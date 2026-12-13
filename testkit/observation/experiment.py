@@ -151,7 +151,8 @@ def attribute(config: str, insts: list[Institution], rng: random.Random, node: N
 
 # ---- O1·O2: 경로 ③ 의 확인서 구성 비교 ----
 
-EXT_DEST = Destination("ext-ai", "lab", Grade.O, "approved", "ohttp", ("lab-model",), ("NODE-EXT-01",), ())
+XCERT_DEST_ID = "node-01"  # O2: 외부용 확인서 dest_id 는 노드 공용 식별자(분석서 4.6.2). O1 현행 확인서는 기관 안 목적지 이름(ext-ai)
+EXT_DEST = Destination("ext-ai", "lab", Grade.O, "approved", "ohttp", ("lab-model",), ("NODE-EXT-01",), (), xcert_dest_id=XCERT_DEST_ID)
 START_CLOCK = 1796342400  # 2026-12-04 00:00 UTC 근처의 고정 시작 시각(모의 시계)
 
 
@@ -341,7 +342,8 @@ def run(seed: int = criteria.SEED, n_inst: int = criteria.INSTITUTIONS, train: i
     for name in ("O1", "O2"):
         kind, expect, criterion = criteria.FR_TST_05[name]
         profile = "current" if name == "O1" else "external"
-        precheck = NodePrecheck("ext-ai", Grade.O, inst_ring if profile == "current" else shared_ring, clock=clock, external=profile == "external")
+        precheck = NodePrecheck("ext-ai" if profile == "current" else XCERT_DEST_ID, Grade.O, inst_ring if profile == "current" else shared_ring,
+                                clock=clock, external=profile == "external")
         configs[name] = _summary(name, attribute_certified(profile, gws, rng, node, precheck, clock, train, test), kind, expect, criterion, chance)
     boundary_kids = sorted({g.issuer.boundary_kid for g in gws})
     return {"generated_at": round(time.time(), 3), "fixed_at": criteria.FIXED_AT, "criteria_edition": criteria.EDITION, "seed": seed,

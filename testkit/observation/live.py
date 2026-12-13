@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 import time
@@ -39,7 +40,7 @@ class Cut:
 class ObsFiles:
     """관측 기록 파일의 현재 끝 위치를 기억했다가 그 뒤에 붙은 기록만 돌려준다."""
 
-    def __init__(self, obs_dir: Path, relay_id: str = "relay-lab-1", node_id: str = "node-ext") -> None:
+    def __init__(self, obs_dir: Path, relay_id: str = "relay-a", node_id: str = "node-ext") -> None:
         self.relay = obs_dir / f"{relay_id}.jsonl"
         self.node = obs_dir / f"{node_id}.jsonl"
         self.mark()
@@ -59,7 +60,9 @@ def _ctl(*args: str) -> None:
 
 
 def _policy(variant: str, live: str) -> None:
-    subprocess.run([sys.executable, "-m", "lab.tools.policy", "apply", variant, "--live", live], check=True, capture_output=True)
+    # 실험 실행기는 시험 조립이다: 판 전환을 시험용 자동 2인 승인으로 한다(N2SF_LAB_ONLY=1, W4 A-H2)
+    subprocess.run([sys.executable, "-m", "lab.tools.policy", "apply", variant, "--live", live], check=True, capture_output=True,
+                   env={**os.environ, "N2SF_LAB_ONLY": "1"})
 
 
 def _ready() -> None:

@@ -45,15 +45,23 @@ heavy = pytest.mark.skipif(not (transformers_available() and os.environ.get("N2S
 
 @pytest.mark.heavy
 @heavy
-def test_ev04_gpt2_greedy_ten_identical_outputs():
+def test_ev04_gpt2_greedy_ten_identical_outputs(record_property):
+    """결정 7(순수 탐욕): EOS(50256)에서 멈추고 최소 길이를 강제하지 않는다. 같은 입력 10회의 출력 글과 출력 토큰 ID 가 같아야 한다.
+    옛 기대(디코드 뒤 16~64 토큰, min_new_tokens=32)는 없앴다. 잰 값(출력 토큰 수·멈춤 이유)은 junit 속성으로 남긴다."""
     from backend.node.serving.engine import HfCausalEngine
 
     eng = HfCausalEngine(Path(os.environ["N2SF_GPT2_DIR"]), "gpt2", PINS["gpt2"])
     assert eng.model_hash == PINS["gpt2"].weights_sha256
-    outs = [eng.generate(PROMPT, 48) for _ in range(10)]
-    assert len(set(outs)) == 1 and outs[0]
-    ids = eng.tokenizer(outs[0])["input_ids"]
-    assert 16 <= len(ids) <= 64  # 디코드 뒤 다시 자른 토큰 수(생성 토큰 32~64 와 공백 정리 차이)
+    runs = [eng.generate_meta(PROMPT, 48) for _ in range(10)]
+    assert len({(text, tuple(meta.output_token_ids)) for text, meta in runs}) == 1
+    text, meta = runs[0]
+    assert meta is not None and meta.max_new_tokens == 48 and 1 <= len(meta.output_token_ids) <= 48
+    assert meta.finish_reason == ("stop" if meta.output_token_ids[-1] == 50256 else "length")
+    assert eng.generate(PROMPT, 48) == text  # generate 는 generate_meta 의 글과 같다
+    record_property("ev04_new_tokens", len(meta.output_token_ids))
+    record_property("ev04_finish_reason", meta.finish_reason)
+    record_property("ev04_text_chars", len(text))
+    record_property("ev04_input_tokens", len(meta.input_ids))
 
 
 @pytest.mark.heavy

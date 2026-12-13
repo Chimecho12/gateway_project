@@ -5,7 +5,8 @@ R4: 한 세션에 들어온 최고 등급은 내려가지 않는다(세션 하�
 세션은 O 에서 시작한다. 그 대신 이전 대화를 다시 보내는 구성요소(history)는 응답 원장의 등급을 그대로 근거로 삼고
 다른 세션의 턴이면 OTHER_SESSION 으로 표시되므로, 세션을 바꿔도 이전 응답의 등급은 내려가지 않는다.
 세션 하한은 core 프로세스 메모리에 있다(재시작하면 비워진다).
-응답 원장은 전달된 턴의 렌더링 본문·응답·등급을 확인서 해시로 묶어 보관한다.
+응답 원장은 전달된 턴의 렌더링 본문·응답·등급을 확인서 해시로 묶어 메모리에 보관한다(이전 대화 대조용).
+오래 남기는 등급 이력은 원문 없이 봉인 저장소의 등급 이력 원장(records.GRADES_FILE)에 따로 쓴다(FR-VER-09, NFR-SEC-02).
 이전 대화를 다시 보낼 때는 원장의 기록이 등급의 근거가 되므로, 클라이언트가 등급을 낮춰 붙일 수 없다.
 """
 from __future__ import annotations
@@ -42,6 +43,9 @@ class SessionStore:
 
     def floor(self, session_id: str) -> Grade:
         return self._floor.get(self.session_key(session_id), Grade.O)
+
+    def floor_by_key(self, session_key: str) -> Grade:
+        return self._floor.get(session_key, Grade.O)
 
     def last_cert(self, session_id: str) -> str | None:
         return self._last_cert.get(self.session_key(session_id))

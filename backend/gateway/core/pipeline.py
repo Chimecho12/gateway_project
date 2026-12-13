@@ -1,8 +1,11 @@
 """게이트웨이 core 요청 처리(PipelineOrchestrator, FR-GW-05).
 
 단계는 고정 순서이며 건너뛸 수 없다.
-  1 auth         인증: OIDC 토큰 검증(B-AUT). 토큰에 단말 클레임(n2sf_tid)이 있으면 단말 ID 헤더가 같아야 한다(R1-L2)
-  2 posture      단말 상태: 12/7 전에는 '미확인' 기록만. 단말 참조값은 인증된 토큰 클레임에서 읽음
+  1 auth         인증: 단말 인증서(mTLS, FR-GW-02) 확인 뒤 OIDC 토큰 검증(B-AUT). 인증서가 없거나 폐기·형식 오류면 B-AUT 이고,
+                 인증서 신원(CN)을 알면 그 단말 참조값을 기록에 남긴다(B-AUT 반복 단말 계수). 토큰의 단말 클레임(n2sf_tid)과
+                 단말 ID 헤더는 인증서 신원과 같아야 한다(R1-L2). 인증서를 요구하지 않는 조립(device_required=False, 시험)은 헤더로 본다
+  2 posture      단말 상태(FR-ICN-01): 등록부(에이전트 보고)를 요청마다 다시 읽어 허용·미확인·시한 초과·격리를 정하고, 서명 정책
+                 terminals.enforce 면 허용이 아닌 단말을 B-DEV 로 막는다. 요청 시점 상태의 해시를 내부 확인서에 넣는다(FR-ICN-03)
   3 format       형식: 엄격 파싱·스키마(B-SCH), 라벨 읽기, 권위 본문 재조립, 완전 피복(D-COV), 목적지 승인(B-APV)
   4 dlp          내용 판정: dlp-svc 판정을 사전의 고정 표로 코드로 옮김(B-GRD, B-HLD, B-RSK, B-UNR 등).
                  응답이 PASS 인데 요청 등급이 세션 하한보다 낮거나 목적지 상한보다 높으면 모순 응답으로 B-ERR(계산 없이 비교만)
@@ -11,8 +14,10 @@
                  서명된 실험 정책 current_certificate 와 실험자 역할이 모두 있을 때만 고르고, 아니면 B-IDN(FR-CRT-09)
   6 send         송신: egress 또는 내부 노드로 봉투 전달(B-TRN + T-*/N-*). 사전의 송신 코드 집합 밖 값은 B-ERR
   7 import       반입 판정: 처리 증거 6단계 대조(D-EVI, D-FNO, D-DRF, D-SWP, D-RPL). D-SWP 에서 커밋먼트를 c_salt 로 연다
-  8 deliver      전달: 응답 원장·세션 하한 갱신 후 업무망으로
-  9 record       기록: 판정 기록 저장, 단계별 텔레메트리 발행(정지를 일으키는 반입 차단 이벤트는 큐 없이 바로 보낸다)
+  8 deliver      전달: 반입 라벨(요청 등급 상속, 하향 금지, FR-VER-09)을 붙이고 응답 원장·세션 하한·등급 이력 원장을 갱신한 뒤
+                 업무망으로. 기존 반입 검사(CDS·백신) 결과는 받는 자리(InboundScanSlot)에서 받아 기록만 한다(FR-VER-10)
+  9 record       기록: 판정 기록 v3 저장(키 ID ref_kid, 반입 라벨, 반입 검사 결과), 단계별 텔레메트리 발행
+                 (정지를 일으키는 반입 차단 이벤트는 큐 없이 바로 보낸다)
 어느 단계든 예외·시간 초과·dlp-svc 무응답이면 B-ERR 로 막는다(_error 가 예외 시 유일한 종료).
 게이트웨이는 등급을 계산하거나 올리지 않는다. 등급은 dlp-svc 응답을 그대로 쓴다(FR-CHK-02).
 기록·텔레메트리에는 원문·탐지 값·식별자 원값을 넣지 않는다.
@@ -22,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Protocol
 
 from backend.catalog.store import CatalogStore
 from backend.common.binding import bytes_bucket, grade_of
@@ -34,6 +39,7 @@ from backend.common.policy import Destination
 from backend.common.refs import InstitutionRefs
 from backend.common.signing import KeyRing
 from backend.common.telemetry import TelemetryEmitter
+from backend.common.tls import DeviceAuthError, DeviceIdentity
 
 from .auth import AuthError, TokenVerifier
 from .certificate import CERT_PROFILES, DEFAULT_CERT_PROFILE, CertificateInput, CertificateIssuer, IssuedCertificate
@@ -46,7 +52,7 @@ from .manifest.coverage import check_coverage
 from .manifest.parser import SchemaViolation, parse_request, reason_category
 from .manifest.renderer import RenderError, render_messages
 from .policy_store import PolicyStore
-from .posture import PostureSource, UnknownPosture, posture_hash
+from .posture import ALLOWED, UNKNOWN, PostureSource, UnknownPosture, posture_hash
 from .records import VerdictStore
 from .statement import build_statement, notices, statement_digest
 
@@ -55,7 +61,25 @@ PATH_MODES = ("plain", "ohttp-only", "ohttp")  # ① 평문 중계, ② OHTTP �
 DEFAULT_PATH = "ohttp"
 MAX_RESPONSE_CHARS = 20000
 DLP_CONTRACT = "1.1"
-RECORD_VERSION = "2"
+RECORD_VERSION = "3"
+NO_SCAN = {"status": "no_result", "source": None, "result_ref": None}
+LABEL_BASIS = "inherit_request"
+
+
+class InboundScanSlot(Protocol):
+    """기존 반입 검사(CDS·백신) 결과를 받는 자리(FR-VER-10). 게이트웨이는 결과를 판정에 쓰지 않고 기록만 한다.
+
+    돌려줄 값: {"status": "no_result" | "clean" | "flagged", "source": 검사 장비 이름 | None, "result_ref": 결과 참조값 | None}.
+    응답 원문을 저장·기록하면 안 된다. 예외·형식 오류는 '결과 없음(scanner_error)'으로 기록한다."""
+
+    def scan(self, request_ref: str | None, response_text: str) -> dict: ...
+
+
+class NoInboundScan:
+    """연결된 반입 검사가 없다(기본). 늘 결과 없음."""
+
+    def scan(self, request_ref: str | None, response_text: str) -> dict:
+        return dict(NO_SCAN)
 
 
 @dataclass
@@ -64,6 +88,8 @@ class RequestMeta:
     terminal_id: str | None = None
     transport: str | None = None
     cert_profile: str | None = None  # x-n2sf-certificate-profile: external(기본) | current(O1 실험, 정책·역할 둘 다 필요)
+    device: DeviceIdentity | None = None  # mTLS 로 확인한 단말 인증서 신원(FR-GW-02)
+    device_error: DeviceAuthError | None = None  # 단말 인증서 확인 실패(없음·폐기·형식·폐기 목록)
 
 
 @dataclass
@@ -87,6 +113,7 @@ class RequestContext:
     path_mode: str | None = None  # 경로 헤더를 확인한 뒤의 요청 경로
     request_id: str | None = None  # 처리 중에만 쓰고 기록하지 않는다
     actor_ref: str | None = None  # 관제 경보 묶음용(B-PTH 이벤트에만 싣는다). 판정 기록에는 남기지 않는다
+    posture: str = UNKNOWN  # 요청 시점 단말 상태(allowed | unknown | stale | isolated)
 
 
 @dataclass
@@ -109,6 +136,8 @@ class Decision:
     experimental: bool = False
     key_pin: dict | None = None
     cert_profile: str = DEFAULT_CERT_PROFILE
+    response_label: dict | None = None  # 반입 라벨(전달한 응답에만)
+    inbound_scan: dict = field(default_factory=lambda: dict(NO_SCAN))
 
 
 @dataclass
@@ -131,6 +160,8 @@ class Outcome:
     content: str | None
     record: dict
     import_result: ImportResult | None = None
+    # 사후 표본 감사 재료(FR-DPS-01): 전달한 외부 목적지 응답만. 메모리에만 두고 기록·텔레메트리에는 넣지 않는다(repr 도 끔)
+    audit_material: dict | None = field(default=None, repr=False)
 
 
 class _Run:
@@ -173,6 +204,8 @@ class GatewayPipeline:
         telemetry: TelemetryEmitter | None = None,
         store: VerdictStore | None = None,
         block_on_coverage_mismatch: bool = True,
+        inbound_scan: InboundScanSlot | None = None,
+        device_required: bool = False,
     ) -> None:
         self.catalog = catalog
         self.registry = registry
@@ -187,10 +220,30 @@ class GatewayPipeline:
         self.posture = posture or UnknownPosture()
         self.telemetry = telemetry or TelemetryEmitter(None, "core")
         self.store = store or VerdictStore(None)
+        self.inbound = inbound_scan or NoInboundScan()
+        self.device_required = device_required
         self.reader = LabelReader(catalog, registry, sessions, ledger, user_keys)
         self._block_on_cov = block_on_coverage_mismatch
 
     # 1~5단계 ------------------------------------------------------------------
+
+    def authenticate(self, meta: RequestMeta):
+        """1단계 인증(본문을 읽기 전에도 부른다, R2-M5). 단말 인증서 → 헤더 대조 → 토큰(n2sf_tid = 인증서 신원).
+        실패하면 AuthError. 돌려주는 값: (Principal, 단말 ID)."""
+        if meta.device_error is not None:
+            raise AuthError(f"client_cert:{meta.device_error.reason}")
+        if meta.device is None:
+            if self.device_required:
+                raise AuthError("client_cert:missing")
+            terminal_id = meta.terminal_id
+        else:
+            terminal_id = meta.device.terminal_id
+            if meta.terminal_id is not None and meta.terminal_id != terminal_id:
+                raise AuthError("terminal")
+        principal = self.verifier.verify_terminal(meta.authorization, terminal_id)
+        if not principal.terminal:
+            raise AuthError("terminal")
+        return principal, terminal_id
 
     def evaluate(self, body: dict | bytes, meta: RequestMeta | None = None) -> Decision:
         run = _Run()
@@ -212,23 +265,41 @@ class GatewayPipeline:
         return Decision(action_of(codes), codes, stages=run.fill(), ctx=ctx, **kw)
 
     def _evaluate(self, body: dict | bytes, meta: RequestMeta, run: _Run, ctx: RequestContext) -> Decision:
-        # 1 인증
+        # 1 인증(단말 인증서 → 토큰)
         run.start("auth")
+        known = meta.device.terminal_id if meta.device else (meta.device_error.terminal_id if meta.device_error else None)
+        if known:  # CA 가 서명한 인증서의 신원: B-AUT 이어도 단말 참조값을 남긴다(B-AUT 반복 단말 계수, FR-ICN-04)
+            ctx.terminal_ref = self.refs.terminal_ref(known)
         try:
-            principal = self.verifier.verify_terminal(meta.authorization, meta.terminal_id)
+            principal, terminal_id = self.authenticate(meta)
         except AuthError as exc:
             return self._stop(run, ctx, "block", ["B-AUT"], exc.reason)
-        if not principal.terminal:
-            return self._stop(run, ctx, "block", ["B-AUT"], "terminal")
         ctx.user_ref, ctx.role = self.refs.user_ref(principal.sub), principal.role
         ctx.actor_ref = self.refs.actor_ref(principal.sub)
-        run.done("pass")
+        ctx.terminal_ref = self.refs.terminal_ref(terminal_id)
+        control = self.posture.control(ctx.terminal_ref)  # 서명 단말 정책의 그 단말 항목(FR-OPS-05)
+        if control is not None:
+            if control.get("cert_revoked"):
+                return self._stop(run, ctx, "block", ["B-AUT"], "client_cert:revoked_policy")
+            not_before = control.get("sessions_not_before")
+            if not_before is not None and (principal.issued_at is None or principal.issued_at <= int(not_before)):
+                return self._stop(run, ctx, "block", ["B-AUT"], "session_ended")
+        run.done("pass", note="단말 인증서(mTLS)·토큰 결속" if meta.device else "단말 ID 헤더·토큰 결속")
 
-        # 2 단말 상태(미확인 기록)
+        # 2 단말 상태(등록부를 다시 읽음, FR-ICN-01)
         run.start("posture")
-        ctx.terminal_ref = self.refs.terminal_ref(principal.terminal)
-        device_posture_hash = posture_hash(self.posture.state(ctx.terminal_ref))
-        run.done("unknown", note="미확인(FR-ICN-01 은 12/7 뒤), 단말 ID 토큰 결속")
+        policy_now = self.policy.current()  # 강제 여부·시한·기준 프로필은 서명 정책 terminals 칸(판 7)
+        settings = policy_now.terminal_settings
+        posture = self.posture.state(ctx.terminal_ref, settings, meta.device.cert_sha256 if meta.device else None)
+        ctx.posture = posture["state"] if posture.get("state") in ("allowed", "unknown", "stale", "isolated") else UNKNOWN
+        device_posture_hash = posture_hash(posture)
+        note = f"단말 상태 {ctx.posture}({posture.get('reason')})"
+        if ctx.posture != ALLOWED:
+            if settings.enforce or posture.get("reason") in ("policy_isolated", "policy_revoked"):  # 관리자 격리는 강제 설정과 상관없이
+                return self._stop(run, ctx, "block", ["B-DEV"], note, policy_version=policy_now.policy_version)
+            run.done("unknown", note=note + ", 강제 끔(서명 정책 terminals.enforce)")
+        else:
+            run.done("pass", note=note)
 
         # 3 형식
         run.start("format")
@@ -424,6 +495,8 @@ class GatewayPipeline:
         import_result: ImportResult | None = None
         evidence_hash: str | None = None
         resp_kind, relay_id = "none", None
+        sent_cert_out: dict | None = None
+        payload_out: dict | None = None
         stage = "send"
         try:
             if decision.action == "PASS":
@@ -471,10 +544,11 @@ class GatewayPipeline:
                     else:
                         assert issued is not None
                         sent = SentContext.from_certificate(
-                            sent_cert, read_opening=lambda: self.store.commitment_opening(issued.cert_hash),
+                            sent_cert, read_opening=lambda: self.store.commitment_opening(issued.cert_hash), internal_dest_id=dest.dest_id,
                         )
                         import_result = await asyncio.to_thread(self.importer.judge, sent, dest, payload)
                         evidence_hash = import_result.evidence_hash
+                        sent_cert_out, payload_out = sent_cert, payload
                         decision.audit["import"] = import_result.record()
                         if not import_result.ok:
                             codes = [import_result.code]
@@ -494,10 +568,12 @@ class GatewayPipeline:
                             codes = ["R-LIM"]
                         note = "실험 경로: 응답 원장 미기록"
                     else:
-                        commit_codes, _ = self.commit_response(decision, text)
+                        commit_codes, _ = await asyncio.to_thread(self.commit_response, decision, text)
                         if commit_codes != ["PASS"]:
                             codes = commit_codes
                     delivered = codes == passed
+                    if delivered:
+                        decision.inbound_scan = await asyncio.to_thread(self._inbound_scan, decision.ctx.request_ref, text)
                     content = text if delivered else None
                     stages.append(StageResult("deliver", "pass" if delivered else "block", [] if delivered else codes, (time.perf_counter() - t) * 1000, note))
         except Exception as exc:  # 송신·반입·전달 중 예외도 실패 시 차단
@@ -507,9 +583,17 @@ class GatewayPipeline:
             if decision.certificate is not None:
                 self.store.release_opening(decision.certificate.cert_hash)
         action = action_of(codes)
+        material = None
+        if (action == "PASS" and import_result is not None and import_result.ok and isinstance(sent_cert_out, dict)
+                and decision.destination is not None and decision.destination.via_ohttp and decision.ctx is not None):
+            material = {"request_ref": decision.ctx.request_ref, "dest_id": decision.destination.dest_id, "sent_certificate": sent_cert_out,
+                        "outbound_body": decision.outbound_body, "node_payload": payload_out, "evidence_hash": import_result.evidence_hash or "",
+                        "model_id": import_result.model_id or "", "model_hash": import_result.model_hash or ""}
         # 기록·텔레메트리는 스레드에서: 정지를 일으키는 이벤트의 바로 보내기(짧은 시간 제한·재시도)가 이벤트 루프를 막지 않게 한다
         record = await asyncio.to_thread(self._record, decision, action, codes, stages, evidence_hash, resp_kind, relay_id)
-        return Outcome(action, codes, decision, content if action == "PASS" else None, record, import_result)
+        if material is not None:
+            material["policy_version"] = record.get("policy_version") or ""
+        return Outcome(action, codes, decision, content if action == "PASS" else None, record, import_result, material)
 
     def _record(self, decision: Decision, action: str, codes: list[str], stages: list[StageResult], evidence_hash: str | None, resp_kind: str, relay_id: str | None) -> dict:
         t = time.perf_counter()
@@ -521,8 +605,24 @@ class GatewayPipeline:
         self._emit(decision, record, resp_kind, relay_id)
         return record
 
+    def _inbound_scan(self, request_ref: str | None, text: object) -> dict:
+        """반입 검사 결과를 받아 형식만 확인한다. 실패하면 결과 없음(scanner_error). 판정·처리는 바꾸지 않는다(FR-VER-10)."""
+        if not isinstance(text, str):
+            return dict(NO_SCAN)
+        try:
+            got = self.inbound.scan(request_ref, text)
+            status = got.get("status") if isinstance(got, dict) else None
+            source, ref = (got.get("source"), got.get("result_ref")) if isinstance(got, dict) else (None, None)
+            if (status in ("no_result", "clean", "flagged") and (source is None or (isinstance(source, str) and len(source) <= 64))
+                    and (ref is None or (isinstance(ref, str) and 16 <= len(ref) <= 64 and all(c in "0123456789abcdef" for c in ref)))):
+                return {"status": status, "source": source, "result_ref": ref}
+        except Exception:  # 반입 검사 장애는 결과 없음으로 기록(판정 경로에 영향 없음)
+            pass
+        return {**NO_SCAN, "detail": "scanner_error"}
+
     def build_record(self, decision: Decision, action: str, codes: list[str], stages: list[StageResult], evidence_hash: str | None = None) -> dict:
         ctx = decision.ctx
+        label = decision.response_label if action == "PASS" else None
         detail_keys = ("manifest_hash", "session_floor", "components", "label_mismatches", "upgrades", "unresolved", "coverage", "evidence", "dlp", "import", "error", "reason")
         return {
             "record_version": RECORD_VERSION,
@@ -533,7 +633,7 @@ class GatewayPipeline:
             "role": ctx.role,
             "path_mode": decision.path_mode,
             "experimental": decision.experimental,
-            "posture": "unknown",
+            "posture": ctx.posture,
             "stages": [s.record() for s in stages if s.stage != "record"],
             "action": action,
             "codes": list(codes),
@@ -546,6 +646,9 @@ class GatewayPipeline:
             "cert_hash": decision.audit.get("cert_hash"),
             "evidence_hash": evidence_hash,
             "detail": {k: decision.audit[k] for k in detail_keys if k in decision.audit},
+            "ref_kid": self.refs.kid,
+            "response_label": label,
+            "inbound_scan": dict(decision.inbound_scan) if action == "PASS" else {**NO_SCAN, "detail": "not_delivered"},
         }
 
     def _emit(self, decision: Decision, record: dict, resp_kind: str, relay_id: str | None) -> None:
@@ -575,13 +678,20 @@ class GatewayPipeline:
     # 반입 원장 -----------------------------------------------------------------
 
     def commit_response(self, decision: Decision, response_text: object) -> tuple[list[str], LedgerEntry | None]:
-        """응답 등급은 요청 등급을 상속하고(하향 금지, N2SF-ORG1-1), 원장과 세션 하한을 갱신한다(N2SF-ORG1-2)."""
+        """응답 등급은 요청 등급을 상속하고(하향 금지, N2SF-ORG1-1), 원장과 세션 하한을 갱신한다(N2SF-ORG1-2).
+
+        반입 라벨(LabelInheritor, FR-VER-09)은 확인서의 요청 등급을 그대로 쓴다(계산하지 않는다). 등급 이력 원장에는 원문 없이
+        라벨 등급·세션 하한 전후·턴 참조값만 봉인해 남긴다. 원장에 쓰지 못하면 전달하지 않는다(B-ERR)."""
         if decision.action != "PASS" or decision.certificate is None or decision.outbound_body is None:
             return ["B-ERR"], None
         if not isinstance(response_text, str) or len(response_text) > MAX_RESPONSE_CHARS:
             return ["R-LIM"], None
         cert = decision.certificate.cert
         grade = grade_of(cert)
+        session_key = cert["session"]["session_key"]
+        history = {"turn_ref": decision.certificate.cert_hash, "session_ref": session_key, "request_ref": decision.ctx.request_ref,
+                   "grade": str(grade), "floor_before": str(cert["session"]["floor_before"]), "floor_after": str(grade),
+                   "policy_version": decision.policy_version, "ref_kid": self.refs.kid}
         entry = LedgerEntry(
             turn_ref=decision.certificate.cert_hash,
             session_key=cert["session"]["session_key"],
@@ -591,8 +701,20 @@ class GatewayPipeline:
             grade=grade,
         )
         try:
-            self.sessions.advance_by_key(cert["session"]["session_key"], grade, decision.certificate.cert_hash)
+            self.sessions.advance_by_key(session_key, grade, decision.certificate.cert_hash)
         except LowerFloor:  # 같은 세션의 다른 요청이 그 사이 하한을 올림: 하한을 내리지 않고 전달하지 않는다
+            self._grade_history({**history, "event": "downgrade_refused", "floor_after": str(self.sessions.floor_by_key(session_key))})
+            return ["B-ERR"], None
+        if not self._grade_history({**history, "event": "label"}):
             return ["B-ERR"], None
         self.ledger.add(entry)
+        decision.response_label = {"grade": str(grade), "basis": LABEL_BASIS, "turn_ref": decision.certificate.cert_hash,
+                                   "floor_before": history["floor_before"], "floor_after": str(grade)}
         return ["PASS"], entry
+
+    def _grade_history(self, row: dict) -> bool:
+        try:
+            self.store.append_grade({"ts": round(time.time(), 3), **row})
+            return True
+        except Exception:  # 봉인 저장소 장애: 기록하지 못한 응답은 전달하지 않는다
+            return False

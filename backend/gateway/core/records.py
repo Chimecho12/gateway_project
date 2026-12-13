@@ -1,10 +1,17 @@
-"""판정 기록(FR-LOG-03~06)과 확인서 보관.
+"""판정 기록(FR-LOG-03~06)과 확인서·등급 이력 보관.
 
-요청마다 판정 기록 v2(verdict_record.schema.json) 한 건을 경계 VM 저장소(감사 위치, compose 의 S_STORE)에
+요청마다 판정 기록 v3(verdict_record.schema.json) 한 건을 경계 VM 저장소(감사 위치, compose 의 S_STORE)에
 JSON Lines 로 덧붙이고, 발급한 내부 확인서도 같은 곳에 둔다. 기록에는 요청 원문, 탐지된 값,
 사용자 sub·단말 ID·요청 ID 원값을 넣지 않는다(HMAC 참조값·해시·코드·등급·규칙 ID 만).
 외부용 확인서의 커밋먼트를 여는 c_salt(FR-CRT-05)는 내부 확인서 보관소의 별도 파일(commitment_salts.jsonl,
 {cert_hash, c_salt})에만 둔다. 판정 기록·읽기 API·텔레메트리에는 넣지 않는다.
+등급 이력 원장(grade_history.jsonl, FR-VER-09, N2SF-ORG1-2): 전달한 턴마다 반입 라벨 등급·세션 하한 전후·턴 참조값을
+봉인해 남긴다(응답 원문·해시 없음, NFR-SEC-02). 하향 시도(세션 하한보다 낮은 갱신)도 event=downgrade_refused 로 남긴다.
+판 1·2 판정 기록은 그대로 읽는다(판이 달라도 봉인 사슬은 저장소 판 3 하나다).
+사후 표본 감사(FR-LOG-09, FR-DPL·DPC): 감사 결과 첨부(audit_results.jsonl, 봉인 종류 audit-result)와 감사 대장
+(dp_ledger.jsonl, 봉인 종류 dp-ledger)을 같은 사슬 규칙으로 덧붙인다. 둘 다 해시·코드·상태·참조값만 담고 표본 원문·토큰 열은
+담지 않는다(표본 자체는 사슬 밖 표본 저장소 backend.audit.store). 판정 기록 행은 바꾸지 않고, 읽기 API 가 audit 칸에 최근 첨부를 붙인다.
+증적 집계(evidence, FR-LOG-07): 색인만으로 통제 ID 별 건수·처리별 건수·최근 사례·기록 위치(조각 파일과 위치)를 만든다.
 
 저장 형식(저장소 판 3)
   - 파일 종류별로 순번과 직전까지의 해시를 봉인하고, 마지막 위치를 별도로 봉인한다.
@@ -28,6 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from backend.common.canonical import hash_obj, sha256_hex
+from backend.common.codes import control_of
 from backend.common.filelock import (
     FileLockBusy,
     FileLockPlatformError,
@@ -42,7 +50,19 @@ from backend.common.sealed import STORE_VERSION, SealedError, StoreKey, open_row
 VERDICTS_FILE = "audit.jsonl"  # 이전 판과 같은 활성 파일 이름(가이드의 감사 기록 확인 명령 호환)
 CERTIFICATES_FILE = "certificates.jsonl"
 COMMITMENT_SALTS_FILE = "commitment_salts.jsonl"
-KINDS = {VERDICTS_FILE: "verdict", CERTIFICATES_FILE: "certificate", COMMITMENT_SALTS_FILE: "commitment-salt"}
+GRADES_FILE = "grade_history.jsonl"
+AUDIT_RESULTS_FILE = "audit_results.jsonl"  # 사후 표본 감사 결과 첨부(FR-LOG-09)
+DP_LEDGER_FILE = "dp_ledger.jsonl"  # 사후 표본 감사 대장(상태·해시만, FR-DPL-02)
+AUDIT_ATTACH_KEYS = frozenset({"request_ref", "sample_id", "dp_reg_id", "dest_id", "code", "trust_mode", "proof_sha256", "vk_sha256",
+                               "verify_exit", "prove_sec", "verify_sec", "first_divergence", "match_len", "baseline_id", "aggregate",
+                               "aux_check", "attached_at", "result_sha256"})
+DP_LEDGER_KEYS = frozenset({"ts", "event", "sample_id", "request_ref", "dest_id", "dp_reg_id", "reason", "code", "bundle_sha256",
+                            "result_sha256", "proposal_id", "proposal", "expires_at", "window", "policy_version"})
+KINDS = {VERDICTS_FILE: "verdict", CERTIFICATES_FILE: "certificate", COMMITMENT_SALTS_FILE: "commitment-salt", GRADES_FILE: "grade-history",
+         AUDIT_RESULTS_FILE: "audit-result", DP_LEDGER_FILE: "dp-ledger"}
+LABEL_CONTROL = "N2SF-ORG1-1"  # 반입 라벨(요청 등급 상속)
+LEDGER_CONTROL = "N2SF-ORG1-2"  # 응답 반입 이력(등급 이력 원장)
+MAX_RECENT = 20
 MAX_LIST = 200
 ROTATE_BYTES = 4 * 1024 * 1024
 RECHECK_SECONDS = 5.0
@@ -67,6 +87,10 @@ class IndexEntry:
     dest_id: str | None
     path_mode: str | None
     location: RowLocation | None
+    labeled: bool = False  # 반입 라벨을 붙여 전달한 기록(판 3)
+    defaults_used: tuple[str, ...] = ()  # 기관이 정하지 않은 범위표 칸(status default)을 쓴 판정의 "항목@대상"(FR-OPS-08)
+    scope_version: str | None = None
+    terminal_ref: str | None = None  # 단말 참조값(HMAC). 격리 제안 계수(FR-ICN-04)에만 쓴다
 
     def matches(self, action: str | None, code: str | None, dest_id: str | None, path_mode: str | None, since: float | None) -> bool:
         return not ((action and self.action != action) or (code and code not in self.codes) or (dest_id and self.dest_id != dest_id)
@@ -75,7 +99,9 @@ class IndexEntry:
 
 def _entry(record: dict, location: RowLocation | None = None) -> IndexEntry:
     return IndexEntry(float(record["ts"]), record.get("request_ref"), record["action"], tuple(record.get("codes", [])),
-                      record.get("dest_id"), record.get("path_mode"), location)
+                      record.get("dest_id"), record.get("path_mode"), location, isinstance(record.get("response_label"), dict),
+                      tuple(str(c)[:64] for c in (record.get("defaults_used") or ())[:64]), record.get("scope_version"),
+                      record.get("terminal_ref") if isinstance(record.get("terminal_ref"), str) else None)
 
 
 class VerdictStoreLockError(SealedError):
@@ -98,6 +124,11 @@ class VerdictStore:
         self._lock = threading.Lock()
         self._memory: deque[dict] = deque(maxlen=keep_in_memory)
         self._certs: deque[dict] = deque(maxlen=keep_in_memory)
+        self._grades: list[float] = []  # 등급 이력 행의 시각(증적 집계용, 값은 봉인 파일에만)
+        self._grade_memory: deque[dict] = deque(maxlen=keep_in_memory)
+        self._audits: dict[str, dict] = {}  # request_ref → 최근 감사 첨부(작은 요약 행, 원문 없음)
+        self._audit_rows: list[dict] = []
+        self._dp_rows: list[dict] = []  # 감사 대장(상태·해시만)
         self._index: list[IndexEntry] = []
         self._by_ref: dict[str, IndexEntry] = {}
         self._heads = {name: (0, GENESIS) for name in KINDS}
@@ -171,6 +202,13 @@ class VerdictStore:
             rows = [_entry(obj, location) for obj, location in self._scan(name, recover=recover)]
             self._index = rows
             self._by_ref = {entry.request_ref: entry for entry in rows if entry.request_ref}
+        elif name == GRADES_FILE:
+            self._grades = [float(obj.get("ts", 0)) for obj, _ in self._scan(name, recover=recover)]
+        elif name == AUDIT_RESULTS_FILE:
+            self._audit_rows = [obj for obj, _ in self._scan(name, recover=recover)]
+            self._audits = {r["request_ref"]: r for r in self._audit_rows if r.get("request_ref")}
+        elif name == DP_LEDGER_FILE:
+            self._dp_rows = [obj for obj, _ in self._scan(name, recover=recover)]
         else:
             for _ in self._scan(name, recover=recover):
                 pass
@@ -357,6 +395,51 @@ class VerdictStore:
             assert where is not None
             self._index_record(record, where)
 
+    def append_grade(self, row: dict) -> None:
+        """등급 이력 원장 한 행(원문 없음). 실패하면 예외(호출자는 전달하지 않는다)."""
+        allowed = {"ts", "event", "turn_ref", "session_ref", "request_ref", "grade", "floor_before", "floor_after", "policy_version", "ref_kid"}
+        if set(row) - allowed:
+            raise ValueError("등급 이력에 둘 수 없는 칸")
+        with self._lock:
+            if self._dir is None:
+                self._grade_memory.append(dict(row))
+                self._grades.append(float(row["ts"]))
+                return
+            self._append(GRADES_FILE, row)
+            self._grades.append(float(row["ts"]))
+
+    def append_audit(self, row: dict) -> None:
+        """감사 결과 첨부 한 행(FR-LOG-09). 정한 칸만 받는다(원문·토큰 열 없음). 실패하면 예외."""
+        if set(row) - AUDIT_ATTACH_KEYS or not isinstance(row.get("request_ref"), str):
+            raise ValueError("감사 첨부에 둘 수 없는 칸")
+        with self._lock:
+            self._append(AUDIT_RESULTS_FILE, row)
+            self._audit_rows.append(dict(row))
+            self._audits[row["request_ref"]] = dict(row)
+
+    def audit_of(self, request_ref: str) -> dict | None:
+        with self._lock:
+            row = self._audits.get(request_ref)
+            return dict(row) if row else None
+
+    def audit_rows(self, limit: int | None = None) -> list[dict]:
+        with self._lock:
+            rows = [dict(r) for r in self._audit_rows]
+        return rows[-limit:] if limit else rows
+
+    def append_dp(self, row: dict) -> None:
+        """감사 대장 한 행(상태·해시·참조값만, FR-DPL-02). 정한 칸만 받는다."""
+        if set(row) - DP_LEDGER_KEYS or not isinstance(row.get("event"), str):
+            raise ValueError("감사 대장에 둘 수 없는 칸")
+        with self._lock:
+            self._append(DP_LEDGER_FILE, row)
+            self._dp_rows.append(dict(row))
+
+    def dp_rows(self, *, events: tuple[str, ...] | None = None, limit: int | None = None) -> list[dict]:
+        with self._lock:
+            rows = [dict(r) for r in self._dp_rows if events is None or r.get("event") in events]
+        return rows[-limit:] if limit else rows
+
     def store_certificate(self, cert: dict, c_salt_hex: str | None = None, *, pending: bool = False) -> None:
         with self._lock:
             cert_row = self._append(CERTIFICATES_FILE, cert)
@@ -428,9 +511,98 @@ class VerdictStore:
             entry = self._by_ref.get(request_ref)
             return self._read_verdict(entry) if entry else None
 
+    def scope_usage(self, *, since: float | None = None, until: float | None = None) -> dict:
+        """범위표 기본값 칸으로 판정된 건수(FR-OPS-08). 색인만 쓴다: 기록 수, 기본값을 하나라도 쓴 기록 수, 칸("항목@대상")별 건수,
+        범위표 판별 건수."""
+        with self._lock:
+            entries = list(self._index) if self._dir is not None else [_entry(r) for r in self._memory]
+        picked = [e for e in entries if (since is None or e.ts >= since) and (until is None or e.ts < until)]
+        by_cell: dict[str, int] = {}
+        by_version: dict[str, int] = {}
+        with_defaults = 0
+        for e in picked:
+            if e.defaults_used:
+                with_defaults += 1
+            for cell in set(e.defaults_used):
+                by_cell[cell] = by_cell.get(cell, 0) + 1
+            version = e.scope_version or "-"
+            by_version[version] = by_version.get(version, 0) + 1
+        return {"records": len(picked), "with_defaults": with_defaults, "by_cell": dict(sorted(by_cell.items())),
+                "by_scope_version": dict(sorted(by_version.items())), "since": since, "until": until}
+
+    def terminal_incidents(self, *, since: float | None = None, codes: tuple[str, ...] = ("B-RSK", "D-COV", "B-AUT")) -> dict:
+        """단말별 격리 제안 대상 판정 건수(IsolationAdvisor, FR-ICN-04). 색인만 쓴다. 단말은 참조값(HMAC)으로만 돌려준다."""
+        want = set(codes)
+        with self._lock:
+            entries = list(self._index) if self._dir is not None else [_entry(r) for r in self._memory]
+        counts: dict[str, list] = {}
+        for e in entries:
+            if e.terminal_ref and (since is None or e.ts >= since) and want.intersection(e.codes):
+                row = counts.setdefault(e.terminal_ref, [0, 0.0])
+                row[0] += 1
+                row[1] = max(row[1], e.ts)
+        rows = [{"terminal_ref": ref, "count": n, "last_at": round(at, 3)} for ref, (n, at) in sorted(counts.items())]
+        return {"since": since, "codes": sorted(want), "terminals": rows}
+
+    def evidence(self, *, since: float | None = None, until: float | None = None, recent: int = 5) -> dict:
+        """통제 ID 별 판정 건수·처리별 건수·코드별 건수·최근 사례·기록 위치(FR-LOG-07). 색인만 쓰고 봉인 행은 열지 않는다.
+
+        한 기록이 같은 통제 ID 의 코드를 여럿 가져도 그 통제에는 한 건으로 센다. PASS 만 있는 기록은 통제 '-' 로 센다.
+        N2SF-ORG1-1 은 반입 라벨을 붙여 전달한 기록, N2SF-ORG1-2 는 등급 이력 원장 행으로 센다."""
+        want = max(0, min(recent, MAX_RECENT))
+        with self._lock:
+            entries = list(self._index) if self._dir is not None else [_entry(r) for r in self._memory]
+            grades = [t for t in self._grades if (since is None or t >= since) and (until is None or t < until)]
+            segments = self._segment_names() if self._dir is not None else []
+            active = self._active_numbers[VERDICTS_FILE]
+        picked = [e for e in entries if (since is None or e.ts >= since) and (until is None or e.ts < until)]
+        controls: dict[str, dict] = {}
+
+        def bucket(control_id: str) -> dict:
+            return controls.setdefault(control_id, {"control_id": control_id, "count": 0, "by_action": {}, "by_code": {}, "recent": []})
+
+        for e in picked:
+            ids: dict[str, list[str]] = {}
+            for code in e.codes:
+                ids.setdefault(control_of(code), []).append(code)
+            if e.labeled:
+                ids.setdefault(LABEL_CONTROL, [])
+            for control_id, codes in ids.items():
+                b = bucket(control_id)
+                b["count"] += 1
+                b["by_action"][e.action] = b["by_action"].get(e.action, 0) + 1
+                for code in codes:
+                    b["by_code"][code] = b["by_code"].get(code, 0) + 1
+                b["recent"].append(e)
+        for b in controls.values():
+            b["recent"] = [self._case(e, active) for e in sorted(b["recent"], key=lambda e: e.ts, reverse=True)[:want]]
+        ledger = bucket(LEDGER_CONTROL)
+        ledger["count"] = len(grades)
+        ledger["by_action"] = {"PASS": len(grades)} if grades else {}
+        ledger["location"] = GRADES_FILE
+        return {"records": len(picked), "since": since, "until": until, "controls": sorted(controls.values(), key=lambda b: b["control_id"]),
+                "location": {"store": "core 판정 기록 봉인 저장소(감사 위치 S_STORE)", "verdicts": VERDICTS_FILE, "grade_history": GRADES_FILE,
+                             "segments": segments}}
+
+    @staticmethod
+    def _case(e: IndexEntry, active: int) -> dict:
+        where = None
+        if e.location is not None:
+            name = VERDICTS_FILE if e.location.segment == active else f"{Path(VERDICTS_FILE).stem}-{e.location.segment:06d}.jsonl"
+            where = f"{name}@{e.location.offset}"
+        return {"request_ref": e.request_ref, "ts": e.ts, "action": e.action, "codes": list(e.codes), "location": where}
+
+    def _segment_names(self) -> list[str]:
+        try:
+            return [p.name for p in self._segments(VERDICTS_FILE)]
+        except (OSError, SealedError):
+            return []
+
     def rows(self, name: str) -> list[dict]:
         """보관 파일 하나(조각 포함)를 모두 열어 돌려준다. 감사 도구·시험용(읽기 API 는 쓰지 않는다)."""
         if self._dir is None:
+            if name == GRADES_FILE:
+                return list(self._grade_memory)
             return list(self._memory) if name == VERDICTS_FILE else list(self._certs) if name == CERTIFICATES_FILE else []
         with self._lock:
             return [obj for obj, _ in self._scan(name)]

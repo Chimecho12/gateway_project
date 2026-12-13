@@ -14,18 +14,18 @@
       "code": "B-AUT",
       "stage": "반출",
       "action": "BLOCK",
-      "meaning": "사용자 토큰이 없거나 만료·변조됨, 허용 역할 없음",
+      "meaning": "사용자 토큰이 없거나 만료·변조됨, 허용 역할 없음, 단말 인증서 없음·폐기",
       "control_id": "부록 1 확인 필요",
-      "basis": "FR-GW-03 OIDC 토큰 검증; 인증 계열",
+      "basis": "FR-GW-03 OIDC 토큰 검증, FR-GW-02 단말 mTLS; 인증 계열",
       "in_appendix6": true
     },
     {
       "code": "B-DEV",
       "stage": "반출",
       "action": "BLOCK",
-      "meaning": "단말 상태 확인 실패(12/7 뒤 적용, 지금은 '미확인' 기록만)",
+      "meaning": "단말 상태 확인 실패(보고 없음·heartbeat 시한 초과·규칙 불일치·격리)",
       "control_id": "부록 1 확인 필요",
-      "basis": "FR-GW-05 2단계; 인증·분리 계열",
+      "basis": "FR-GW-05 2단계, FR-ICN-01·NFR-AVL-04; 인증·분리 계열",
       "in_appendix6": true
     },
     {

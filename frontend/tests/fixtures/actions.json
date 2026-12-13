@@ -77,7 +77,39 @@
       "reason_code": "D-DRF",
       "ts": 1796336593.9191754,
       "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
-      "applied": false
+      "applied": false,
+      "detail": null
+    },
+    {
+      "proposal_id": 2,
+      "rule_id": "PC03",
+      "kind": "update_pin",
+      "dest_id": "ext-ai",
+      "reason_code": "B-KEY",
+      "ts": 1796336600.25,
+      "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
+      "applied": true,
+      "detail": {
+        "key_id": 2,
+        "config_sha256": "3f0c000000000000000000000000000000000000000000000000000000009a1b"
+      },
+      "applied_in": "p-2026-12-04-lab-1-pin-1"
+    },
+    {
+      "proposal_id": 3,
+      "rule_id": "PC05",
+      "kind": "switch_relay",
+      "dest_id": null,
+      "reason_code": "T-NET",
+      "ts": 1796336631.75,
+      "requires": "관리자 승인 + 정책 서명 키 서명(control, GOV-POL-01·03)",
+      "applied": false,
+      "applied_in": null,
+      "detail": {
+        "from_relay": "relay-a",
+        "to_relay": "relay-b",
+        "to_operator": "relay-co-b"
+      }
     }
   ]
 }

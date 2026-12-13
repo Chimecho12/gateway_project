@@ -11,7 +11,7 @@
 | `canonical.py`, `binding.py`, `signing.py`, `refs.py` | JCS 정규화·해시, 확인서·증거·응답 묶음 해시, Ed25519 서명, 기관 HMAC 참조값 |
 | `policy.py`, `policy_live.py` | 정책 묶음 서명·검증·목적지 상태, 운영 중 정책 다시 읽기(틀린 서명이면 이전 판 유지) |
 | `oidc.py` | OIDC 액세스 토큰 검증(core 인증, control 관리자 확인) |
-| `telemetry.py` | 텔레메트리 이벤트 v1 발행(pathmon 으로, 실패해도 판정 경로는 계속) |
+| `telemetry.py` | 텔레메트리 이벤트 v3 발행(pathmon 으로, 실패해도 판정 경로는 계속) |
 | `observation.py` | 시험 관측 기록 v1(필드 '이름'과 해시만, 배너 "실제 운영에서는 볼 수 없음") |
 | `http.py` | 서비스 사이 HTTP 안전장치(압축 응답 거부, 크기·시간 제한) |
 | `webui.py` | 관리·관제 화면 정적 파일 제공(control·pathmon 공용). 빌드 산출물을 훑어 만든 목록의 열쇠로만 찾으므로 경로 순회가 되지 않고, CSP·nosniff 를 붙인다 |

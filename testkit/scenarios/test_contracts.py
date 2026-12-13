@@ -22,7 +22,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.common import codes as code_table
-from backend.common import delegation
+from backend.common import delegation, xcert
 from backend.common.binding import body_digest
 from backend.common.grade import Grade
 from backend.common.policy import PolicyError, load_bundle, sign_bundle
@@ -41,6 +41,7 @@ from lab.store import load_ring, load_signing_key, read_json
 from lab.tools import issuer
 from lab.tools.provision import provision
 from testkit.clients.manifest_client import ManifestClient
+from testkit import devices
 from testkit.fixtures import MOCK_MODEL_HASH, policy_source
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -53,10 +54,14 @@ WEIGHTS = ROOT / "lab" / "models" / "mock-llm-1.weights.json"
 def test_ct01_schema_versions_are_published():
     v = versions()
     assert v["dlp_request"] == "1.1" and v["dlp_response"] == "1.1"
-    assert v["internal_certificate"] == "3" and v["external_certificate"] == "2"
-    assert v["node_evidence"] == "1" and v["telemetry_event"] == "2"
+    assert v["internal_certificate"] == "3" and v["external_certificate"] == "3"  # D1: 분석서 4.6.2 계약(xcert_version "1")
+    assert v["node_evidence"] == "2" and v["telemetry_event"] == "3"  # D1: nonce 두 형식, resp_kind unencapsulated
     assert v["emitter_stats"] == "1.1"
-    assert v["policy_bundle"] == "4" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "2"
+    assert v["policy_bundle"] == "8" and v["dlp_scope"] == "1" and v["verdict_codes"] == "1" and v["verdict_record"] == "3"  # D6: 릴레이 A·B, 위험 규칙 임계
+    assert v["terminal_report"] == "1" and v["terminal_record"] == "2"  # D4: 에이전트 보고, 단말 상태 등록부(D5 판 2: 적용한 단말 정책·프로필)
+    assert v["terminal_policy"] == "1" and v["terminal_approval"] == "1" and v["terminal_draft"] == "1"  # D5: 서명 단말 정책·승인서·초안
+    assert v["evidence_export"] == "1" and v["admin_audit_row"] == "1"  # D2: 증적 내보내기, 조작·조회 기록
+    assert v["policy_approval"] == "1" and v["policy_draft"] == "1"  # D3: 2인 승인서, 초안 요약
 
 
 def test_ct02_code_dictionary_fills_only_confirmed_controls():
@@ -249,8 +254,10 @@ def _private_ids(directory: Path) -> set[str]:
 
 
 def test_ks01_each_service_directory_holds_only_its_own_keys(state):
-    assert _private_ids(state / "core") == {"INST-CERT-01", config.SHARED_BOUNDARY_KID}
-    assert (state / "core" / "keys" / "hmac_key.json").exists()
+    # 사후 표본 감사 묶음 서명 열쇠(AUDIT-EXPORT-01)도 core 에만(D7). 표본 봉인 열쇠(DP-STORE-01)는 대칭 열쇠라 따로 본다
+    assert _private_ids(state / "core") == {"INST-CERT-01", config.SHARED_BOUNDARY_KID, "AUDIT-EXPORT-01"}
+    assert (state / "core" / "keys" / "hmac_key.json").exists() and (state / "core" / "keys" / "dp_store_key.json").exists()
+    assert not any((state / svc / "keys" / "dp_store_key.json").exists() for svc in ("dlp", "egress", "node", "node_int", "control"))
     assert _private_ids(state / "dlp") == set() and not (state / "dlp" / "keys" / "hmac_key.json").exists()
     assert _private_ids(state / "egress") == set()
     assert _private_ids(state / "node") == {"NODE-EXT-01", "ohttp_private"}
@@ -258,7 +265,7 @@ def test_ks01_each_service_directory_holds_only_its_own_keys(state):
     assert _private_ids(state / "terminal") == {"user-001"}
     assert _private_ids(state / "issuer") == {"TEST-ISSUER-01"}
     assert _private_ids(state / "admin") == {"POL-ADMIN-01"}
-    assert _private_ids(state / "control") == {"CTL-DELEG-01", "POL-RESUME-01"}  # 묶음 서명 열쇠는 control 에 없다(R2-M4)
+    assert _private_ids(state / "control") == {"CTL-DELEG-01", "POL-RESUME-01", "POL-APPROVE-01"}  # 묶음 서명 열쇠는 control 에 없다(R2-M4). 2인 승인서 열쇠만(D3)
     for area in ("core", "pathmon", "control"):
         assert [r["key_id"] for r in read_json(state / area / "rings" / config.RESUME_RING_FILE)] == ["POL-RESUME-01"]
     master = read_json(state / "core" / "keys" / "hmac_key.json")["key"]
@@ -288,7 +295,7 @@ def test_ks01_approved_model_hash_matches_mock_weights_file(state):
 def _node_sender(state: Path):
     ring = load_ring(state / "node" / config.SHARED_BOUNDARY_RING_FILE)
     internal_ring = load_ring(state / "node_int" / "inst_cert_ring.json")
-    nodes = {"ext-ai": (NodePrecheck("ext-ai", Grade.O, ring, external=True), load_signing_key(state / "node" / "evidence_signing.json")),
+    nodes = {"ext-ai": (NodePrecheck(config.EXT_NODE_ID, Grade.O, ring, external=True), load_signing_key(state / "node" / "evidence_signing.json")),
              "int-ai": (NodePrecheck("int-ai", Grade.S, internal_ring), load_signing_key(state / "node_int" / "evidence_signing.json"))}
 
     async def send(dest, envelope, path_mode):
@@ -299,7 +306,7 @@ def _node_sender(state: Path):
         if dest.via_ohttp:
             assert not {"request_ref", "terminal_ref", "user_ref", "session", "registry_snapshot", "catalog_hash", "policy_version"} & cert.keys()
             assert salt is None and envelope["certificate_profile"] == "external" and cert["boundary_kid"] == config.SHARED_BOUNDARY_KID
-            salt = cert["salt"]  # 외부용 확인서는 salt 를 안에 담는다(FR-CRT-08)
+            salt = xcert.salt_hex(cert)  # 외부용 확인서는 salt 를 안에 담는다(FR-CRT-08, base64url)
         assert body_digest(salt, body) == cert["body_digest"]
         if not precheck.check(cert, salt, body).ok:
             return SendResult(403, {"error": {"code": "N-SIG"}})
@@ -315,7 +322,9 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "STATE_DIR", state / "core")
     monkeypatch.setattr(config, "AUDIT_DIR", tmp_path / "audit")
+    monkeypatch.setattr(config, "TERMINALS_DIR", str(tmp_path / "terminals"))
     monkeypatch.setattr(core_app, "send", _node_sender(state))
+    devices.allow(state, tmp_path / "terminals")  # 모의 에이전트가 보고한 허용 상태(D4)
     term = state / "terminal"
     client = ManifestClient(load_catalog(term), load_documents(term), load_signing_key(term / "keys" / "user-001.json"))
     token = issuer.mint(issuer.load_private(state / "issuer"), "user-001", extra={"n2sf_tid": "TERM-LAB-001"})
@@ -330,7 +339,7 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
     def summary(session):
         return client.request("TPL-SUMMARY-01", session, model="ext-ai").slot("length", "3문장").slot("lang", "한국어로")
 
-    with TestClient(core_app.app) as tc:
+    with TestClient(devices.with_client_cert(core_app.app, devices.device_pem(state))) as tc:  # 단말 인증서(mTLS) 수신
         core_app.runtime.pipeline.dlp = InProcessDlpClient(build_dlp(state / "dlp").judge)
         health = tc.get("/healthz").json()
         assert health["policy_version"] == "p-2026-12-04-lab-1" and health["schemas"]["internal_certificate"] == "3"
@@ -343,6 +352,9 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
         assert "rendered_user" not in body["n2sf"] and "일정 위주로" not in json.dumps(body, ensure_ascii=False)
         assert ok.status_code == 200 and body["n2sf"]["action"] == "PASS" and body["choices"][0]["message"]["content"] == "모의 응답"
         assert body["n2sf"]["evidence_check"] == "일치" and [s["stage"] for s in body["n2sf"]["stages"]][-1] == "record"
+        label = body["n2sf"]["label"]  # 반입 라벨(FR-VER-09): 요청 등급 상속
+        assert label["grade"] == "O" and label["basis"] == "inherit_request" and label["turn_ref"] == body["n2sf"]["turn_ref"]
+        assert blocked.json()["n2sf"]["label"] is None
 
         ref = body["n2sf"]["request_ref"]
         for url in ("/v1/verdicts", f"/v1/verdicts/{ref}"):
@@ -352,7 +364,7 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
             assert tc.get(url, headers={"authorization": "Bearer invalid"}).status_code == 401
         assert tc.get("/audit", headers=admin()).status_code == 404
         listing = tc.get("/v1/verdicts", headers=admin()).json()
-        assert listing["record_version"] == "2" and listing["count"] == 3
+        assert listing["record_version"] == "3" and listing["count"] == 3
         assert [r["action"] for r in listing["records"]] == ["PASS", "BLOCK", "BLOCK"]
         for r in listing["records"]:
             assert schema_errors("verdict_record", r) == []
@@ -372,10 +384,17 @@ def test_api01_core_endpoints_and_verdict_api(state, tmp_path, monkeypatch):
         assert cert["dlp"]["defaults_used"] == saved["defaults_used"]
         assert cert["dlp"]["engines"] == saved["detail"]["dlp"]["engines"]
         assert [c["rule_ids"] for c in cert["labels"]] == [c["rule_ids"] for c in saved["detail"]["components"]]
+        assert saved["record_version"] == "3" and saved["ref_kid"] == "HMAC-01"
+        assert saved["response_label"]["grade"] == "O" and saved["inbound_scan"] == {"status": "no_result", "source": None, "result_ref": None}
+        blocked_rec = [r for r in listing["records"] if r["action"] == "BLOCK"][0]
+        assert blocked_rec["response_label"] is None and blocked_rec["inbound_scan"]["detail"] == "not_delivered"
         saved["detail"]["components"][0].pop("rule_ids")
         assert schema_errors("verdict_record", saved)
+        for key in ("ref_kid", "response_label", "inbound_scan"):
+            saved.pop(key)
+        assert schema_errors("verdict_record", saved)  # 판 3 은 새 칸이 있어야 한다
         saved["record_version"] = "1"
-        assert not schema_errors("verdict_record", saved)
+        assert not schema_errors("verdict_record", saved)  # 옛 판 기록은 그대로 읽는다
         assert tc.get("/v1/codes").json()["dictionary_version"]
         dumped = json.dumps(listing, ensure_ascii=False)
         assert "user-001" not in dumped and "TERM-LAB-001" not in dumped and "일정 위주로" not in dumped

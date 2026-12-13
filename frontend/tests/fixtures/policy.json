@@ -1,31 +1,54 @@
 {
-  "policy_version": "p-2026-12-04-lab-1",
+  "policy_version": "p-2026-12-04-lab-1-gpt2",
+  "issue": 2,
   "scope_version": "s-2026-12-04-test",
-  "bundle_hash": "8e2086a3e01c8dc914681875aa8d8fffe0d7b7ae0790b0753d0560ecc789ef2b",
+  "bundle_hash": "68fae9018076feb2ac167b16e7fa5b814728bbbe9d90594d50c54c46dd68f043",
   "signer_key_id": "POL-ADMIN-01",
+  "bundle_version": "6",
+  "scope_sha256": "fadec6338aebaddee368d26467c83a8dc54a57fb8a08bcdb5fb9c05700c1c842",
+  "approval": {
+    "draft_id": "D0001",
+    "draft_hash": "d62c8268c7403be71068a444cfb308cb6af3ee7f843b06796c809e0d9f104553",
+    "base_issue": 1,
+    "base_policy_version": "p-2026-12-04-lab-1",
+    "author_ref": "4df75f37dfbc569c",
+    "approver_ref": "1838734bf1955115",
+    "approved_at": 1796845789,
+    "expires_at": 1796932189,
+    "key_id": "POL-APPROVE-01"
+  },
   "transport": {
-    "mode": "plain_allowed",
+    "mode": "ohttp_required",
     "relays": [
       {
-        "relay_id": "relay-lab-1",
-        "operator": "중계 사업자(시험)",
-        "role": "ohttp_relay"
+        "relay_id": "relay-a",
+        "operator": "relay-co-a",
+        "role": "primary"
+      },
+      {
+        "relay_id": "relay-b",
+        "operator": "relay-co-b",
+        "role": "backup"
       }
     ],
     "key_pins": [
       {
         "dest_id": "ext-ai",
         "key_id": 1,
-        "config_sha256": "67189a5f7ec11e69251663da7c9fee31104f1423e11d80cf2915b9af46fba2e3"
+        "config_sha256": "a359c0a7a344b36217bdec1648f9ffdf5e86bf703c153adcb7e346bcae82d986"
       }
     ],
     "padding": {
       "enabled": false,
-      "bucket_bytes": 0
+      "bucket_bytes": 1024
     },
-    "unencapsulated_response": "discard"
+    "unencapsulated_response": "discard",
+    "key_posting": {
+      "on_mismatch": "warn"
+    }
   },
   "experiments": {
+    "api_key_in_capsule": false,
     "ohttp_only": false,
     "current_certificate": false
   },
@@ -38,22 +61,53 @@
   "destinations": [
     {
       "dest_id": "ext-ai",
-      "operator": "외부 AI 사업자(시험)",
+      "xcert_dest_id": "node-01",
+      "operator": "ai-co",
       "grade_ceiling": "O",
       "route": "ohttp",
       "status": "active",
       "approved_node_kids": [
         "NODE-EXT-01"
       ],
+      "approved_nodes": [
+        {
+          "kid": "NODE-EXT-01",
+          "provenance": {
+            "source": "실습 프로비저닝이 만든 외부 노드 증거 키(NODE-EXT-01)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
+        }
+      ],
       "approved_models": [
         {
           "model_id": "mock-llm-1",
-          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a"
+          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a",
+          "deepprove_commitment": null,
+          "provenance": {
+            "source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
+        },
+        {
+          "model_id": "gpt2",
+          "file_sha256": "248dfc3911869ec493c76e65bf2fcf7f615828b0254c12b473182f0f81d3a707",
+          "deepprove_commitment": null,
+          "provenance": {
+            "source": "공개 모델 GPT-2 124M(openai-community/gpt2@607a30d783df) 고정 리비전 가중치 파일 SHA-256",
+            "registered_by": "4df75f37dfbc569c",
+            "approved_by": "1838734bf1955115",
+            "approved_in": "D0001"
+          }
         }
       ]
     },
     {
       "dest_id": "int-ai",
+      "xcert_dest_id": "int-ai",
       "operator": "기관 내부 AI(가정)",
       "grade_ceiling": "S",
       "route": "internal",
@@ -61,12 +115,38 @@
       "approved_node_kids": [
         "NODE-INT-01"
       ],
+      "approved_nodes": [
+        {
+          "kid": "NODE-INT-01",
+          "provenance": {
+            "source": "실습 프로비저닝이 만든 내부 노드 증거 키(NODE-INT-01)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
+        }
+      ],
       "approved_models": [
         {
           "model_id": "mock-llm-1",
-          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a"
+          "file_sha256": "ced21e8a516da59a142c1a883c79242dee6b1c635d8d18750324e17fa63fcf6a",
+          "deepprove_commitment": null,
+          "provenance": {
+            "source": "실습 모의 모델 mock-llm-1(저장소 동봉 가중치, 파일 SHA-256 고정)",
+            "registered_by": "provision",
+            "approved_by": "provision",
+            "approved_in": "provision"
+          }
         }
       ]
     }
-  ]
+  ],
+  "loader": {
+    "policy_version": "p-2026-12-04-lab-1-gpt2",
+    "issue": 2,
+    "bundle_hash": "68fae9018076feb2ac167b16e7fa5b814728bbbe9d90594d50c54c46dd68f043",
+    "rejected": 0,
+    "rollbacks": 0,
+    "last_rejection": null
+  }
 }

@@ -7,12 +7,18 @@
   replay           같은 요청을 두 번 보내고 두 번째 응답을 돌려줌
   drop             전달하지 않음
 모드 전환과 관측 조회는 /admin(루프백 전용, lab/tools/ctl)으로만 한다(FR-OPS-06).
+GET /ohttp-keys: 노드의 OHTTP 키 설정 게시값(application/ohttp-keys, 공개 값)을 그대로 넘긴다(FR-ENC-06, 모든 기관이 같은 릴레이에서
+같은 게시값을 받는다). 요청 관측 기록에는 넣지 않고(캡슐이 아니다) drop 모드에서만 막는다. 변조 모드는 캡슐에만 건다.
 시험 관측 기록 v1(backend.common.observation)을 N2SF_OBS_DIR 에 남긴다(FR-PTH-10, 실제 운영에서는 볼 수 없음).
+릴레이 A·B(FR-LAB-08): 같은 앱을 두 번 띄운다. 관측자 이름(N2SF_OBSERVER_ID)이 relay-a·relay-b 이고 기록 파일도 따로
+(<이름>.jsonl)라 각자 본 것을 남긴다. 운영 주체 라벨(N2SF_RELAY_OPERATOR, 정책 relays[].operator 와 같은 값)은 /admin/state 에만 낸다.
+예전 이름 relay-lab-1 은 relay-a 의 별칭이다(backend.common.relays).
 """
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from pathlib import Path
 
@@ -29,7 +35,9 @@ from lab.services.admin import loopback_only
 MODES = {"normal", "tamper_request", "tamper_response", "replay", "drop"}
 app = make_app("relay")  # 본문 상한 512KiB, 자동 문서 끔(R2-M5, R2-L5)
 state = {"mode": "normal", "observed": []}
-OBSERVER_ID = config.OBSERVER_ID or "relay-lab-1"
+OBSERVER_ID = config.OBSERVER_ID or "relay-a"
+OPERATOR = os.environ.get("N2SF_RELAY_OPERATOR", "relay-co-a" if OBSERVER_ID == "relay-a" else "")
+state["observer_id"], state["operator"] = OBSERVER_ID, OPERATOR
 observations = ObservationLog(Path(config.OBS_DIR) / f"{OBSERVER_ID}.jsonl" if config.OBS_DIR else None)
 
 
@@ -81,6 +89,18 @@ async def admin_clear():
     state["observed"].clear()
     observations.recent.clear()
     return {"cleared": True}
+
+
+@app.get(config.OHTTP_KEYS_PATH)
+async def ohttp_keys():
+    if state["mode"] == "drop":
+        return Response(status_code=504)
+    try:
+        async with httpx.AsyncClient(timeout=config.HTTP_TIMEOUT) as client:
+            r = await safe_http.arequest(client, "GET", f"{config.NODE_URL}{config.OHTTP_KEYS_PATH}")
+    except (httpx.HTTPError, safe_http.UnsafeResponse):
+        return Response(status_code=502)
+    return Response(content=r.content, status_code=r.status_code, media_type=r.media_type, headers={"cache-control": "no-store"})
 
 
 @app.post("/relay")

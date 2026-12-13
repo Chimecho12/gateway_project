@@ -1,14 +1,16 @@
 ﻿<#
 N2SF 게이트웨이를 실제 VM 5대(VirtualBox) 또는 리허설 모의에 올리고 시연을 조작하는 PC 도구.
 Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는다). 논리는 얇게 두고
-  - 묶음·정책 서명·토큰 발급: 이미지 컨테이너의 파이썬 도구(lab/tools/vm_bundle.py)
+  - 묶음·정책 초안 내용·정책 서명·토큰 발급: 이미지 컨테이너의 파이썬 도구(lab/tools/vm_bundle.py, 망 없이)
+  - 정책 초안·2인 승인: 관리망 control(/admin/policy/drafts). 서명은 승인된 초안만 PC 에서(결정 4)
   - VM 안 설치·조작: deploy/vm/common/install-bundle.sh, deploy/vm/common/n2sf-vm.sh
 가 한다. 접속 정보는 설정 파일 하나(JSON)에서 읽는다(기본 deploy\virtualbox\n2sf.config.json).
 
 사용: powershell -ExecutionPolicy Bypass -File deploy\virtualbox\n2sf.ps1 <명령> [인자] [-Config <파일>]
   (-Config 를 주지 않으면 환경 변수 N2SF_CONFIG, 그것도 없으면 deploy\virtualbox\n2sf.config.json)
   doctor            준비물 점검(무엇이 빠졌는지 알려 줌)
-  vm-prepare        실제 VM 만: node 메모리(설정 model 이 gpt2 면 2048MB, gemma3 면 3072MB), gw 관리망(host-only) 어댑터, 다섯 VM 켜기(headless)
+  vm-prepare        실제 VM 만: VM 메모리 시작값(gw 5120·term1 1536·term2 768·relay 768·node 2048MB, gemma3 면 node 3072MB),
+                    gw 관리망(host-only) 어댑터, 다섯 VM 켜기(headless)
   build [-Force]    이미지·가중치·VM 별 묶음(dist\vm-bundles\<역할>\)과 관리 PC 폴더(dist\pc-state\)
   push [VM ...]     묶음을 VM 으로 복사하고 VM 안에서 설치(옛 실습 보존, 이전 배포 한 세대 보관)
   recover <VM> [-Unlock]   미완 설치 폴더 복구(-Unlock: 다른 push 가 끝났음을 확인한 뒤 남은 잠금 해제)
@@ -16,21 +18,44 @@ Windows PowerShell 5.1 에서 돈다(PowerShell 7 전용 문법을 쓰지 않는
   up | down         켜기(gw → relay → node → term1 → term2) | 끄기(반대 순서)
   status            VM 별 컨테이너 상태·건강, 모델, 운영 중 정책
   logs <VM> [서비스] [-Tail N]
-  check             건강·관리망 접속·단말→core 도달·격리 빠른 확인
+  check             건강·관리망 접속·단말→core 도달·격리 빠른 확인(단말 간 차단 E04 포함)
   regress           22건 회귀(합계: 22 일치, 0 불일치)
   token [-Hours N] [-Clip]   단말 화면 토큰을 term1 에, 관리자 A·B 토큰을 파일로(-Clip: 클립보드에 하나씩)
   ui [-Stop] [-NoBrowser] [-Hidden]   단말 화면 전달(SSH 유닉스 소켓 전달)과 브라우저
   attack <R01|R02|R03|R04|C03|C04|C05|C07|off|status>
-  send <R01|...|OK|APV>   화면 없이 term1 에서 시험 요청 한 건(기대 판정 확인. 화면이 기본, 이것은 예비)
-  observe <relay|node> [clear]
+  send <R01|...|OK|APV|NET>   화면 없이 term1 에서 시험 요청 한 건(기대 판정 확인. 화면이 기본, 이것은 예비)
+  observe <relay|relay_b|node> [clear]   relay 는 릴레이 A, relay_b 는 릴레이 B
+  relay <status|stop|start|switch> [a|b]   릴레이 A·B(FR-LAB-08·FR-PTH-08): status 관제의 릴레이 상태·PC05 전환 제안,
+                    stop·start 는 relay VM 실험자 콘솔로 그 릴레이 멈춤(drop)·되돌림, switch 는 PC05 전환 제안을 관리자 A 초안 →
+                    관리자 B 승인(시험용 자동) → PC 서명 → gw 로(자동 전환 없음, GOV-POL-03)
   path2 <on|off>    경로 ② 실험(OHTTP 단독 정책 + node 확인서 없는 요청 처리)
+  policy-draft [판 ...]    관리자 A 로 정책 초안만 만든다(기본 판 + 주어진 판). 승인은 관리 대시보드에서 관리자 B 가 한다
+  policy-sign <초안 번호> [-Yes]   두 관리자가 작성·승인한 정책 초안(D0001 등)을 PC 에서 승인서 확인 → 이 PC 가 계산한 차이를 모두
+                    보이고 yes 입력을 받은 뒤 서명해 gw 로 보낸다(-Yes: 입력 없이, 조작 기록에 yes_flag 로 남는다)
+  terminal <isolate|release|end_session|refresh_list|notice|revoke_cert|allow> <term1|term2> [공지 문구]
+                    단말 제어(격리·해제 등): 관리자 A 초안 → 관리자 B 승인(시험용 자동) → PC 서명 → gw → 단말 에이전트가 받아 적용
+  terminal wait <term1|term2> <base|isolate> | terminal status   단말 방화벽 적용 확인
+  terminal probe <term1|term2> <base|isolate>   그 단말에서 core·에이전트 수신·다른 단말에 닿는지(프로필별 기대값)
+  terminal-draft <동작> <term1|term2> [공지]  관리자 A 로 단말 초안만(승인은 대시보드 단말 화면에서 관리자 B)
+  terminal-sign <초안 번호>   두 관리자가 작성·승인한 단말 초안(T0001 등)을 PC 에서 확인·서명해 gw 로 보낸다
   wait <suspended|active> [목적지]   목적지 상태가 바뀔 때까지 기다림(최대 60초)
   resume [목적지]   자동 정지된 목적지를 관리자 A 요청 → 관리자 B 승인으로 재개(화면이 기본, 이것은 예비)
   reset             공격 끄기, 경로 ② 끄기, 정지 상태면 안내
   model <status|test|gpt2|gemma3|mock>   node 모델 보기, 문서 유무별 시간 재기, 열쇠를 바꾸지 않고 GPT-2 ↔ Gemma 3 ↔ 모의 모델 바꾸기
-  clip <A|B|clear>  token 이 만든 관리자 A·B 토큰 파일을 클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
+  clip <A|B|user|experimenter|clear>  관리자 A·B 토큰, 또는 업무 단말 화면 계정(lab-user·lab-experimenter) 비밀번호를
+                    클립보드에 하나씩(값은 찍지 않음), clear 는 비우기
   hf-token <status|save|check>   Gemma 3 를 받을 Hugging Face Read 토큰: 있는지, 클립보드에서 저장, 받을 수 있는지(HTTP 상태만)
-  open <term|live|risk|admin> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 위험·통제, 관리 대시보드)
+  open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit> [-NoBrowser]   시연 화면을 브라우저 새 탭으로(단말, 관제 실시간, 관제 흐름도(릴레이 A·B),
+                    관제 위험·통제, 비식별 조건판, 관리 대시보드, 정책·초안 승인, 단말 상태·단말 초안, 사후 감사)
+  audit <kit|ring|register|pull|push|status|force on|off> [-Force]   사후 표본 감사 묶음·결과 옮기기(팀 PC 는 매체로 오간다):
+                    kit 팀 PC 꾸러미를 dp-xfer\to-teampc\kit 에, ring 묶음 서명 공개키를 dp-xfer\to-teampc 에, register 팀 PC 공개 자료를 gw 에, pull gw outbox → dp-xfer\to-teampc,
+                    push dp-xfer\from-teampc → gw inbox, status 건수, force 표본 강제 모드(기준선 수집 때만)
+  zone-check [live]   영역별 열쇠 배치(VM 묶음, live 는 켜진 VM 상태 폴더의 파일 이름까지)
+  memory            VM 별 메모리 실측(전체·사용 가능·컨테이너별)을 보이고 기록 파일로
+  snapshot <take|list|restore> [이름]   실제 VirtualBox VM 다섯 대 스냅숏(restore 는 VM 을 끈 뒤)
+정책 판은 모두 control 초안 → 2인 승인(작성자 ≠ 승인자) → PC 서명을 거친다. 시험·실험 판(regress·path2·reset·model)과
+relay switch·terminal·resume 는 관리자 A(작성자)·B(승인자) 시험 토큰으로 자동 승인하므로 시험 조립을 명시했을 때만 돈다
+(PowerShell 에서 $env:N2SF_LAB_ONLY = '1'). 없으면 policy-draft·terminal-draft 로 초안만 만들고 다른 관리자가 대시보드에서 승인한다.
 토큰·열쇠·비밀번호 값은 화면·기록에 찍지 않는다.
 #>
 param(
@@ -43,6 +68,7 @@ param(
   [switch]$NoBrowser,
   [switch]$Hidden,
   [switch]$Clip,
+  [switch]$Yes,
   [int]$Hours = 0,
   [int]$Tail = 80
 )
@@ -144,6 +170,7 @@ if ($Command -ne "help") {
   $PcState = Join-Path $Dist "pc-state"
   $Bundles = Join-Path $Dist "vm-bundles"
   $RunDir = Resolve-Local (Get-Opt $Cfg "run_dir" ".run\n2sf-pc")
+  $Xfer = Resolve-Local (Get-Opt $Cfg "dp_xfer" "%USERPROFILE%\dp-xfer")  # 팀 PC 와 매체로 오가는 감사 묶음·결과 폴더
   $UiSocket = Get-Opt $Cfg "ui_socket" "/home/$User/n2sf-lab/run/ui/termui.sock"
   $TokenHours = [int](Get-Opt $Cfg "token_hours" 3)
   $Ssh = Find-Exe "ssh"
@@ -228,7 +255,9 @@ function Need-Docker {
   if ($LASTEXITCODE -ne 0) { Die "Docker Desktop 이 켜져 있지 않다(시작 메뉴에서 Docker Desktop 을 켜고 1분 뒤 다시)" 3 }
 }
 function Tool-Args([string]$image) {
-  return @("run", "--rm", "--network", "none", "-v", "${Root}:/work", "-w", "/work", "-e", "PYTHONIOENCODING=utf-8", "-e", "PYTHONDONTWRITEBYTECODE=1", $image)
+  # N2SF_LAB_ONLY 는 이름만 넘긴다(이 셸에 값이 있을 때만 컨테이너에 들어간다. 도구도 시험 자동 승인 표시를 이 값으로 다시 본다)
+  return @("run", "--rm", "--network", "none", "-v", "${Root}:/work", "-w", "/work", "-e", "PYTHONIOENCODING=utf-8", "-e", "PYTHONDONTWRITEBYTECODE=1",
+    "-e", "N2SF_LAB_ONLY", $image)
 }
 function Invoke-Tool([string[]]$ToolArgs) {
   # 이미지 컨테이너에서 파이썬 도구(출력은 보이기만). 반환값: 종료 코드
@@ -252,6 +281,12 @@ function Get-Tokens([string]$kinds, [int]$ttl) {
   if ($script:LastRc -ne 0 -or $out.Count -lt 1) { Die "토큰 발급 실패(n2sf-lab:local 이미지와 $PcState 를 확인)" 3 }
   return ($out[-1] | ConvertFrom-Json)
 }
+function Need-LabOnly([string]$what) {
+  # 시험용 자동 2인 승인(이 PC 가 관리자 A·B 토큰을 모두 만들어 스스로 승인)은 시험 조립을 명시했을 때만(W4 A-H2, GOV-POL-01)
+  if ($env:N2SF_LAB_ONLY -eq "1") { return $true }
+  Bad "${what}: 시험용 자동 2인 승인은 N2SF_LAB_ONLY=1 일 때만 연다(PowerShell: `$env:N2SF_LAB_ONLY = '1'). 운영은 policy-draft·terminal-draft 로 초안만 만들고 다른 관리자가 대시보드에서 승인한 뒤 policy-sign·terminal-sign"
+  return $false
+}
 function Restrict-File([string]$path) {
   $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
   $acl = New-Object System.Security.AccessControl.FileSecurity
@@ -272,7 +307,8 @@ function Invoke-Api([string]$Method, [string]$Path, [string]$Token = "", $Body =
   if ($Token) { $req.Headers.Add("Authorization", "Bearer $Token") }
   try {
     if ($null -ne $Body) {
-      $bytes = $Utf8.GetBytes(($Body | ConvertTo-Json -Compress))
+      # 바이트 배열이면 그대로(정책 초안 본문: PowerShell 이 JSON 을 다시 쓰지 않게), 아니면 JSON 으로
+      if ($Body -is [byte[]]) { $bytes = $Body } else { $bytes = $Utf8.GetBytes(($Body | ConvertTo-Json -Compress)) }
       $req.ContentType = "application/json"
       $req.ContentLength = $bytes.Length
       $s = $req.GetRequestStream(); $s.Write($bytes, 0, $bytes.Length); $s.Close()
@@ -307,17 +343,182 @@ function Test-Port([int]$port) {
 
 # ---------------------------------------------------------------- 정책·훅 조작
 function Send-Policy([string[]]$variants, [string]$base = "") {
-  # 관리 PC 에서 서명(정책 서명 열쇠는 PC 에만) → 서명된 공개 묶음만 gw 의 운영 중 정책 폴더로
-  # $base: gpt2|gemma3|mock|gpt2,gemma3 이면 기본 판(승인 모델)을 그 모델에 맞춘 뒤 서명한다(model). 비우면 지금 기본 판 그대로
+  # 정책 판 바꾸기(결정 4): PC 에서 초안 내용(망 없이) → control 에 초안(관리자 A) → 승인(관리자 B, 시험용 자동 2인 승인)
+  # → 승인된 초안을 받아 PC 에서 승인서 확인·서명(정책 서명 열쇠는 PC 에만) → 서명된 공개 묶음만 gw 의 운영 중 정책 폴더로
+  # $base: gpt2|gemma3|mock|gpt2,gemma3 이면 기본 판(승인 모델)을 그 모델에 맞춘다(model). 비우면 지금 기본 판 그대로
+  if (-not (Need-LabOnly "정책 판 바꾸기")) { return 3 }
+  $id = Submit-PolicyDraft $variants $base
+  if (-not $id) { return 3 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "POST" "/admin/policy/drafts/$id/approve" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  return (Send-ApprovedPolicy $id "self_approved_test")
+}
+function Submit-PolicyDraft([string[]]$variants, [string]$base = "") {
+  # PC 에서 초안 내용(망 없이, 정책 서명 열쇠는 쓰지 않음) → control 에 관리자 A 로 초안. 초안 번호를 돌려준다(실패면 빈 문자열)
   Need-PcState
-  $a = @("lab.tools.vm_bundle", "policy", "--pc-state", (To-Posix $PcState))
+  $a = @("lab.tools.vm_bundle", "policy-draft", "--pc-state", (To-Posix $PcState))
   if ($base) { $a += @("--base", $base) }
   $rc = Invoke-Tool ($a + $variants)
+  if ($rc -ne 0) { return "" }
+  $t = Get-Tokens "admin-author" 300
+  $body = [System.IO.File]::ReadAllBytes((Join-Path $PcState "policy_drafts\outgoing.json"))
+  $r = Invoke-Api "POST" "/admin/policy/drafts" $t.'admin-author' $body
+  $t = $null
+  if ($r.status -ne 201) { Bad "control 이 정책 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
+  return "$($r.data.draft.draft_id)"
+}
+function Send-ApprovedPolicy([string]$id, [string]$confirm = "") {
+  # 승인된 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw 로
+  # $confirm: self_approved_test(시험 자동 승인, Send-Policy) 또는 비움(사람 확인: 이 PC 가 계산한 차이를 보이고 yes 입력, -Yes 면 yes_flag)
+  if ($id -notmatch '^D[0-9]{4,8}$') { Bad "초안 번호 형식이 아니다: $id"; return 2 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "GET" "/admin/policy/drafts/$id" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "control 에서 초안 $id 을 받지 못했다: $($r.status) $($r.text)"; return 3 }
+  $draftFile = Join-Path $PcState "policy_drafts\$id.json"
+  [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
+  if (-not $confirm) {
+    # W4 A-H1: control 이 준 차이가 아니라 이 PC 가 자기 판과 직접 비교한 차이를 모두 보인 뒤에만 서명한다
+    $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-diff", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+    if ($rc -ne 0) { return $rc }
+    if ($Yes) {
+      $confirm = "yes_flag"
+    } else {
+      $ans = Read-Host "  위 차이를 서명해 gw 로 보내려면 yes 를 입력"
+      if ("$ans".Trim() -ne "yes") { Bad "정책 초안 $id 을 서명하지 않았다(확인 입력이 yes 가 아니다)"; return 3 }
+      $confirm = "interactive"
+    }
+  }
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "policy-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile), "--confirm", $confirm)
   if ($rc -ne 0) { return $rc }
   $file = Join-Path $PcState "policy_live\policy_bundle.json"
   $rc = Copy-ToVm "gw" @($file) "n2sf-policy-incoming.json"
   if ($rc -ne 0) { return $rc }
   return (Invoke-Vm "gw" "$VmSh policy-put ~/n2sf-policy-incoming.json")
+}
+# ---------------------------------------------------------------- 단말 제어(FR-OPS-05, FR-ICN-04): 초안 → 2인 승인 → PC 서명 → gw
+# 단말 정책도 정책 묶음과 같은 길이다(결정 4): control 에 초안(관리자 A) → 승인(관리자 B, 승인서 서명) → PC 가 승인서 확인 뒤
+# 정책 서명 열쇠(pc-state 에만)로 서명 → gw 의 운영 중 단말 정책 폴더. 단말 에이전트가 pull 해 서명·발행 번호를 확인한 뒤
+# 그 VM 의 단말 방화벽 적용기(n2sf-term-fw)가 격리·기준 프로필을 건다. control 에는 단말 ID 원값이 아닌 참조값만 간다
+$TermIds = @{ "term1" = "TERM-LAB-001"; "term2" = "TERM-LAB-002" }
+$TermActions = @("isolate", "release", "allow", "end_session", "refresh_list", "notice", "revoke_cert")
+function Submit-TerminalDraft([string]$action, [string]$vm, [string]$notice) {
+  Need-PcState
+  $ref = @(Get-ToolOutput @("lab.tools.vm_bundle", "terminal-ref", "--pc-state", (To-Posix $PcState), "--terminal", $TermIds[$vm]))
+  if ($script:LastRc -ne 0 -or $ref.Count -lt 1) { Bad "단말 참조값을 찾지 못했다($vm, build 를 다시 한다)"; return "" }
+  $body = @{ action = $action; reason = "n2sf.ps1 terminal $action $vm"; origin = "tool" }
+  if ($notice) { $body.notice = $notice }
+  $t = Get-Tokens "admin-author" 300
+  $r = Invoke-Api "POST" "/admin/terminals/$($ref[-1])/actions" $t.'admin-author' $body
+  $t = $null
+  if ($r.status -ne 201) { Bad "control 이 단말 초안을 받지 않았다: $($r.status) $($r.text)"; return "" }
+  return "$($r.data.draft.draft_id)"
+}
+function Send-ApprovedTerminal([string]$id, [bool]$selfApproved = $false) {
+  # 승인된 단말 초안을 control 에서 받아(관리자 B 토큰) PC 에서 승인서 확인 뒤 서명 → gw
+  # $selfApproved: 시험 자동 승인(Cmd-Terminal)으로 온 초안이면 조작 기록에 그렇게 남긴다
+  if ($id -notmatch '^T[0-9]{4,8}$') { Bad "단말 초안 번호 형식이 아니다: $id"; return 2 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "GET" "/admin/terminal-drafts/$id" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "control 에서 단말 초안 $id 을 받지 못했다: $($r.status) $($r.text)"; return 3 }
+  $dir = Join-Path $PcState "terminal_drafts"
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $draftFile = Join-Path $dir "$id.json"
+  [System.IO.File]::WriteAllText($draftFile, $r.text, $Utf8)
+  $ta = @("lab.tools.vm_bundle", "terminal-sign", "--pc-state", (To-Posix $PcState), "--draft-file", (To-Posix $draftFile))
+  if ($selfApproved) { $ta += @("--self-approved-test") }
+  $rc = Invoke-Tool $ta
+  if ($rc -ne 0) { return $rc }
+  $file = Join-Path $PcState "terminal_policy_live\terminal_policy.json"
+  $rc = Copy-ToVm "gw" @($file) "n2sf-terminal-policy-incoming.json"
+  if ($rc -ne 0) { return $rc }
+  return (Invoke-Vm "gw" "$VmSh terminal-policy-put ~/n2sf-terminal-policy-incoming.json")
+}
+function Cmd-Terminal {
+  # terminal <동작> <term1|term2> [공지 문구]   시험용 자동 2인 승인(관리자 A 작성 → 관리자 B 승인) → PC 서명 → gw
+  # terminal wait <term1|term2> <base|isolate>  그 단말이 서명 단말 정책을 받아 그 프로필을 걸고 보고할 때까지(최대 90초)
+  # terminal status                             두 단말의 적용기·에이전트 상태
+  # terminal probe <term1|term2> <base|isolate>  그 단말 컨테이너에서 core·에이전트 수신·다른 단말에 닿는지(프로필별 기대값과 비교)
+  $use = "사용: terminal <isolate|release|allow|end_session|refresh_list|notice|revoke_cert> <term1|term2> [공지 문구] | terminal wait <term1|term2> <base|isolate> | terminal probe <term1|term2> <base|isolate> | terminal status"
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "probe") {
+    if ($Rest.Count -lt 3 -or -not $TermIds.ContainsKey($Rest[1]) -or $Rest[2] -notin @("base", "isolate")) { Die $use 2 }
+    $vm = $Rest[1]
+    $other = "10.10.1.22"; $otherName = "term2"
+    if ($vm -eq "term2") { $other = "10.10.1.21"; $otherName = "term1" }
+    $core = ($Rest[2] -eq "base")
+    $what = "기준 프로필: core·에이전트 수신만 닿고 다른 단말은 막힘"
+    if (-not $core) { $what = "격리 프로필: 에이전트 수신(관리 보고)만 닿고 core 도 막힘" }
+    Step "$vm 단말 컨테이너에서 연결 시험($what)"
+    $script:Problems = 0
+    Check-Probe $vm "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $core);
+      "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); $other = @("$otherName 직접 연결(단말 간 차단, E04)", $false) })
+    if ($script:Problems -eq 0) { return 0 }
+    return 1
+  }
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "status") {
+    $bad = 0
+    foreach ($vm in @("term1", "term2")) {
+      Step "$vm($($TermIds[$vm])) 단말 방화벽 적용기·에이전트"
+      $rc = Invoke-Vm $vm "$VmSh fw"
+      if ($rc -ne 0) { Bad "$vm 의 적용기 상태가 없거나 오류다(logs $vm, VM 안 journalctl -u n2sf-term-fw)"; $bad++ }
+    }
+    if ($bad -gt 0) { return 1 }
+    return 0
+  }
+  if ($Rest.Count -ge 1 -and $Rest[0] -eq "wait") {
+    if ($Rest.Count -lt 3 -or -not $TermIds.ContainsKey($Rest[1]) -or $Rest[2] -notin @("base", "isolate")) { Die $use 2 }
+    Step "$($Rest[1]) 이 $($Rest[2]) 프로필을 걸 때까지 기다림"
+    $rc = Invoke-Vm $Rest[1] "$VmSh fw-wait $($Rest[2])"
+    if ($rc -ne 0) { Bad "$($Rest[1]) 이 90초 안에 $($Rest[2]) 프로필을 보고하지 않았다(terminal status 로 본다)"; return 1 }
+    Ok "$($Rest[1]): $($Rest[2]) 프로필 적용·보고"
+    return 0
+  }
+  if ($Rest.Count -lt 2 -or $Rest[0] -notin $TermActions -or -not $TermIds.ContainsKey($Rest[1])) { Die $use 2 }
+  Need-Docker
+  $action = $Rest[0]; $vm = $Rest[1]
+  $notice = ""
+  if ($Rest.Count -ge 3) { $notice = (@($Rest[2..($Rest.Count - 1)]) -join " ") }
+  if ($action -eq "notice" -and -not $notice) { Die "notice 에는 공지 문구가 필요하다" 2 }
+  Step "단말 제어 $action → $vm($($TermIds[$vm])): 초안(관리자 A) → 승인(관리자 B) → PC 서명 → gw"
+  if (-not (Need-LabOnly "terminal $action")) { return 3 }
+  $id = Submit-TerminalDraft $action $vm $notice
+  if (-not $id) { return 3 }
+  $t = Get-Tokens "admin" 300
+  $r = Invoke-Api "POST" "/admin/terminal-drafts/$id/approve" $t.admin
+  $t = $null
+  if ($r.status -ne 200) { Bad "단말 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  단말 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  $rc = Send-ApprovedTerminal $id $true
+  if ($rc -ne 0) { return $rc }
+  Ok "단말 초안 $id 을 서명해 gw 로 보냈다. $vm 의 에이전트가 다음 보고 주기에 받아 적용한다(terminal wait $vm, terminal status)"
+  return 0
+}
+function Cmd-TerminalDraft {
+  # 관리자 A 로 단말 초안만(승인 대기). 관리자 B 가 관리 대시보드(단말)에서 승인한 뒤 terminal-sign 으로 서명·배포한다
+  if ($Rest.Count -lt 2 -or $Rest[0] -notin $TermActions -or -not $TermIds.ContainsKey($Rest[1])) {
+    Die "사용: terminal-draft <isolate|release|allow|end_session|refresh_list|notice|revoke_cert> <term1|term2> [공지 문구]" 2
+  }
+  Need-Docker
+  $notice = ""
+  if ($Rest.Count -ge 3) { $notice = (@($Rest[2..($Rest.Count - 1)]) -join " ") }
+  Step "단말 초안 만들기(관리자 A): $($Rest[0]) → $($Rest[1])"
+  $id = Submit-TerminalDraft $Rest[0] $Rest[1] $notice
+  if (-not $id) { return 3 }
+  Ok "단말 초안 $id 을 만들었다(승인 대기). 관리자 B 가 대시보드(단말)에서 승인한 뒤: terminal-sign $id"
+  return 0
+}
+function Cmd-TerminalSign {
+  if ($Rest.Count -lt 1) { Die "사용: terminal-sign <단말 초안 번호, 예: T0002>" 2 }
+  Need-Docker
+  Step "단말 초안 $($Rest[0]) 확인·서명(PC) → gw"
+  $rc = Send-ApprovedTerminal $Rest[0]
+  if ($rc -ne 0) { return $rc }
+  Ok "단말 초안 $($Rest[0]) 을 서명해 gw 로 보냈다(대시보드 단말 화면에서 '배포됨' 확인)"
+  return 0
 }
 function Set-Mode([string]$target, [string]$mode, [switch]$Quiet) {
   return (Invoke-Vm $target "$VmSh ctl $target mode $mode" -Quiet:$Quiet)
@@ -329,6 +530,13 @@ function Node-MemoryNeed {
   $byModel = 2048; if ($Model -eq "gemma3") { $byModel = 3072 }
   $cfgMb = [int](Get-Opt $Cfg.vbox "node_memory_mb" 0)
   return [Math]::Max($byModel, $cfgMb)
+}
+function Vm-MemoryNeed([string]$vm) {
+  # VM 메모리 시작값(MB, NFR-ENV-08: 16GB 호스트 합계 10240MB). 설정 vbox.memory_mb 의 값, node 는 모델 기준(Node-MemoryNeed)보다 작지 않게
+  $base = @{ "gw" = 5120; "term1" = 1536; "term2" = 768; "relay" = 768; "node" = 2048 }
+  $mb = [int](Get-Opt $Cfg.vbox.memory_mb $vm $base[$vm])
+  if ($vm -eq "node") { $mb = [Math]::Max($mb, (Node-MemoryNeed)) }
+  return $mb
 }
 function Find-HfToken {
   # Hugging Face 토큰이 어디 있는지만 돌려준다(값은 읽지 않는다): "env" | 파일 경로 | ""
@@ -344,7 +552,7 @@ function Hide-Token([string]$line) {
 
 # ================================================================ 명령
 function Cmd-Help {
-  $lines = @(Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 60)
+  $lines = @(Get-Content -LiteralPath $PSCommandPath -Encoding UTF8 -TotalCount 90)
   $end = [array]::IndexOf($lines, "#>")
   if ($end -lt 2) { $end = $lines.Count }
   $lines[1..($end - 1)] | ForEach-Object { Write-Host $_ }
@@ -401,6 +609,11 @@ function Cmd-Doctor {
       if ($info -match '(?m)^memory=(\d+)') {
         $mem = [int]$Matches[1]
         if ($mem -ge $need) { Ok "node 메모리 ${mem}MB (모델 $Model)" } else { Bad "node 메모리 ${mem}MB (모델 $Model 은 ${need}MB 필요. vm-prepare)" }
+      }
+      foreach ($vm in @("gw", "term1", "term2", "relay")) {
+        $info = & $vbm showvminfo $Cfg.vms.$vm.vbox --machinereadable 2>$null | Out-String
+        $want = Vm-MemoryNeed $vm
+        if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -ne $want) { Warn "$vm 메모리 $($Matches[1])MB(시작값 ${want}MB 와 다름. vm-prepare 가 맞춘다)" }
       }
       $info = & $vbm showvminfo $Cfg.vms.gw.vbox --machinereadable 2>$null | Out-String
       if ($info -match '(?m)^nic4="hostonly"') { Ok "gw 관리망 어댑터(host-only, 4번)" } else { Bad "gw 에 관리망 어댑터가 없다(vm-prepare)" }
@@ -473,15 +686,16 @@ function Cmd-VmPrepare {
     Say "  $name 이 꺼지지 않았다. VM 안에서 sudo poweroff 뒤 다시 실행한다"
     return $false
   }
-  Step "node 메모리(${need}MB, 모델 $Model)"
-  $node = $Cfg.vms.node.vbox
-  $info = & $vbm showvminfo $node --machinereadable 2>$null | Out-String
-  if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -ge $need) { Ok "$node 메모리 $($Matches[1])MB(건너뜀)" }
-  else {
-    if (-not (Power-Off $node)) { return 1 }
-    & $vbm modifyvm $node "--memory=$need" 2>&1 | Out-Host
-    if ($LASTEXITCODE -ne 0) { Die "$node 메모리를 바꾸지 못했다" }
-    Ok "$node 메모리 ${need}MB"
+  Step "VM 메모리 시작값(NFR-ENV-08, 첫 기동 뒤 실측해 설정 vbox.memory_mb 로 조정. node 는 모델 $Model 기준 ${need}MB 이상)"
+  foreach ($vm in $VmOrder) {
+    $name = $Cfg.vms.$vm.vbox
+    $want = Vm-MemoryNeed $vm
+    $info = & $vbm showvminfo $name --machinereadable 2>$null | Out-String
+    if ($info -match '(?m)^memory=(\d+)' -and [int]$Matches[1] -eq $want) { Ok "$name 메모리 $($Matches[1])MB(건너뜀)"; continue }
+    if (-not (Power-Off $name)) { return 1 }
+    & $vbm modifyvm $name "--memory=$want" 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) { Die "$name 메모리를 바꾸지 못했다" }
+    Ok "$name 메모리 ${want}MB"
   }
   Step "gw 관리망 어댑터(host-only $hip)"
   $gw = $Cfg.vms.gw.vbox
@@ -733,20 +947,58 @@ function Cmd-Check {
   Step "PC → control(관리망)"
   $r = Invoke-Api "GET" "/healthz"
   if ($r.status -eq 200) { Ok "$ControlUrl/healthz 정책 $($r.data.policy_version)" } else { Bad "$ControlUrl 에 닿지 않는다($($r.text))" }
-  Step "term1 → core, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
-  Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8080" = @("게이트웨이 core", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
-    "10.20.1.20" = @("릴레이", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false) })
-  Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 → 외부 AI 노드)"
-  Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이", $true) })
-  Check-Probe "relay" "relay" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 → 외부 AI 노드", $true) })
+  Step "term1 → core 단말 수신·에이전트 수신, 격리 빠른 확인(term1 의 단말 컨테이너에서)"
+  Check-Probe "term1" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
+    "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.20.1.10" = @("게이트웨이 송신부", $false);
+    "10.20.1.20" = @("릴레이 A", $false); "10.20.1.21" = @("릴레이 B", $false); "10.30.1.30" = @("외부 AI 노드", $false); "192.168.60.10:8087" = @("관리망 control", $false);
+    "10.10.1.22" = @("term2 직접 연결(단말 간 차단, E04)", $false) })
+  Step "term2 → core 단말 수신·에이전트 수신, 단말 간 차단(term2 의 단말 컨테이너에서)"
+  Check-Probe "term2" "terminal" ([ordered]@{ "10.10.1.10:8088" = @("게이트웨이 core 단말 수신(단말 인증서)", $true);
+    "10.10.1.12:8089" = @("업무망 에이전트 수신(단말 상태 보고)", $true); "10.10.1.21" = @("term1 직접 연결(단말 간 차단, E04)", $false) })
+  Step "VM 사이 경로(게이트웨이 송신부 → 릴레이 A·B → 외부 AI 노드)"
+  Check-Probe "gw" "gateway_egress" ([ordered]@{ "10.20.1.20:8082" = @("gw 송신부 → 릴레이 A", $true); "10.20.1.21:8082" = @("gw 송신부 → 릴레이 B", $true) })
+  Check-Probe "relay" "relay" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 A → 외부 AI 노드", $true) })
+  Check-Probe "relay" "relay_b" ([ordered]@{ "10.30.1.30:8083" = @("릴레이 B → 외부 AI 노드", $true) })
   Say ""
   if ($script:Problems -eq 0) { Say "check: 정상"; return 0 }
   Say "check: 문제 $($script:Problems)건"
   return 1
 }
 
+function Save-RunArchive([string]$script, [int]$pass, [int]$fail) {
+  # 회차 기록(FR-TST-09): VM 시각 비교, 이미지 ID, 정책 판, 자료 해시, 가상화 방식을 run 폴더 archive 에 남긴다. 실패해도 결과는 그대로
+  try {
+    $dir = Join-Path $RunDir "archive"
+    if (-not ([IO.Path]::GetFullPath($dir)).StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { Warn "회차 기록은 run_dir 이 저장소 안일 때만 남긴다"; return }
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $clk = New-Object System.Collections.ArrayList
+    foreach ($vm in $VmOrder) {
+      $asked = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+      $o = @(Get-VmOutput $vm "$VmSh clock")
+      $back = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds() / 1000.0
+      $v = ($o | Where-Object { $_ -match '^\d+(\.\d+)?$' } | Select-Object -First 1)
+      if ($script:LastRc -eq 0 -and $v) {
+        $mid = ($asked + $back) / 2
+        [void]$clk.Add(("{0} {1} {2}" -f $vm, $v, $mid.ToString([Globalization.CultureInfo]::InvariantCulture)))
+      }
+    }
+    $clkFile = Join-Path $dir "clocks.txt"
+    [IO.File]::WriteAllLines($clkFile, [string[]]$clk, $Utf8)
+    $img = @{}
+    foreach ($ref in @("n2sf-lab:local", "n2sf-terminal:local", "n2sf-relay-test:local", "n2sf-node:local")) {
+      $id = (& docker image inspect --format "{{.Id}}" $ref 2>$null | Select-Object -First 1)
+      if ($LASTEXITCODE -eq 0 -and $id) { $img[$ref] = "$id" }
+    }
+    $imgFile = Join-Path $dir "images.json"
+    [IO.File]::WriteAllText($imgFile, ($img | ConvertTo-Json -Compress), $Utf8)
+    $rc = Invoke-Tool @("lab.tools.run_archive", "record", "--script", $script, "--mode", $Kind, "--pass", "$pass", "--fail", "$fail",
+      "--virt", $Kind, "--clocks", (To-Posix $clkFile), "--images-json", (To-Posix $imgFile), "--state", (To-Posix $PcState), "--out", (To-Posix $dir))
+    if ($rc -ne 0) { Warn "회차 기록을 남기지 못했다(결과에는 영향 없음)" } else { Say "VM 시각 비교 $($clk.Count)대 기록(run 폴더 archive)" }
+  } catch { Warn "회차 기록을 남기지 못했다: $($_.Exception.Message)" }
+}
 function Cmd-Regress {
   Need-Docker; Need-PcState
+  if (-not (Need-LabOnly "regress")) { return 3 }  # 정책 판 단계가 시험용 자동 2인 승인이라 시작 전에 멈춘다(W4 A-H2)
   $plan = (Get-ToolOutput @("lab.tools.vm_bundle", "regress-plan")) -join "" | ConvertFrom-Json
   $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "1800"))
   if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
@@ -783,6 +1035,7 @@ function Cmd-Regress {
   foreach ($r in $rows) { if ($r[1]) { $pass++; Say "$($r[0])  일치" } else { $fail++; Say "$($r[0])  불일치" } }
   Say "합계: $pass 일치, $fail 불일치"
   Say "($([int]((Get-Date) - $t0).TotalSeconds)초)"
+  Save-RunArchive "regress" $pass $fail
   if ($fail -eq 0 -and $pass -eq [int]$plan.expect) { return 0 }
   return 1
 }
@@ -880,7 +1133,8 @@ function Cmd-Attack {
   }
   if ($what -eq "OFF") {
     $a = Set-Mode "relay" "normal"; $b = Set-Mode "node" "normal"
-    Say "공격 훅을 모두 껐다(relay·node normal)"
+    Invoke-Vm "relay" "$VmSh ctl relay_b mode normal" -Quiet | Out-Null
+    Say "공격 훅을 모두 껐다(relay·relay_b·node normal)"
     if ($a -ne 0 -or $b -ne 0) { return 1 }
     return 0
   }
@@ -898,8 +1152,8 @@ function Cmd-Attack {
 
 function Cmd-Send {
   # 화면 없이 term1 의 단말 컨테이너에서 시험 요청 한 건(lab.terminal.attack send). 기대 판정과 같으면 종료 코드 0
-  $ids = @("R01", "R02", "R03", "R04", "C06", "C07", "APV", "OK")
-  if ($Rest.Count -lt 1 -or $ids -notcontains $Rest[0].ToUpper()) { Die "사용: send <$($ids -join '|')> (OK=정상 요청 PASS 기대, APV=정지된 목적지로 정상 요청 BLOCK 기대)" 2 }
+  $ids = @("R01", "R02", "R03", "R04", "C06", "C07", "APV", "OK", "NET")
+  if ($Rest.Count -lt 1 -or $ids -notcontains $Rest[0].ToUpper()) { Die "사용: send <$($ids -join '|')> (OK=정상 요청 PASS 기대, APV=정지된 목적지로 정상 요청 BLOCK 기대, NET=주 릴레이가 멈춘 동안 T-NET 기대)" 2 }
   Need-Docker; Need-PcState
   $tok = @(Get-ToolOutput @("lab.tools.vm_bundle", "token-env", "--pc-state", (To-Posix $PcState), "--ttl", "600"))
   if ($script:LastRc -ne 0 -or $tok.Count -lt 2) { Die "토큰 발급 실패" 3 }
@@ -910,12 +1164,13 @@ function Cmd-Send {
 }
 
 function Cmd-Observe {
-  if ($Rest.Count -lt 1 -or @("relay", "node") -notcontains $Rest[0]) { Die "사용: observe <relay|node> [clear]" 2 }
+  if ($Rest.Count -lt 1 -or @("relay", "relay_b", "node") -notcontains $Rest[0]) { Die "사용: observe <relay|relay_b|node> [clear]" 2 }
+  $vm = $Rest[0]; if ($vm -eq "relay_b") { $vm = "relay" }  # 릴레이 B 도 relay VM 에 있다
   if ($Rest.Count -gt 1 -and $Rest[1] -eq "clear") {
-    $rc = Invoke-Vm $Rest[0] "$VmSh ctl $($Rest[0]) clear"
+    $rc = Invoke-Vm $vm "$VmSh ctl $($Rest[0]) clear"
     return $rc
   }
-  $out = @(Get-VmOutput $Rest[0] "$VmSh observe $($Rest[0]) 20")
+  $out = @(Get-VmOutput $vm "$VmSh observe $($Rest[0]) 20")
   $rc = $script:LastRc
   foreach ($l in $out) { if ($l -notlike "N2SF-OBSERVE *") { Say "  $l" } }
   return $rc
@@ -924,6 +1179,7 @@ function Cmd-Observe {
 function Cmd-Path2 {
   if ($Rest.Count -lt 1 -or @("on", "off") -notcontains $Rest[0]) { Die "사용: path2 <on|off>" 2 }
   Need-Docker
+  if (-not (Need-LabOnly "path2 $($Rest[0])")) { return 3 }  # off 는 node 를 먼저 바꾸므로 바꾸기 전에 멈춘다(W4 A-H2)
   if ($Rest[0] -eq "on") {
     Step "경로 ② 실험 켜기: 정책 ohttp_only(PC 서명 → gw), node 확인서 없는 요청 처리 on"
     $rc = Send-Policy @("ohttp_only"); if ($rc -ne 0) { Die "정책을 보내지 못했다" }
@@ -938,8 +1194,94 @@ function Cmd-Path2 {
   return 0
 }
 
+function Cmd-Relay {
+  # 릴레이 A·B(FR-LAB-08·FR-PTH-08, GOV-POL-03). 주 릴레이를 바꾸는 것은 여는 방향이라 경로 관제는 제안만 만들고, 바꾸려면
+  # 관리자 A 가 그 제안을 control 초안으로 불러오고 관리자 B 가 승인한 뒤 PC 가 승인서 확인·서명해 gw 로 보낸다(자동 전환 없음)
+  $usage = "사용: relay <status|stop|start|switch> [a|b]  (stop·start: relay VM 의 그 릴레이 멈춤(drop)·되돌림, switch: PC05 전환 제안 → 2인 승인 → PC 서명)"
+  if ($Rest.Count -lt 1 -or @("status", "stop", "start", "switch") -notcontains $Rest[0].ToLower()) { Die $usage 2 }
+  $what = $Rest[0].ToLower()
+  $which = "a"; if ($Rest.Count -gt 1) { $which = $Rest[1].ToLower() }
+  if (@("a", "b") -notcontains $which) { Die $usage 2 }
+  $svc = "relay"; if ($which -eq "b") { $svc = "relay_b" }
+  $rid = "relay-$which"
+  if ($what -eq "stop" -or $what -eq "start") {
+    $mode = "drop"; if ($what -eq "start") { $mode = "normal" }
+    $rc = Invoke-Vm "relay" "$VmSh ctl $svc mode $mode"
+    if ($rc -ne 0) { Bad "릴레이 $($which.ToUpper())($svc) 를 바꾸지 못했다"; return $rc }
+    if ($mode -eq "drop") { Ok "릴레이 $($which.ToUpper()) 멈춤(drop). 주 릴레이면 다음 요청은 T-NET(예비로 스스로 바꾸지 않는다)" }
+    else { Ok "릴레이 $($which.ToUpper()) 되돌림(normal)" }
+    return 0
+  }
+  Need-Docker
+  if ($what -eq "status") {
+    $t = Get-Tokens "admin" 300
+    $flow = Invoke-Api "GET" "/admin/pathmon/flow" $t.admin
+    $acts = Invoke-Api "GET" "/admin/pathmon/actions" $t.admin
+    $t = $null
+    if ($flow.status -ne 200 -or $acts.status -ne 200) { Bad "control 에서 경로 관제를 읽지 못했다: $($flow.status) $($acts.status)"; return 3 }
+    Say "운영 중 정책 $($flow.data.policy_version): 주 릴레이 $($flow.data.primary_relay)"
+    foreach ($r in $flow.data.relays) {
+      $w = $r.window
+      Say ("  {0} 역할 {1} 운영 주체 {2} PC05 {3} (최근 {4}초 표본 {5}, 오류 {6}, p95 {7}ms, 비캡슐 {8})" -f $r.relay_id, $r.role, $r.operator, $r.pc05, $w.window_s, $w.samples, $w.errors, $w.p95_ms, $w.unencapsulated)
+    }
+    $props = @($acts.data.proposals | Where-Object { $_.kind -eq "switch_relay" })
+    if ($props.Count -eq 0) { Say "  릴레이 전환 제안: 없음" }
+    foreach ($p in $props) {
+      $state = "대기"; if ($p.applied) { $state = "반영됨($($p.applied_in))" }
+      Say "  전환 제안 #$($p.proposal_id) $($p.rule_id): $($p.detail.from_relay) → $($p.detail.to_relay)(운영 주체 $($p.detail.to_operator)) $state"
+    }
+    return 0
+  }
+  # switch: 경로 관제의 전환 제안(대기) → control 초안(관리자 A) → 승인(관리자 B) → PC 확인·서명 → gw
+  if (-not (Need-LabOnly "relay switch")) { return 3 }
+  $t = Get-Tokens "admin-author,admin" 600
+  $ta = $t.'admin-author'; $tb = $t.admin
+  $t = $null
+  $acts = Invoke-Api "GET" "/admin/pathmon/actions" $tb
+  if ($acts.status -ne 200) { Bad "control 에서 경로 관제 제안을 읽지 못했다: $($acts.status)"; return 3 }
+  $props = @($acts.data.proposals | Where-Object { $_.kind -eq "switch_relay" -and -not $_.applied -and $_.detail.to_relay -eq $rid })
+  if ($props.Count -eq 0) { Bad "$rid 로 바꾸자는 PC05 전환 제안이 없다(주 릴레이 이상이 먼저 관제에 잡혀야 한다. relay status)"; return 3 }
+  $propId = [int](@($props | Sort-Object { [int]$_.proposal_id })[-1].proposal_id)
+  Step "PC05 전환 제안 #$propId → 정책 초안(관리자 A)"
+  $r = Invoke-Api "POST" "/admin/policy/drafts" $ta @{ from_proposal = $propId; reason = "PC05 릴레이 전환(n2sf.ps1 relay switch)" }
+  $ta = $null
+  if ($r.status -ne 201) { Bad "control 이 전환 초안을 받지 않았다: $($r.status) $($r.text)"; return 3 }
+  $id = "$($r.data.draft.draft_id)"
+  Say "  정책 초안 ${id}: $($r.data.draft.policy_version)"
+  $r = Invoke-Api "POST" "/admin/policy/drafts/$id/approve" $tb
+  $tb = $null
+  if ($r.status -ne 200) { Bad "정책 초안 $id 승인 실패: $($r.status) $($r.text)"; return 3 }
+  Say "  정책 초안 ${id}: 관리자 A 작성 → 관리자 B 승인(작성자와 다른 계정)"
+  $rc = Send-ApprovedPolicy $id "self_approved_test"
+  if ($rc -ne 0) { return $rc }
+  Ok "주 릴레이 $rid 판을 서명해 gw 로 보냈다(다음 요청부터 $rid 경유)"
+  return 0
+}
+
+function Cmd-PolicyDraft {
+  # 관리자 A 로 초안만(승인 대기). 관리자 B 가 관리 대시보드(정책 → 초안)에서 차이를 보고 승인한 뒤 policy-sign 으로 서명·배포한다
+  Need-Docker
+  Step "정책 초안 만들기(관리자 A): 기본 판 + $(@($Rest) -join ',')"
+  $id = Submit-PolicyDraft @($Rest)
+  if (-not $id) { return 3 }
+  Ok "정책 초안 $id 을 만들었다(승인 대기). 관리자 B 가 대시보드에서 승인한 뒤: policy-sign $id"
+  return 0
+}
+
+function Cmd-PolicySign {
+  # 대시보드(관리 화면 정책)에서 관리자 A 가 만들고 관리자 B 가 승인한 초안을 PC 에서 확인·서명해 gw 로 보낸다
+  if ($Rest.Count -lt 1) { Die "사용: policy-sign <초안 번호, 예: D0003>" 2 }
+  Need-Docker
+  Step "정책 초안 $($Rest[0]) 확인·서명(PC) → gw"
+  $rc = Send-ApprovedPolicy $Rest[0]
+  if ($rc -ne 0) { return $rc }
+  Ok "정책 초안 $($Rest[0]) 을 서명해 gw 로 보냈다(control 정책 화면에서 '배포됨' 확인)"
+  return 0
+}
+
 function Cmd-Resume {
   Need-Docker
+  if (-not (Need-LabOnly "resume")) { return 3 }
   $dest = "ext-ai"; if ($Rest.Count -gt 0) { $dest = $Rest[0] }
   $t = Get-Tokens "admin-author,admin" 900
   $ta = $t.'admin-author'; $tb = $t.admin
@@ -987,9 +1329,11 @@ function Cmd-Wait {
 
 function Cmd-Reset {
   Need-Docker
-  Step "공격 끄기"
+  if (-not (Need-LabOnly "reset")) { return 3 }  # 기본 정책 되돌리기가 시험용 자동 2인 승인이라 아무것도 바꾸기 전에 멈춘다(W4 A-H2)
+  Step "공격 끄기(릴레이 A·B, node)"
   Set-Mode "relay" "normal" | Out-Null; Set-Mode "node" "normal" | Out-Null
-  Step "경로 ② 끄기(기본 정책)"
+  Invoke-Vm "relay" "$VmSh ctl relay_b mode normal" -Quiet | Out-Null
+  Step "경로 ② 끄기, 기본 정책(주 릴레이 relay-a)"
   Invoke-Vm "node" "$VmSh ctl node uncertified off" | Out-Null
   Send-Policy @() | Out-Null
   Step "정지 상태 확인"
@@ -1117,6 +1461,7 @@ function Cmd-Model {
   }
   if ($what -eq "gemma3") { Say "Gemma 3 가중치 묶음은 팀 밖으로 넘기지 않는다." }
   Need-Docker; Need-PcState
+  if (-not (Need-LabOnly "model $what")) { return 3 }  # mock 은 node 를 먼저 바꾸므로 바꾸기 전에 멈춘다(W4 A-H2)
   $rc = Invoke-Vm "node" "$VmSh model $what --check"
   if ($rc -ne 0) { Die "node 모델을 $what 로 바꿀 수 없다(위 안내)" 3 }
   $label = @{ "gpt2" = "GPT-2 124M"; "gemma3" = "Gemma 3 270M-it"; "mock" = "모의 모델" }[$what]
@@ -1148,8 +1493,10 @@ function Cmd-Model {
 
 function Cmd-Open {
   # 시연 화면을 기본 브라우저의 새 탭으로 연다(주소는 설정의 control_url·ui_port 에서. 실제 VM 과 리허설 모의가 같은 명령)
-  $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "risk" = "$ControlUrl/ui/pathctl/#/risk";
-                       "admin" = "$ControlUrl/ui/admin/#/verdicts" }
+  $pages = [ordered]@{ "term" = "http://127.0.0.1:$UiPort/"; "live" = "$ControlUrl/ui/pathctl/#/live"; "flow" = "$ControlUrl/ui/pathctl/#/flow";
+                       "risk" = "$ControlUrl/ui/pathctl/#/risk"; "conditions" = "$ControlUrl/ui/pathctl/#/conditions";
+                       "admin" = "$ControlUrl/ui/admin/#/verdicts"; "policy" = "$ControlUrl/ui/admin/#/policy";
+                       "terminals" = "$ControlUrl/ui/admin/#/terminals"; "dp-audit" = "$ControlUrl/ui/admin/#/dp-audit" }
   if ($Rest.Count -lt 1 -or -not $pages.Contains($Rest[0].ToLower())) { Die "사용: open <$(@($pages.Keys) -join '|')>" 2 }
   $u = $pages[$Rest[0].ToLower()]
   if ($NoBrowser) { Say "주소: $u"; return 0 }
@@ -1160,16 +1507,272 @@ function Cmd-Open {
 
 function Cmd-Clip {
   # token 이 쓴 관리자 토큰 파일을 클립보드에 넣는다(값은 화면·기록에 찍지 않는다). 브라우저 창마다 하나씩 붙여 넣고 끝나면 clear
-  if ($Rest.Count -lt 1 -or @("a", "b", "clear") -notcontains $Rest[0].ToLower()) { Die "사용: clip <A|B|clear>" 2 }
+  if ($Rest.Count -lt 1 -or @("a", "b", "user", "experimenter", "clear") -notcontains $Rest[0].ToLower()) { Die "사용: clip <A|B|user|experimenter|clear>" 2 }
   $x = $Rest[0].ToUpper()
   Add-Type -AssemblyName System.Windows.Forms
   if ($x -eq "CLEAR") { [System.Windows.Forms.Clipboard]::Clear(); Ok "클립보드를 비웠다"; return 0 }
+  if ($x -eq "USER" -or $x -eq "EXPERIMENTER") {
+    # 업무 단말 화면 로그인 비밀번호(build 가 pc-state\login\terminal.env 에 둔다). term VM 에는 원문이 없다
+    $f = Join-Path $PcState "login\terminal.env"
+    if (-not (Test-Path -LiteralPath $f)) { Die "단말 화면 계정 파일이 없다: $f (build 를 다시 한다)" 3 }
+    $account = "lab-user"; $envName = "N2SF_KC_PW_LAB_USER"
+    if ($x -eq "EXPERIMENTER") { $account = "lab-experimenter"; $envName = "N2SF_KC_PW_LAB_EXPERIMENTER" }
+    $line = Get-Content -LiteralPath $f -Encoding UTF8 | Where-Object { $_.StartsWith($envName + "=") } | Select-Object -First 1
+    if (-not $line) { Die "단말 화면 계정 $account 의 비밀번호가 없다: $f" 3 }
+    [System.Windows.Forms.Clipboard]::SetText($line.Substring($envName.Length + 1))
+    Ok "업무 단말 화면 계정 $account 비밀번호를 클립보드에 넣었다(값은 찍지 않는다)"
+    Say "  단말 화면 로그인 칸: 계정 $account 를 고르고 비밀번호 칸에 Ctrl+V → [로그인]. 로그인했으면: clip clear"
+    return 0
+  }
   $f = Join-Path $PcState "tokens\admin-$($x.ToLower()).txt"
   if (-not (Test-Path -LiteralPath $f)) { Die "관리자 토큰 파일이 없다: $f (token 을 먼저 한다)" 3 }
   [System.Windows.Forms.Clipboard]::SetText((Get-Content -LiteralPath $f -Raw).Trim())
   $role = "재개 요청을 쓰는 사람"; if ($x -eq "B") { $role = "승인하는 사람(A 와 다른 계정)" }
   Ok "관리자 $x 토큰($role)을 클립보드에 넣었다(값은 찍지 않는다)"
   Say "  관리자 $x 창의 '액세스 토큰(Bearer)' 칸을 누르고 Ctrl+V → [들어가기]. 다 넣었으면: clip clear"
+  return 0
+}
+
+# ---------------------------------------------------------------- 사후 표본 감사 옮기기(FR-DPA-04, IF-DP-08)
+# 발표 PC 의 %USERPROFILE%\dp-xfer(설정 dp_xfer) 아래 두 폴더를 팀 PC 와 매체(USB 등)로 주고받는다.
+#   to-teampc\    pull 이 gw outbox 에서 가져온 <표본>.bundle.age + .sha256(age 암호문), ring 이 둔 dp_export.json(공개키)
+#   from-teampc\  팀 PC 가 만든 <표본>.result.json + xfer-manifest.sha256, 등록 때 xfer.pub·dp_result_ring.json·dp_registry-*.json
+# 묶음은 팀 PC 의 전달 키로만 풀린다. 결과에는 원문이 없다(코드·해시·시간). 비밀 열쇠는 오가지 않는다.
+function Xfer-Dir([string]$name) {
+  $d = Join-Path $Xfer $name
+  if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+  return $d
+}
+function Get-Sha256([string]$file) { return (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower() }
+function Read-SumLines([string]$file) {
+  # sha256sum 형식(<해시>  <이름>, 이름 앞 * 허용) → 이름 → 해시
+  $map = [ordered]@{}
+  foreach ($line in (Get-Content -LiteralPath $file -Encoding ASCII)) {
+    $parts = ($line.Trim() -split '\s+', 2)
+    if ($parts.Count -eq 2 -and $parts[0] -match '^[0-9a-fA-F]{64}$') { $map[$parts[1].TrimStart("*")] = $parts[0].ToLower() }
+  }
+  return $map
+}
+function Test-PublicOnly([string]$file) {
+  # 팀 PC 에서 온 등록 자료에 비밀 열쇠가 섞였는지(age 비밀키, 서명 열쇠 레코드의 private)
+  $t = Get-Content -LiteralPath $file -Raw -Encoding UTF8
+  return -not ($t -match 'AGE-SECRET-KEY' -or $t -match '"private"\s*:')
+}
+function Audit-Kit {
+  # 팀 PC 꾸러미(deploy/teampc 스크립트 + 저장소 모듈 사본 + SHA256SUMS)를 만들어 dp-xfer\to-teampc\kit 에 둔다. DeepProve·열쇠·모의 증명기는 넣지 않는다
+  Need-Docker
+  $tmp = Join-Path $RunDir "teampc-kit"
+  if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $rc = Invoke-Tool @("lab.tools.teampc_kit", "build", "--out", (To-Posix $tmp))
+  if ($rc -ne 0) { Die "꾸러미를 만들지 못했다" 3 }
+  $rc = Invoke-Tool @("lab.tools.teampc_kit", "check", (To-Posix $tmp))
+  if ($rc -ne 0) { Die "꾸러미 확인 실패" 3 }
+  $dst = Join-Path (Xfer-Dir "to-teampc") "kit"
+  if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }
+  Copy-Item -LiteralPath $tmp -Destination $dst -Recurse -Force
+  Remove-Item -LiteralPath $tmp -Recurse -Force
+  Ok "팀 PC 꾸러미: $dst (SHA256SUMS 포함)"
+  Say "  다음: kit 폴더를 USB 로 팀 PC 의 dp-xfer\to-teampc 에 옮기고, 팀 PC WSL 에서 sha256sum -c SHA256SUMS 뒤 bash dp_install.sh"
+  return 0
+}
+function Audit-Ring {
+  $src = Join-Path $PcState "admin\rings\dp_export.json"
+  if (-not (Test-Path -LiteralPath $src)) { Die "묶음 서명 공개키 파일이 없다: $src (build 를 먼저 한다)" 3 }
+  if (-not (Test-PublicOnly $src)) { Die "공개키 파일이 아니다: $src" 3 }
+  $dst = Join-Path (Xfer-Dir "to-teampc") "dp_export.json"
+  Copy-Item -LiteralPath $src -Destination $dst -Force
+  Ok "묶음 서명 공개키(AUDIT-EXPORT-01, 공개키만)를 두었다: $dst"
+  Say "  다음: 이 파일을 USB 로 팀 PC 의 dp-xfer\to-teampc 에 옮기고, 팀 PC 에서 bash dp_keys.sh import-ring <그 파일>"
+  return 0
+}
+function Audit-Register {
+  $from = Xfer-Dir "from-teampc"
+  $files = @()
+  foreach ($n in @("dp_result_ring.json", "xfer.pub")) {
+    $f = Join-Path $from $n
+    if (-not (Test-Path -LiteralPath $f)) { Die "팀 PC 공개 자료가 없다: $f (팀 PC 에서 dp_keys.sh export 뒤 USB 로 옮긴다)" 3 }
+    $files += $f
+  }
+  $regs = @(Get-ChildItem -LiteralPath $from -Filter "dp_registry-*.json" | ForEach-Object { $_.FullName })
+  if ($regs.Count -eq 0) { Warn "등록부 항목(dp_registry-<모델>.json)이 없다: 팀 PC 의 dp_register.sh 를 먼저 하면 표본을 고르기 시작한다" }
+  foreach ($f in ($files + $regs)) { if (-not (Test-PublicOnly $f)) { Die "비밀 열쇠로 보이는 내용이 있다: $f (공개 자료만 옮긴다)" 3 } }
+  # 등록부(tokenizer hf)의 토크나이저도 함께 보낸다(공개 파일, 고정 해시가 같은 것만). gw core 가 잘린 긴 입력(GPT-2 256 토큰 초과)을
+  # 다시 만들어 표본으로 고를 수 있게 한다. build 가 받은 가중치 폴더(lab\models\hf)에서 찾는다
+  $toks = @()
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $found = @(Get-ChildItem -LiteralPath (Join-Path $Root "lab\models\hf") -Filter "tokenizer.json" -Recurse -ErrorAction SilentlyContinue |
+    ForEach-Object { [pscustomobject]@{ Path = $_.FullName; Sha = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLower() } })
+  foreach ($e in (Get-ChildItem -LiteralPath (Join-Path $Root "config\audit\dp_registry") -Filter "*.json")) {
+    $d = Get-Content -LiteralPath $e.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($d.tokenizer -ne "hf" -or -not $d.tokenizer_sha256) { continue }
+    $hit = @($found | Where-Object { $_.Sha -eq $d.tokenizer_sha256 }) | Select-Object -First 1
+    if ($null -eq $hit) { Say "  ($($d.dp_reg_id) 토크나이저가 이 PC 에 없다: 그 모델의 잘린 긴 입력은 표본에서 빠진다. build 가 가중치와 함께 받는다)"; continue }
+    $dst = Join-Path $RunDir ("tokenizer-" + $d.dp_reg_id + ".json")
+    Copy-Item -LiteralPath $hit.Path -Destination $dst -Force
+    $toks += $dst
+  }
+  Step "팀 PC 등록(결과 서명 공개키, 전달 공개키, 등록부 항목 $($regs.Count)개, 토크나이저 $($toks.Count)개) → gw core"
+  $rc = Invoke-Vm "gw" "mkdir -p n2sf-lab/run/dp-xfer/register && chmod 700 n2sf-lab/run/dp-xfer n2sf-lab/run/dp-xfer/register && rm -f n2sf-lab/run/dp-xfer/register/*" -Quiet
+  if ($rc -ne 0) { Die "gw 에 등록 폴더를 만들지 못했다(종료 코드 $rc)" 1 }
+  $rc = Copy-ToVm "gw" ($files + $regs + $toks) "n2sf-lab/run/dp-xfer/register/"
+  foreach ($t in $toks) { Remove-Item -LiteralPath $t -Force -ErrorAction SilentlyContinue }
+  if ($rc -ne 0) { Die "gw 로 복사하지 못했다(종료 코드 $rc)" 1 }
+  $rc = Invoke-VmTty "gw" "$VmSh audit-register"
+  if ($rc -ne 0) { Bad "gw 등록 실패(종료 코드 $rc)"; return 1 }
+  Ok "팀 PC 를 gw 에 등록했다(core 다시 띄움). 이제 고른 표본을 팀 PC 앞으로 암호화해 outbox 에 쓴다"
+  return 0
+}
+function Audit-Pull {
+  Step "gw outbox → $(Join-Path $Xfer 'to-teampc')"
+  $rc = Invoke-Vm "gw" "$VmSh audit-out"
+  if ($rc -ne 0) { Die "gw outbox 를 꺼내지 못했다(종료 코드 $rc)" 1 }
+  $stage = Join-Path $RunDir "dp-pull"
+  if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
+  New-Item -ItemType Directory -Path $stage -Force | Out-Null
+  $a = @("-q", "-r", "-i", $Key, "-P", (Vm-Port "gw"), "-o", "IdentitiesOnly=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=accept-new",
+         "-o", "UserKnownHostsFile=$KnownHosts", "-o", "LogLevel=ERROR")
+  if (-not $Interactive) { $a += @("-o", "BatchMode=yes") }
+  $a += @("$User@${SshHost}:n2sf-lab/run/dp-xfer/out", $stage)
+  & $Scp @a 2>&1 | ForEach-Object { Write-Host "  $_" }
+  if ($LASTEXITCODE -ne 0) { Die "gw 에서 묶음을 가져오지 못했다" 1 }
+  $dst = Xfer-Dir "to-teampc"
+  $ledger = Join-Path $Xfer "pulled.txt"
+  $seen = @(); if (Test-Path -LiteralPath $ledger) { $seen = @(Get-Content -LiteralPath $ledger -Encoding ASCII) }
+  $new = 0; $old = 0; $bad = 0
+  foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $stage "out") -Filter "smp-*.bundle.age" -ErrorAction SilentlyContinue)) {
+    $sid = $f.Name.Split(".")[0]
+    $sum = $f.FullName + ".sha256"
+    if (-not (Test-Path -LiteralPath $sum) -or (Read-SumLines $sum)[$f.Name] -ne (Get-Sha256 $f.FullName)) { Bad "해시 불일치: $($f.Name)"; $bad++; continue }
+    if (($seen -contains $sid) -and -not $Force) { $old++; continue }
+    Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $dst $f.Name) -Force
+    Copy-Item -LiteralPath $sum -Destination (Join-Path $dst ($f.Name + ".sha256")) -Force
+    if (-not ($seen -contains $sid)) { Add-Content -LiteralPath $ledger -Value $sid -Encoding ASCII }
+    $new++
+  }
+  Remove-Item -LiteralPath $stage -Recurse -Force
+  Ok "새 묶음 ${new}개를 두었다: $dst (이미 가져간 것 ${old}개는 건너뜀, 다시 가져오기: audit pull -Force)"
+  if ($new -gt 0) { Say "  다음: to-teampc 폴더의 파일을 USB 로 팀 PC 의 dp-xfer\to-teampc 로 옮기고, 팀 PC 에서 bash dp_round.sh" }
+  if ($bad -gt 0) { return 1 }
+  return 0
+}
+function Audit-Push {
+  $from = Xfer-Dir "from-teampc"
+  $man = Join-Path $from "xfer-manifest.sha256"
+  if (-not (Test-Path -LiteralPath $man)) { Die "해시 목록이 없다: $man (팀 PC 의 dp-xfer\from-teampc 를 통째로 USB 로 옮긴다)" 3 }
+  $sums = Read-SumLines $man
+  $files = @($man); $n = 0
+  foreach ($name in $sums.Keys) {
+    if ($name -notmatch '^smp-\d{8}-\d{4}\.result\.json$') { Die "해시 목록에 결과가 아닌 이름이 있다: $name" 3 }
+    $f = Join-Path $from $name
+    if (-not (Test-Path -LiteralPath $f)) { Die "목록의 결과 파일이 없다: $f" 3 }
+    if ((Get-Sha256 $f) -ne $sums[$name]) { Die "결과 파일 해시가 목록과 다르다: $name (매체 복사를 다시 한다)" 3 }
+    if (-not (Test-PublicOnly $f)) { Die "결과 파일에 비밀 열쇠로 보이는 내용이 있다: $name" 3 }
+    $files += $f; $n++
+  }
+  foreach ($extra in @(Get-ChildItem -LiteralPath $from -Filter "smp-*.result.json" | Where-Object { -not $sums.Contains($_.Name) })) {
+    Warn "해시 목록에 없는 결과는 보내지 않는다: $($extra.Name)"
+  }
+  if ($n -eq 0) { Die "보낼 결과가 없다(해시 목록이 비어 있다)" 3 }
+  Step "결과 ${n}개 → gw inbox"
+  $rc = Invoke-Vm "gw" "rm -rf n2sf-lab/run/dp-xfer/in && mkdir -p n2sf-lab/run/dp-xfer/in && chmod 700 n2sf-lab/run/dp-xfer n2sf-lab/run/dp-xfer/in" -Quiet
+  if ($rc -ne 0) { Die "gw 에 받는 폴더를 만들지 못했다(종료 코드 $rc)" 1 }
+  $rc = Copy-ToVm "gw" $files "n2sf-lab/run/dp-xfer/in/"
+  if ($rc -ne 0) { Die "gw 로 복사하지 못했다(종료 코드 $rc)" 1 }
+  $rc = Invoke-Vm "gw" "$VmSh audit-in"
+  if ($rc -ne 0) { Bad "gw inbox 에 넣지 못했다(종료 코드 $rc)"; return 1 }
+  $sent = Join-Path $from ("sent\" + (Get-Date -Format "yyyyMMdd-HHmmss"))
+  New-Item -ItemType Directory -Path $sent -Force | Out-Null
+  foreach ($f in $files) { Move-Item -LiteralPath $f -Destination $sent -Force }
+  Ok "결과 ${n}개를 gw inbox 에 넣었다. core 가 30초 안에 서명·해시를 확인해 판정 기록에 붙인다(확인: audit status, 감사 화면)"
+  Say "  보낸 파일은 옮겨 두었다: $sent"
+  return 0
+}
+function Cmd-Audit {
+  $sub = ""; if ($Rest.Count -ge 1) { $sub = $Rest[0].ToLower() }
+  if ($sub -eq "kit") { return (Audit-Kit) }
+  if ($sub -eq "ring") { return (Audit-Ring) }
+  if ($sub -eq "register") { return (Audit-Register) }
+  if ($sub -eq "pull") { return (Audit-Pull) }
+  if ($sub -eq "push") { return (Audit-Push) }
+  if ($sub -eq "status") {
+    Step "gw 감사 묶음·결과 건수"
+    $rc = Invoke-Vm "gw" "$VmSh audit-status"
+    $local = @(Get-ChildItem -LiteralPath (Xfer-Dir "to-teampc") -Filter "smp-*.bundle.age" -ErrorAction SilentlyContinue).Count
+    $back = @(Get-ChildItem -LiteralPath (Xfer-Dir "from-teampc") -Filter "smp-*.result.json" -ErrorAction SilentlyContinue).Count
+    Say "  이 PC: to-teampc 묶음 ${local}개(팀 PC 로 옮길 것), from-teampc 결과 ${back}개(push 할 것)"
+    return $rc
+  }
+  if ($sub -eq "force") {
+    $v = ""; if ($Rest.Count -ge 2) { $v = $Rest[1].ToLower() }
+    if (@("on", "off") -notcontains $v) { Die "사용: audit force <on|off>" 2 }
+    if ($v -eq "on") { Warn "표본 강제 모드: 하루 상한 안에서 모든 대상 요청을 고른다. 기준선 수집 뒤 audit force off" }
+    return (Invoke-Vm "gw" "$VmSh audit-force $v")
+  }
+  Die "사용: audit <kit|ring|register|pull|push|status|force on|off> [-Force]" 2
+}
+
+# ---------------------------------------------------------------- 영역별 열쇠·메모리·스냅숏(NFR-SEC-11, NFR-ENV-08, NFR-ENV-10)
+function Cmd-ZoneCheck {
+  Need-Docker
+  Step "VM 묶음의 영역별 열쇠 배치(dist\vm-bundles, 값은 보지 않는다)"
+  $rc = Invoke-Tool @("lab.tools.vm_bundle", "check", "--dist", (To-Posix $Dist))
+  if ($rc -ne 0) { Bad "VM 묶음 검사 실패(위 '위반' 줄)" } else { Ok "VM 묶음: 각 VM 은 자기 열쇠만" }
+  if (-not ($Rest -contains "live")) { Say "  켜진 VM 의 상태 폴더까지 보려면: zone-check live"; if ($rc -ne 0) { return 1 }; return 0 }
+  Step "켜진 VM 의 상태 폴더 파일 이름(값은 읽지 않는다) ↔ 영역별 열쇠 배치"
+  $dir = Join-Path $RunDir "zone-check"
+  if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  foreach ($vm in $VmOrder) {
+    $lines = Get-VmOutput $vm "$VmSh keys"
+    if ($script:LastRc -ne 0) { Bad "$vm 상태 폴더 목록을 읽지 못했다"; continue }
+    $role = [string]$Cfg.vms.$vm.role
+    [IO.File]::WriteAllLines((Join-Path $dir "$role.txt"), [string[]]$lines, $Utf8)
+  }
+  $live = Invoke-Tool @("lab.tools.vm_bundle", "zones", "--listing", (To-Posix $dir))
+  if ($live -ne 0) { Bad "배포된 VM 열쇠 배치 위반(위 줄)" } else { Ok "배포된 VM: 각 VM 은 자기 열쇠만, 관리 PC 전용·DeepProve 산출물 없음" }
+  if ($script:Problems -gt 0) { return 1 }
+  return 0
+}
+function Cmd-Memory {
+  Step "VM 별 메모리 실측(NFR-ENV-08). 시작값은 vm-prepare, 조정은 설정 vbox.memory_mb"
+  $rows = @("| VM | 시작값(MB) | 측정 | 컨테이너 |", "|---|---|---|---|")
+  foreach ($vm in $VmOrder) {
+    $out = Get-VmOutput $vm "$VmSh mem"
+    if ($script:LastRc -ne 0) { Bad "$vm 메모리를 읽지 못했다"; continue }
+    Say "  $vm (시작값 $(Vm-MemoryNeed $vm)MB)"
+    $out | ForEach-Object { Say "    $_" }
+    $vmLine = ($out | Where-Object { $_ -match 'VM 메모리' } | Select-Object -First 1)
+    $ctr = (($out | Where-Object { $_ -notmatch 'VM 메모리' } | ForEach-Object { $_.Trim() }) -join "; ")
+    $rows += "| $vm | $(Vm-MemoryNeed $vm) | $(([string]$vmLine).Trim()) | $ctr |"
+  }
+  if (-not (Test-Path -LiteralPath $RunDir)) { New-Item -ItemType Directory -Path $RunDir -Force | Out-Null }
+  $file = Join-Path $RunDir ("memory-" + (Get-Date -Format "yyyyMMdd-HHmmss") + ".md")
+  [IO.File]::WriteAllLines($file, [string[]](@("# VM 메모리 실측 $(Get-Date -Format s)", "") + $rows), $Utf8)
+  Ok "기록: $file (부하를 준 뒤 다시 재고, 사용 가능 메모리가 시작값의 20% 아래면 설정 vbox.memory_mb 를 올린다)"
+  if ($script:Problems -gt 0) { return 1 }
+  return 0
+}
+function Cmd-Snapshot {
+  if ($Kind -ne "virtualbox") { Say "snapshot 은 실제 VirtualBox VM 에서만 한다(모의는 건너뜀)"; return 0 }
+  $vbm = Get-Opt $Cfg.vbox "manage" "C:\Program Files\Oracle\VirtualBox\VBoxManage.exe"
+  if (-not (Test-Path -LiteralPath $vbm)) { Die "VBoxManage 가 없다: $vbm" 3 }
+  $sub = ""; if ($Rest.Count -ge 1) { $sub = $Rest[0].ToLower() }
+  $name = "n2sf-" + (Get-Date -Format "yyyyMMdd-HHmm"); if ($Rest.Count -ge 2) { $name = $Rest[1] }
+  if ($name -notmatch '^[A-Za-z0-9._-]{1,60}$') { Die "스냅숏 이름은 영문·숫자·. _ - 만(60자 이내): $name" 2 }
+  foreach ($vm in $VmOrder) {
+    $v = $Cfg.vms.$vm.vbox
+    if ($sub -eq "take") { & $vbm snapshot $v take $name --live 2>&1 | Out-Null; if ($LASTEXITCODE -eq 0) { Ok "$v 스냅숏 $name" } else { Bad "$v 스냅숏 실패" } }
+    elseif ($sub -eq "list") { Say "  $v"; & $vbm snapshot $v list --machinereadable 2>$null | Where-Object { $_ -match '^SnapshotName' } | ForEach-Object { Say "    $_" } }
+    elseif ($sub -eq "restore") {
+      if ($Rest.Count -lt 2) { Die "사용: snapshot restore <이름> (VM 을 모두 끈 뒤)" 2 }
+      & $vbm snapshot $v restore $name 2>&1 | Out-Null
+      if ($LASTEXITCODE -eq 0) { Ok "$v ← $name" } else { Bad "$v 되돌리기 실패(VM 이 켜져 있으면 down 뒤 VirtualBox 에서 끄고 다시)" }
+    }
+    else { Die "사용: snapshot <take|list|restore> [이름]" 2 }
+  }
+  if ($sub -eq "take") { Say "  되돌리기: down 뒤 VM 을 끄고 snapshot restore $name, 다시 vm-prepare 로 켠다" }
+  if ($script:Problems -gt 0) { return 1 }
   return 0
 }
 
@@ -1196,6 +1799,12 @@ try {
     "send" { $code = Cmd-Send }
     "observe" { $code = Cmd-Observe }
     "path2" { $code = Cmd-Path2 }
+    "relay" { $code = Cmd-Relay }
+    "policy-draft" { $code = Cmd-PolicyDraft }
+    "policy-sign" { $code = Cmd-PolicySign }
+    "terminal" { $code = Cmd-Terminal }
+    "terminal-draft" { $code = Cmd-TerminalDraft }
+    "terminal-sign" { $code = Cmd-TerminalSign }
     "resume" { $code = Cmd-Resume }
     "wait" { $code = Cmd-Wait }
     "reset" { $code = Cmd-Reset }
@@ -1203,6 +1812,10 @@ try {
     "clip" { $code = Cmd-Clip }
     "open" { $code = Cmd-Open }
     "hf-token" { $code = Cmd-HfToken }
+    "audit" { $code = Cmd-Audit }
+    "zone-check" { $code = Cmd-ZoneCheck }
+    "memory" { $code = Cmd-Memory }
+    "snapshot" { $code = Cmd-Snapshot }
     default { Write-Host "모르는 명령: $Command"; Cmd-Help | Out-Null; $code = 2 }
   }
 } finally {

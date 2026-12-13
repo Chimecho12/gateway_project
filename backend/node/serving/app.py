@@ -43,15 +43,18 @@ def create_app(engine: Engine) -> FastAPI:
         except (ValueError, TypeError, AttributeError):
             return JSONResponse({"error": {"code": "bad_request"}}, status_code=400)
         try:
-            text = engine.generate(messages, n)
+            text, meta = engine.generate_meta(messages, n)
         except ValueError:  # 대화 형식 모델(Gemma 3)은 사용자 글이 없는 메시지를 받지 않는다
             return JSONResponse({"error": {"code": "bad_request"}}, status_code=400)
         digest = hashlib.sha256(json.dumps([messages, text], ensure_ascii=False).encode("utf-8")).hexdigest()[:24]
-        return {
+        out = {
             "id": f"chatcmpl-{digest}",
             "object": "chat.completion",
             "model": engine.model_id,
-            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": "length"}],
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": text}, "finish_reason": meta.finish_reason if meta else "length"}],
         }
+        if meta is not None:  # 같은 노드 안 루프백 전용. 노드 앞단(runtime)이 처리 증거 서명 전에 응답 최상위 n2sf_gen 으로 옮긴다
+            out["n2sf_gen"] = meta.to_dict()
+        return out
 
     return app

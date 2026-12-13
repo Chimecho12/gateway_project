@@ -3,7 +3,7 @@
 "공공기관이 생성형 AI를 안전하게 쓰는 환경(N2SF 모델 2)"의 축소판을 PC 한 대, 단일 VM, 또는 VM 네 대(gw, term, relay, node)에 띄우고 다음을 실험하는 묶음이다.
 
 - 등급(C/S/O) 통제: 게이트웨이 core 의 고정 단계와 내용 판정 서비스(dlp-svc), 판정 기록과 판정 코드 사전
-- 기관 밖 구간의 경로: OHTTP(RFC 9458) 캡슐과 릴레이(②③), 별도 실험 정책의 평문 비교(①)
+- 기관 밖 구간의 경로: OHTTP(RFC 9458) 캡슐과 릴레이 A·B(②③, 주·예비 전환은 2인 승인·서명), 별도 실험 정책의 평문 비교(①)
 - 처리 검증: 내부 확인서와 노드 처리 증거 대조(경로 ③), 반입 공격(R01~R04)과 자동 정지·승인 재개
 - 관리·관제 화면: 관리 대시보드(판정 기록, 정책)와 경로 관제 대시보드(흐름도, 요청 추적, OHTTP 상태, 위험·통제, 시험 관측)
 
@@ -16,7 +16,8 @@ n2sf-lab/
   commands.txt            가이드의 모든 명령어(Phase 순)
   docker-compose.yml      영역 4개 + 관리망과 컨테이너 9개(dlp, pathmon, control 포함), 선택 keycloak(--profile iam)
   Dockerfile              공통 이미지(서비스), Dockerfile.node 노드 VM 이미지(공개 소형 언어 모델 서빙, 선택)
-  requirements*.txt       기본 의존성(고정 판), dlp-svc 선택 엔진(Presidio), 노드 서빙 선택 엔진(transformers·torch)
+  requirements*.txt       기본 의존성(고정 판), dlp-svc 선택 엔진(Presidio), 노드 서빙 선택 엔진(transformers·torch),
+                          관리 화면 브라우저 시험 전용(Playwright, requirements-browser.txt)
   backend/                핵심 로직(서비스와 무관하게 재사용 가능). 폴더마다 README(실행·설정·계약)
     common/               등급, 정규화·해시, 서명, 기관 HMAC 참조값, 데이터 계약(JSON Schema), 판정 코드 사전,
                           정책 묶음, 텔레메트리 이벤트, OIDC 검증, 시험 관측 기록, 화면 정적 파일 제공(webui)
@@ -29,13 +30,14 @@ n2sf-lab/
     ohttp/                OHTTP 캡슐, Binary HTTP(RFC 9292)
   frontend/               화면(React + TypeScript + Vite, npm 프로젝트 하나)
     shared/               디자인 토큰, 등급 표지, 판정 코드 배지, 흐름도·표 부품, 실험 정책·시험 관측 배너, 생성 타입
-    admin/                관리 대시보드(관리망 전용): 판정 기록, 정책 승인 목록. 단말·사용자·증적 내보내기는 12/7 뒤
+    admin/                관리 대시보드(관리망 전용): 판정 기록, 정책 초안·승인, 증적 내보내기, 조작 기록, 단말 상태 목록. 사용자·역할은 12/7 뒤
     pathctl/              경로 관제 대시보드: 흐름도, 요청 추적, OHTTP 상태, 위험·통제, 시험 관측
   config/                 dlp-svc 범위표, 정책 묶음 원본, Keycloak realm
   lab/                    실습 환경
-    services/             영역별 서비스 진입점(core 8080, egress 8081, relay 8082, node 8083, node_int 8084,
-                          dlp 8085, pathmon 8086, control 8087). README 에 포트·영역·relay 계약
+    services/             영역별 서비스 진입점(core 8080·단말 mTLS 8088, egress 8081, relay A 8082·B 8091, node 8083, node_int 8084,
+                          dlp 8085, pathmon 8086, control 8087, 업무망 에이전트 수신 8089). README 에 포트·영역·relay 계약
     terminal/             업무 단말 도구(시나리오 실행, 직접 질문, 기록 보기, 반입 공격·경로 관제 시나리오)
+    agent/                모의 단말 에이전트(UEM 모사, osquery 결과 형식): 단말 인증서로 업무망 에이전트 수신에 상태 보고(10초 주기)
     tools/                프로비저닝, 시험 발급자(issuer)·호스트 토큰 발급(token), 실험자 콘솔(ctl), 실험 정책 판 적용(policy), 시험 관측 수집기
     models/, datasets/    모의 모델 가중치 역할 파일, 합성 시험 자료와 등급 등록부
   testkit/                자동 시험(pytest), 시험용 클라이언트, 지연 측정, observation/(O01·O01+·FR-TST-05 축소판)
@@ -90,7 +92,7 @@ VM 환경의 화면 주소, 시연 순서, 관리자 토큰 두 개로 승인하
 
 OHTTP의 비연결·비귀속에는 조건 C1~C4(부록 9)가 필요하다.
 
-- 조건 C1~C4 아래에서, 경로 ③ 의 외부 노드는 외부용 확인서 v2 만 받는다(FR-CRT-03~09). 이 확인서는 승인된 기관들이 함께 쓰는 공용 경계 키로 서명한다.
+- 조건 C1~C4 아래에서, 경로 ③ 의 외부 노드는 외부용 확인서(분석서 4.6.2 계약 xcert_version "1", dest_id 는 노드 공용 식별자 node-01)만 받는다(FR-CRT-03~09). 이 확인서는 승인된 기관들이 함께 쓰는 공용 경계 키로 서명한다.
 - 기관 키 ID·세션 연쇄·판 값·참조값은 내부 확인서에 두고, `cert_commitment` 로만 가리킨다. c_salt 는 기관만 보관한다.
 - O01 라이브는 기관 1곳(N=1)의 필드 관측이다. 1판의 경로 ③ 미충족 결과를 본 뒤 부록 9와 FR-CRT-04에 맞춰 기관 식별 정의를 바꿨고, 이 차이가 같은 기록의 ③ 판정을 2판 충족으로 바꾼다. 두 판정은 `docs/observation/o01.md` 에서 대조할 수 있다. 공용 키 ID의 가림 효과는 같은 설정을 쓰는 기관이 두 곳 이상일 때 관찰할 수 있다.
 - 조건 C1~C4의 귀속 실험에서 O2 정확도는 0.51 [0.42, 0.60], O1은 1.00 [0.97, 1.00] 이었다. 한 프로세스에서 합성 기관 두 곳이 같은 모의 시계로 번갈아 보냈고, 정해 둔 필드의 값 정확 일치 빈도표와 무작위 동률 해소를 사용했다. 시각·크기·순서·내용에 따른 귀속은 실험 범위 밖이다. O1은 현행 확인서 검증 키를 가진 실험 노드에서 측정했다(`docs/observation/fr_tst_05.md`).

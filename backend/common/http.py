@@ -13,6 +13,7 @@ httpx 의 요청 메서드를 직접 부르는 코드는 시험(testkit/scenario
 from __future__ import annotations
 
 import json
+import ssl
 from dataclasses import dataclass
 from typing import Any
 
@@ -77,15 +78,18 @@ def request(client: httpx.Client, method: str, url: str, *, max_bytes: int = MAX
         return BoundedResponse(r.status_code, r.headers, bytes(buf))
 
 
-def call(method: str, url: str, *, timeout: float = DEFAULT_TIMEOUT, max_bytes: int = MAX_BYTES, headers: dict | None = None, **kw) -> BoundedResponse:
-    """한 번 쓰고 버리는 동기 호출(도구·단말용). 시간 제한·상한·identity 는 request 와 같다."""
-    with httpx.Client(timeout=timeout) as client:
+def call(method: str, url: str, *, timeout: float = DEFAULT_TIMEOUT, max_bytes: int = MAX_BYTES, headers: dict | None = None,
+         tls: ssl.SSLContext | None = None, **kw) -> BoundedResponse:
+    """한 번 쓰고 버리는 동기 호출(도구·단말용). 시간 제한·상한·identity 는 request 와 같다.
+    tls: 단말 인증서를 내는 TLS 문맥(mTLS, backend.common.tls.client_context). 없으면 httpx 기본 확인."""
+    with httpx.Client(timeout=timeout, verify=tls if tls is not None else True) as client:
         return request(client, method, url, max_bytes=max_bytes, headers=headers, **kw)
 
 
-async def acall(method: str, url: str, *, timeout: float = DEFAULT_TIMEOUT, max_bytes: int = MAX_BYTES, headers: dict | None = None, **kw) -> BoundedResponse:
+async def acall(method: str, url: str, *, timeout: float = DEFAULT_TIMEOUT, max_bytes: int = MAX_BYTES, headers: dict | None = None,
+                tls: ssl.SSLContext | None = None, **kw) -> BoundedResponse:
     """한 번 쓰고 버리는 비동기 호출."""
-    async with httpx.AsyncClient(timeout=timeout) as client:
+    async with httpx.AsyncClient(timeout=timeout, verify=tls if tls is not None else True) as client:
         return await arequest(client, method, url, max_bytes=max_bytes, headers=headers, **kw)
 
 

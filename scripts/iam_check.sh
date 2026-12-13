@@ -3,6 +3,8 @@
 #   lab-user A01 PASS / 토큰 없음·변조 B-AUT / 단말 결속(R1-L2: 같은 단말 PASS, 다른 단말 B-AUT)
 #   판정 기록 조회: lab-user 403, lab-admin 200 / 서명된 실험 정책(plain_allowed)에서 lab-experimenter C02 평문 PASS, lab-user 평문 B-PTH
 #   정지된 목적지 재개: lab-admin 요청, lab-admin 자기 승인 거부, lab-admin2 승인 → active
+#   업무 단말 화면 로그인(Keycloak 모드, lab.terminal.login): 비밀번호 부여·갱신 토큰, 실험자 역할, 관리자 계정·틀린 비밀번호 거부
+#   조작·조회 기록(/v1/audit)과 증적 내보내기(/v1/evidence/export): lab-admin 200·사슬 이상 없음, lab-user 403
 # 사용: bash scripts/iam_check.sh   (비대화식. 상태는 .run/iam_check/ 에 새로 만들고 끝나면 지운다)
 # 중단된 검증 정리: bash scripts/iam_check.sh --down
 # 비밀번호는 provision 이 만든 state/iam/keycloak.env 에서 읽어 표준 입력으로만 넘기고, 토큰은 셸 변수로만 둔다(화면·로그에 찍지 않음).
@@ -11,6 +13,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.."
 export PYTHONIOENCODING=utf-8 MSYS_NO_PATHCONV=1
+export N2SF_LAB_ONLY=1  # 시험 조립 명시: lab-admin 초안 → lab-admin2 승인을 한 실행기가 한다(lab.tools.policy apply, W4 A-H2)
 if [ -z "${PYTHON:-}" ]; then
   if [ -x .venv/Scripts/python.exe ]; then PYTHON=.venv/Scripts/python; elif [ -x .venv/bin/python ]; then PYTHON=.venv/bin/python; else PYTHON=python3; fi
 fi
@@ -27,7 +30,7 @@ elapsed() { echo "$(( $(date +%s) - T0 ))s"; }
 source scripts/check_cleanup.sh
 PROJECT_FILTER="label=com.docker.compose.project=$COMPOSE_PROJECT_NAME"
 cleanup() {
-  unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR
+  unset N2SF_TOKEN N2SF_TOKEN_EXPERIMENTER N2SF_TOKEN_ADMIN N2SF_TOKEN_ADMIN_AUTHOR N2SF_TOKEN_NOAGENT
   check_cleanup_owned "$PROJECT_FILTER" "$PROJECT_FILTER"
 }
 if [ "${1:-}" = "--down" ]; then
@@ -55,7 +58,8 @@ mkdir "$WORK/audit" || exit 1
 
 "$PY" -m lab.tools.provision --out "$WORK/state" >/dev/null; step "provision(새 상태, lab 계정 비밀번호 무작위 생성)" $?
 mkdir -p "$WORK/state/control_data" "$WORK/state/obs"
-for s in core egress pathmon node node_int; do mkdir -p "$WORK/state/runtime/$s"; done
+for s in core egress pathmon node node_int agent; do mkdir -p "$WORK/state/runtime/$s"; done
+mkdir -p "$WORK/state/terminals"
 KCENV="$WORK/state/iam/keycloak.env"
 pw() { grep "^$1=" "$KCENV" | head -1 | cut -d= -f2-; }  # 값은 변수로만 쓴다
 
@@ -98,6 +102,19 @@ tokens() {
 tokens; step "단말 망 안에서 네 계정 토큰 받기(비밀번호는 표준 입력)" $?
 wrong=$(printf 'x%.0s' $(seq 1 20) | docker exec -i "$TERM_ID" python3 -m lab.tools.kc_token token --user lab-user >/dev/null 2>&1; echo $?)
 [ "$wrong" != 0 ]; step "틀린 비밀번호는 토큰을 받지 못함" $?
+
+# 2b) 업무 단말 화면 로그인(Keycloak 모드). 단말 컨테이너 안에서 화면 서버와 같은 코드로 로그인·갱신한다(토큰은 찍지 않는다)
+LOGIN_URL=http://keycloak:8080/realms/n2sf/protocol/openid-connect/token
+login_check() { docker exec -i -e N2SF_LOGIN_URL="$LOGIN_URL" "$TERM_ID" python3 -m lab.terminal.login check --user "$1" 2>/dev/null; }
+r=$(pw N2SF_KC_PW_LAB_USER | login_check lab-user); echo "  단말 화면 로그인 lab-user: $r"
+echo "$r" | grep -q '"refreshed": true' && echo "$r" | grep -q '"experimenter": false' && echo "$r" | grep -q '"tid": true'
+step "단말 화면 로그인 lab-user(비밀번호 부여, 갱신 토큰으로 교체, 단말 클레임)" $?
+r=$(pw N2SF_KC_PW_LAB_EXPERIMENTER | login_check lab-experimenter); echo "$r" | grep -q '"experimenter": true'
+step "단말 화면 로그인 lab-experimenter 는 실험자 역할" $?
+r=$(pw N2SF_KC_PW_LAB_ADMIN | login_check lab-admin); echo "  관리자 계정: $r"; echo "$r" | grep -q '"login": "refused"'
+step "관리자 계정은 업무 단말 화면에 로그인하지 않음" $?
+r=$(printf 'x%.0s' $(seq 1 20) | login_check lab-user); echo "$r" | grep -q '"code": "login_failed"'
+step "단말 화면 로그인 틀린 비밀번호 거부" $?
 N2SF_TOKEN="$T_USER" N2SF_TOKEN_EXPERIMENTER="$T_EXP" N2SF_TOKEN_ADMIN="$T_ADM" "$PY" - <<'EOF'
 import base64, json, os, sys
 def claims(t):
@@ -155,14 +172,32 @@ import json, sys
 raw = open(sys.argv[1], encoding='utf-8').read()
 bad = [w for w in ('TERM-LAB-001', '짧게 요약해 주세요') if w in raw]
 sys.exit(1 if bad else 0)" "$WORK/api.json"; step "판정 기록 응답에 단말 ID 원값·요청 원문 없음" $?
+c=$(api "$T_USER" "/v1/audit?limit=5"); [ "$c" = 403 ]; step "lab-user 조작 기록 열람 403" $?
+c=$(api "$T_ADM" "/v1/evidence/export?format=csv"); echo "  lab-admin 증적 내보내기(CSV) $c"
+[ "$c" = 200 ] && head -1 "$WORK/api.json" | grep -q control_id; step "lab-admin 증적 내보내기 CSV" $?
+c=$(api "$T_ADM" "/v1/audit?limit=50"); "$PY" -c "
+import json, sys
+d = json.load(open(sys.argv[1], encoding='utf-8'))
+kinds = {r['kind'] for r in d['rows']}
+ok = d['trail']['verify']['ok'] and {'verdict_query', 'access_denied', 'evidence_export'} <= kinds
+sys.exit(0 if ok else 1)" "$WORK/api.json"; rc=$?
+echo "  lab-admin 조작 기록 열람 $c"; [ "$c" = 200 ] && [ "$rc" = 0 ]; step "조작·조회 기록: 조회·권한 없음·내보내기가 사슬(이상 없음)에 남음" $?
 
 # 5) 서명된 실험 정책 구간(plain_allowed): 실험자 평문 PASS, 일반 사용자 평문 B-PTH
 tokens >/dev/null; export N2SF_TOKEN="$T_USER" N2SF_TOKEN_EXPERIMENTER="$T_EXP"
-"$PY" -m lab.tools.policy apply plain_allowed --state "$WORK/state" --live "$WORK/state/policy_live" >/dev/null; step "실험 정책 plain_allowed 서명·적용(호스트 관리자 도구)" $?
+# 정책 판은 control 초안(lab-admin) → 승인(lab-admin2) → 관리 PC 서명(결정 4). 토큰은 Keycloak 에서 받은 것만 넘긴다
+padm() { N2SF_TOKEN_ADMIN_AUTHOR="$T_ADM" N2SF_TOKEN_ADMIN="$T_ADM2" N2SF_CONTROL_URL="$CTL" "$PY" -m lab.tools.policy "$@" --state "$WORK/state" --live "$WORK/state/policy_live"; }
+padm apply plain_allowed >/dev/null; step "실험 정책 plain_allowed: lab-admin 초안 → lab-admin2 승인 → 관리 PC 서명·적용" $?
 sleep 3
 term -m lab.terminal.run C02 --experimenter >/dev/null 2>&1; step "lab-experimenter C02 평문 PASS" $?
 r=$(probe --transport plain); echo "  lab-user 평문: $r"; has "$r" BLOCK B-PTH; step "lab-user 평문 B-PTH" $?
-"$PY" -m lab.tools.policy apply default --state "$WORK/state" --live "$WORK/state/policy_live" >/dev/null; step "기본 정책으로 복귀" $?
+padm apply default >/dev/null; step "기본 정책으로 복귀(2인 승인)" $?
+# GOV-POL-01: 같은 Keycloak 계정의 작성·승인은 거부, 승인 안 된 초안은 관리 PC 도구가 서명하지 않는다
+did=$(padm propose ohttp_only --reason iam_check | sed -n 's/^초안 \(D[0-9]*\):.*/\1/p')
+c=$(api "$T_ADM" "/admin/policy/drafts/$did/approve" -X POST); echo "  lab-admin 자기 초안 $did 승인 $c"
+[ -n "$did" ] && [ "$c" = 403 ]; step "정책 초안: 같은 계정(lab-admin) 승인 403(GOV-POL-01)" $?
+padm sign "$did" >/dev/null 2>&1; [ $? -ne 0 ]; step "승인 안 된 초안은 관리 PC 도구가 서명하지 않음" $?
+c=$(api "$T_ADM2" "/admin/policy/drafts/$did/reject" -X POST -H 'content-type: application/json' --data '{"reason":"iam_check"}'); [ "$c" = 200 ]; step "lab-admin2 가 초안 거절" $?
 
 # 6) 정지 → lab-admin 재개 요청 → 같은 사람 승인 거부 → lab-admin2 승인
 tokens >/dev/null

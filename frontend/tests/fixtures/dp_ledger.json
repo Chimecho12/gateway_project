@@ -1,0 +1,165 @@
+{
+  "enabled": true,
+  "view": "ledger",
+  "settings": {
+    "rate": 0.05,
+    "daily_cap": 5,
+    "retention_days": 7,
+    "window_n": 20,
+    "force": true
+  },
+  "rows": [
+    {
+      "ts": 1800000000.0,
+      "event": "sampled",
+      "sample_id": "smp-20270115-0001",
+      "request_ref": "bfd3ab1e033dd76e9c2edbf02e2a2091dd5904ac52460cb1755cda434e430826",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "policy_version": "p-2026-12-04-test-1"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "exported",
+      "sample_id": "smp-20270115-0001",
+      "request_ref": "bfd3ab1e033dd76e9c2edbf02e2a2091dd5904ac52460cb1755cda434e430826",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "bundle_sha256": "2e5e19408d57f083bdbde023b6559c6aa79249c79be44f2323ae45e6ab1bc95a",
+      "window": 384
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "sampled",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "policy_version": "p-2026-12-04-test-1"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "exported",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "bundle_sha256": "5926e5e08e8a730959aa4dc0f0c31e14acff7bb889a47626585cbc04b19d328f",
+      "window": 384
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "sampled",
+      "sample_id": "smp-20270115-0003",
+      "request_ref": "cae018c9d1236126c3f93bd8ea035bdcf6955c98695943ef0f20f1611171055f",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "policy_version": "p-2026-12-04-test-1"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "exported",
+      "sample_id": "smp-20270115-0003",
+      "request_ref": "cae018c9d1236126c3f93bd8ea035bdcf6955c98695943ef0f20f1611171055f",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "bundle_sha256": "6868e72b7598a1787a0914ebe23debf941f8d6d5de6c4f53b26f43b4124e03c8",
+      "window": 384
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "resulted",
+      "sample_id": "smp-20270115-0001",
+      "request_ref": "bfd3ab1e033dd76e9c2edbf02e2a2091dd5904ac52460cb1755cda434e430826",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "code": "A-OK",
+      "result_sha256": "866928ad1903b7aa5f682bb0d6ac7beeb45678d24f2e2927b39a68b64d524c7b"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "purged",
+      "sample_id": "smp-20270115-0001",
+      "request_ref": "bfd3ab1e033dd76e9c2edbf02e2a2091dd5904ac52460cb1755cda434e430826",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "reason": "resulted"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "proposal",
+      "proposal_id": "dpp-0001",
+      "proposal": "suspend_destination",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "code": "A-MDL"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "resulted",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "code": "A-MDL",
+      "result_sha256": "e5bcc9fa054a17643230ed09e68c36d284cee4122d6b2e6cd093bbb10f29bb55"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "purged",
+      "sample_id": "smp-20270115-0002",
+      "request_ref": "c52de155d2040c64305cae828f6308b68b24c8d0d73b43348e56f44ae05a1f8c",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "reason": "resulted"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "resulted",
+      "sample_id": "smp-20270115-0003",
+      "request_ref": "cae018c9d1236126c3f93bd8ea035bdcf6955c98695943ef0f20f1611171055f",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "code": "A-QNT",
+      "result_sha256": "bba065d3e6b0fa667fb0f103dddcb5ffc3b36d30b1d79bb5154776ae3aa96c52"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "purged",
+      "sample_id": "smp-20270115-0003",
+      "request_ref": "cae018c9d1236126c3f93bd8ea035bdcf6955c98695943ef0f20f1611171055f",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "reason": "resulted"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "sampled",
+      "sample_id": "smp-20270115-0004",
+      "request_ref": "b7a0fc0e47cdec0e383ccd26c9af975c7ec36e3635fe8450c8a15d198e116a3a",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "expires_at": "2027-01-22T17:00:00+09:00",
+      "window": 384,
+      "policy_version": "p-2026-12-04-test-1"
+    },
+    {
+      "ts": 1800000000.0,
+      "event": "exported",
+      "sample_id": "smp-20270115-0004",
+      "request_ref": "b7a0fc0e47cdec0e383ccd26c9af975c7ec36e3635fe8450c8a15d198e116a3a",
+      "dest_id": "ext-ai",
+      "dp_reg_id": "dp-mock-gpt2",
+      "bundle_sha256": "408484d6de034ea6aa2ee6d873844141fb714181bd305bd66bd5057b8cd19a97",
+      "window": 384
+    }
+  ]
+}

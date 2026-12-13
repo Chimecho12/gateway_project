@@ -1,0 +1,42 @@
+{
+  "drafts": [
+    {
+      "draft_version": "1",
+      "draft_id": "T0002",
+      "status": "pending",
+      "created_at": 1796855450.1,
+      "author_ref": "a1b2c3d4e5f60718",
+      "origin": "advisor",
+      "action": "notice",
+      "terminal_ref": "ff6de69ea7d130aae6810539e0e1c47bc2eb3b4c5659a52775cc6bb8e02fd330",
+      "notice": "점검 예정 공지",
+      "reason": "",
+      "base_issue": 2,
+      "draft_hash": null,
+      "approver_ref": null,
+      "decided_at": null,
+      "decision_reason": null,
+      "expires_at": null,
+      "deployed_issue": null
+    },
+    {
+      "draft_version": "1",
+      "draft_id": "T0001",
+      "status": "deployed",
+      "created_at": 1796854900.0,
+      "author_ref": "a1b2c3d4e5f60718",
+      "origin": "dashboard",
+      "action": "isolate",
+      "terminal_ref": "0c1d2e3f405162738495a6b7c8d9e0f1021324354657687980a1b2c3d4e5f607",
+      "notice": null,
+      "reason": "시연",
+      "base_issue": 1,
+      "draft_hash": "6666666666666666666666666666666666666666666666666666666666666666",
+      "approver_ref": "0f1e2d3c4b5a6978",
+      "decided_at": 1796854950.0,
+      "decision_reason": null,
+      "expires_at": 1796941350,
+      "deployed_issue": 2
+    }
+  ]
+}

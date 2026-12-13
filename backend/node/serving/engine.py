@@ -11,10 +11,16 @@ model_hash 는 언제나 가중치 파일(safetensors 또는 모의 JSON)의 SHA
   - safetensors 만 읽는다(use_safetensors=True). pickle 가중치는 받지 않는다.
   - trust_remote_code=False, local_files_only=True(기동 중 내려받지 않는다). 내려받기는 fetch 도구만 한다.
   - 리비전을 고정하고(PINS), 내려받은 파일의 SHA-256 을 고정값과 대조한다.
-  - 탐욕 디코딩(do_sample=False), 같은 입력에는 같은 출력(EV04).
-GPT-2(이어 쓰기): 출력 32~64 토큰(요청이 없으면 48), 입력은 마지막 256 토큰까지만. 지금 출력을 바꾸지 않는다(비교 기준선).
-Gemma 3(지시 학습): 출력 64 토큰 이하(요청한 상한 안에서 <end_of_turn>·eos 까지), 템플릿을 적용한 프롬프트와 출력을
-  합한 길이 256 토큰 이하(DeepProve 용량 256). float32 로 읽는다(결정성).
+  - 순수 탐욕 디코딩(do_sample=False, num_beams=1), 같은 입력에는 같은 출력(EV04).
+디코딩(결정 7, DeepProve one-shot 과 같은 조건): EOS 에서 바로 멈추고 min_new_tokens 로 EOS 를 막지 않는다. max_new_tokens 는
+  요청값을 32~64 로 맞춘 고정값(GPT-2 기본 48, Gemma 3 기본 64)이다. 그래서 출력이 32 토큰보다 짧을 수 있다(FR-LAB-07 하한과의
+  차이는 docs/requirements_change_requests.md). GPT-2 입력은 마지막 256 토큰까지만.
+Gemma 3(지시 학습): 요청한 상한 안에서 <end_of_turn>(106)·eos(1) 까지, 템플릿을 적용한 프롬프트와 출력을 합한 길이 256 토큰
+  이하(DeepProve 용량 256). float32 로 읽는다(결정성).
+모델 입력 규칙과 토큰화는 공용 모듈(backend.common.prompt_builder·tokenizer)에 있다. generate_meta 는 글과 생성 메타데이터
+(GenMeta: 출력 토큰 ID, 종료 사유, max_new_tokens, 모델 입력 해시, 입력 토큰 ID)를 함께 돌려주고, 노드는 설정(N2SF_NODE_GEN_META)이
+켜져 있으면 응답 최상위 n2sf_gen 으로 내보낸다(사후 표본 감사, IF-DP-09). 모델 입력이 왕복(글 → ID → 글)되지 않으면 메타데이터를
+내지 않는다(그 응답은 감사 표본에서 빠진다).
 모델 입력 만들기(표지 벗기기·템플릿)는 노드 안 전처리다. 노드가 받은 본문으로 계산하는 요청 해시·처리 증거(request_digest)·
 사전 확인(N-DIG)은 이것과 무관하게 받은 본문 그대로다.
 """
@@ -22,7 +28,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
@@ -31,13 +36,31 @@ from typing import Protocol
 import httpx
 
 from backend.common import http as safe_http
+from backend.common import tokenizer as toks
+from backend.common.prompt_builder import (  # noqa: F401  (옛 이름을 이 모듈에서도 그대로 쓴다)
+    CHAT_CONTEXT_TOKENS,
+    DEFAULT_NEW_TOKENS,
+    INPUT_BLOCK,
+    MAX_NEW_TOKENS,
+    MAX_PROMPT_TOKENS,
+    MIN_NEW_TOKENS,
+    GenMeta,
+    ModelInput,
+    chat_cap,
+    chat_messages,
+    clamp_tokens,
+    finish_of,
+    gpt2_input,
+    render_gemma,
+    render_gpt2,
+    sha256_text,
+    strip_input_markers,
+)
 from backend.node.weights import weights_sha256
 
 log = logging.getLogger("n2sf.node.serving")
 
-MAX_PROMPT_TOKENS = 256
-MIN_NEW_TOKENS, MAX_NEW_TOKENS, DEFAULT_NEW_TOKENS = 32, 64, 48
-CHAT_CONTEXT_TOKENS = 256  # 지시 학습 모델: 템플릿 적용 프롬프트 + 출력(DeepProve 용량 256 안. 512 는 증명 메모리 부족)
+MOCK_NEW_TOKENS = 128  # 감사용 모의 모델(flavor 있는 모의 가중치)의 고정 출력 상한(모의 문형이 이 안에 든다)
 WEIGHTS_FILE = "model.safetensors"
 GPT2_FILES = ("config.json", "generation_config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json", "vocab.json", "merges.txt")
 # Gemma 3 는 vocab.json·merges.txt 대신 tokenizer.json(빠른 토크나이저)과 tokenizer.model, 대화 형식(chat_template.jinja)을 둔다
@@ -90,9 +113,7 @@ class Engine(Protocol):
 
     def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str: ...
 
-
-def clamp_tokens(n: int | None) -> int:
-    return DEFAULT_NEW_TOKENS if n is None else max(MIN_NEW_TOKENS, min(MAX_NEW_TOKENS, int(n)))
+    def generate_meta(self, messages: list[dict], max_new_tokens: int | None = None) -> tuple[str, GenMeta | None]: ...
 
 
 def validate_messages(messages: object) -> list[dict]:
@@ -107,17 +128,69 @@ def validate_messages(messages: object) -> list[dict]:
 
 
 class MockEngine:
+    """모의 모델. 가중치 JSON 에 flavor(gpt2 | gemma3)가 있으면 감사용 모의 모델이다: 공용 규칙으로 모델 입력을 만들고(모의
+    토크나이저), 응답 글을 모델 입력만의 함수(complete)로 만들어 모의 증명기가 묶음의 model_input 만으로 같은 출력을 다시 낸다.
+    flavor 가 없는 기존 모의 가중치(mock-llm-1·2)는 이전 문형 그대로이고 생성 메타데이터를 내지 않는다."""
+
     def __init__(self, weights_path: Path, model_id: str | None = None) -> None:
         self.weights_path = Path(weights_path)
         self._w = json.loads(self.weights_path.read_text(encoding="utf-8"))
         self.model_id = model_id or self._w["model_id"]
         self.kind = "mock"
+        self.flavor = self._w.get("flavor")
+        self.tokenizer = toks.toy_for(self.flavor) if self.flavor else None
 
     @cached_property
     def model_hash(self) -> str:
         return weights_sha256(self.weights_path)
 
+    @property
+    def stop_ids(self) -> tuple[int, ...]:
+        return (106, 1) if self.flavor == "gemma3" else (50256,)
+
+    @property
+    def new_tokens(self) -> int:
+        """고정 출력 상한 n. GPT-2 형은 MOCK_NEW_TOKENS, Gemma 형은 실제 대화 엔진 기본값(chat_cap)과 같은 MAX_NEW_TOKENS."""
+        return MAX_NEW_TOKENS if self.flavor == "gemma3" else MOCK_NEW_TOKENS
+
+    def model_input(self, messages: list[dict]) -> ModelInput:
+        """실제 엔진과 같은 창: GPT-2 형은 앞쪽을 MAX_PROMPT_TOKENS 로 자르고, Gemma 형은 CHAT_CONTEXT_TOKENS - n 안에 두도록
+        마지막 사용자 글의 앞쪽을 버린다(모의 토크나이저는 글자 하나가 토큰 하나라 글자로 자른다)."""
+        assert self.tokenizer is not None
+        tok = toks.adapt(self.tokenizer)
+        if self.flavor != "gemma3":
+            return gpt2_input(messages, tok, MAX_PROMPT_TOKENS)
+        msgs = [dict(m) for m in chat_messages(messages)]
+        text = render_gemma(msgs)
+        ids = tok.encode(text, add_special_tokens=False)
+        over = len(ids) - (CHAT_CONTEXT_TOKENS - self.new_tokens)
+        if over <= 0:
+            return ModelInput(text, ids)
+        msgs[-1]["content"] = msgs[-1]["content"].strip()[over:]
+        text = render_gemma(msgs)
+        return ModelInput(text, tok.encode(text, add_special_tokens=False), truncated=True)
+
+    def complete(self, model_input: str) -> str:
+        """감사용 모의 모델의 '디코딩': 모델 입력 글만으로 정해지는 문형(모의 증명기도 같은 함수를 쓴다)."""
+        suffix = "<end_of_turn>\n<start_of_turn>model\n" if self.flavor == "gemma3" else "\nAssistant:"
+        body = model_input[: -len(suffix)] if model_input.endswith(suffix) else model_input
+        tail = body.rstrip().replace("<end_of_turn>", "").replace("\n", " ")[-self._w["first_line_max"]:].strip()
+        return self._w["template"].format(chars=len(model_input), docs=model_input.count("[자료 "), first_line=tail)
+
+    def generate_meta(self, messages: list[dict], max_new_tokens: int | None = None) -> tuple[str, GenMeta | None]:
+        if not self.flavor:
+            return self.generate(messages, max_new_tokens), None
+        mi = self.model_input(messages)
+        text = self.complete(mi.text)
+        out = toks.adapt(self.tokenizer).encode(text, add_special_tokens=False)
+        if len(out) + 1 > self.new_tokens:
+            return text, None
+        out = out + [self.stop_ids[0]]
+        return text, GenMeta(out, finish_of(out, self.stop_ids), self.new_tokens, mi.sha256, mi.ids)
+
     def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+        if self.flavor:
+            return self.generate_meta(messages, max_new_tokens)[0]
         user = messages[-1]["content"]
         docs = user.count("[자료 ")
         first_line = next((line for line in user.splitlines() if line.strip()), "")
@@ -134,9 +207,8 @@ def transformers_available() -> bool:
 
 
 def render_prompt(messages: list[dict]) -> str:
-    """GPT-2 는 대화 형식을 모르므로 역할 표시를 붙인 평문으로 잇는다."""
-    lines = [f"{m['role'].capitalize()}: {m['content'].strip()}" for m in messages]
-    return "\n".join(lines) + "\nAssistant:"
+    """옛 이름(backend.common.prompt_builder.render_gpt2)."""
+    return render_gpt2(messages)
 
 
 class HfCausalEngine:
@@ -163,64 +235,42 @@ class HfCausalEngine:
     def model_hash(self) -> str:
         return self._hash
 
-    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+    @property
+    def stop_ids(self) -> tuple[int, ...]:
+        return (int(self.tokenizer.eos_token_id),)
+
+    def model_input(self, messages: list[dict]) -> ModelInput:
+        mi = gpt2_input(messages, toks.adapt(self.tokenizer), MAX_PROMPT_TOKENS)
+        if mi.truncated:  # 원문은 남기지 않는다(토큰 수만)
+            log.info("모델 입력을 앞에서 잘랐다(%s: → %d 토큰)", self.model_id, MAX_PROMPT_TOKENS)
+        return mi
+
+    def generate_meta(self, messages: list[dict], max_new_tokens: int | None = None) -> tuple[str, GenMeta | None]:
+        """순수 탐욕(결정 7): EOS 에서 멈추고 min_new_tokens 를 주지 않는다. max_new_tokens 는 고정값 n."""
+        from transformers import GenerationConfig
+
         n = clamp_tokens(max_new_tokens)
-        prompt = render_prompt(messages)
-        enc = self.tokenizer(prompt, return_tensors="pt", truncation=True, max_length=MAX_PROMPT_TOKENS)
-        if enc["input_ids"].shape[1] >= MAX_PROMPT_TOKENS:
-            full = len(self.tokenizer(prompt)["input_ids"])
-            if full > MAX_PROMPT_TOKENS:  # 원문은 남기지 않는다(토큰 수만)
-                log.info("모델 입력을 앞에서 잘랐다(%s: %d → %d 토큰)", self.model_id, full, MAX_PROMPT_TOKENS)
+        mi = self.model_input(messages)
+        input_ids = self._torch.tensor([mi.ids], dtype=self._torch.long)
+        eos = self.stop_ids[0]
+        gen = GenerationConfig(do_sample=False, num_beams=1, max_new_tokens=n, eos_token_id=[eos], pad_token_id=eos)
         with self._torch.inference_mode():
-            out = self.model.generate(
-                **enc,
-                do_sample=False,
-                num_beams=1,
-                max_new_tokens=n,
-                min_new_tokens=min(MIN_NEW_TOKENS, n),
-                pad_token_id=self.tokenizer.eos_token_id,
-            )
-        return self.tokenizer.decode(out[0][enc["input_ids"].shape[1]:], skip_special_tokens=True).strip()
+            out = self.model.generate(input_ids=input_ids, attention_mask=self._torch.ones_like(input_ids), generation_config=gen)
+        new = out[0][len(mi.ids):].tolist()
+        for i, t in enumerate(new):  # 멈춤 토큰까지(그 뒤는 없다. 하나짜리 묶음이라 채움도 없다)
+            if t in self.stop_ids:
+                new = new[: i + 1]
+                break
+        visible = new[:-1] if new and new[-1] in self.stop_ids else new
+        text = self.tokenizer.decode(visible, skip_special_tokens=True).strip()
+        meta = GenMeta(new, finish_of(new, self.stop_ids), n, mi.sha256, list(mi.ids)) if mi.roundtrip else None
+        return text, meta
+
+    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+        return self.generate_meta(messages, max_new_tokens)[0]
 
 
-# 게이트웨이 재조립기(backend/gateway/core/manifest/renderer.py)가 자유 입력을 감싸는 표지. 그 모양 그대로만 벗긴다
-INPUT_BLOCK = re.compile(r"\[입력\]\n(.*?)\n\[/입력\]", re.S)
 END_OF_TURN = "<end_of_turn>"
-
-
-def strip_input_markers(text: str) -> str:
-    """게이트웨이의 [입력]…[/입력] 표지를 벗긴다. 표지 밖에 글이 없으면(자유 질의) 질문만 남고, 자료 템플릿처럼 표지 밖에
-    글이 있으면 그 글은 두고 표지만 뗀다. 표지가 없으면 받은 글 그대로다."""
-    blocks = INPUT_BLOCK.findall(text)
-    if not blocks:
-        return text
-    if not INPUT_BLOCK.sub("", text).strip():
-        return "\n\n".join(b.strip() for b in blocks)
-    return INPUT_BLOCK.sub(lambda m: m.group(1), text)
-
-
-def chat_messages(messages: list[dict]) -> list[dict]:
-    """노드가 받은 본문의 messages → 지시 학습 모델의 대화 입력. 게이트웨이 템플릿의 역할 문장(system)은 빼고 사용자 글의
-    표지를 벗긴다. 이 결과는 모델 입력일 뿐이고 처리 증거의 request_digest 대상(받은 본문)이 아니다."""
-    out: list[dict] = []
-    for m in messages:
-        if m["role"] == "system":
-            continue
-        content = strip_input_markers(m["content"]) if m["role"] == "user" else m["content"]
-        if out and out[-1]["role"] == m["role"]:  # 대화 형식은 사용자·모델이 번갈아야 한다
-            out[-1] = {"role": m["role"], "content": out[-1]["content"] + "\n\n" + content}
-        else:
-            out.append({"role": m["role"], "content": content})
-    while out and out[0]["role"] != "user":
-        out.pop(0)
-    if not out or out[-1]["role"] != "user":
-        raise ValueError("messages")
-    return out
-
-
-def chat_cap(n: int | None) -> int:
-    """지시 학습 모델의 출력 상한: 요청이 있으면 32~64 로 맞추고, 없으면 64(FR-LAB-07 상한). 최소 길이는 두지 않는다(EOS 에서 멈춤)."""
-    return MAX_NEW_TOKENS if n is None else clamp_tokens(n)
 
 
 class HfChatEngine:
@@ -286,8 +336,7 @@ class HfChatEngine:
 
     def prompt_text(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
         """템플릿을 적용하고 길이를 맞춘 뒤의 프롬프트(증명 표본에 남길 모델 입력). 원문을 담으므로 기록하지 않는다."""
-        ids = self.fit(chat_messages(messages), self.context - chat_cap(max_new_tokens))
-        return self.tokenizer.decode(ids, skip_special_tokens=False)
+        return self.model_input(messages, max_new_tokens).text
 
     def fit(self, msgs: list[dict], budget: int) -> list[int]:
         """템플릿을 적용한 프롬프트를 budget 토큰 안에 둔다. 넘으면 GPT-2 와 같이 앞부분을 자른다: 오래된 대화부터 빼고,
@@ -322,11 +371,23 @@ class HfChatEngine:
             log.info("모델 입력을 앞에서 잘랐다(%s: 템플릿 적용 뒤 %d → %d 토큰, 상한 %d. 원문은 남기지 않음)", self.model_id, before, len(ids), budget)
         return ids
 
-    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+    def model_input(self, messages: list[dict], max_new_tokens: int | None = None) -> ModelInput:
+        """템플릿·길이 맞춤 뒤의 모델 입력. 글은 ID 를 되돌린 것(특수 토큰 포함)이고, 다시 토큰화해 같은 ID 가 되어야 왕복이다.
+        자르지 않았으면 공용 규칙(render_gemma)과 토크나이저 chat template 결과가 같아야 한다(다르면 메타데이터를 내지 않는다)."""
+        msgs = chat_messages(messages)
+        ids = self.fit(msgs, self.context - chat_cap(max_new_tokens))
+        text = self.tokenizer.decode(ids, skip_special_tokens=False)
+        ok = list(self.tokenizer(text, add_special_tokens=False)["input_ids"]) == ids
+        if ok and not self.last_truncated:
+            ok = self.tokenizer.apply_chat_template(msgs, add_generation_prompt=True, tokenize=False) == render_gemma(msgs)
+        return ModelInput(text, ids, truncated=self.last_truncated, roundtrip=ok)
+
+    def generate_meta(self, messages: list[dict], max_new_tokens: int | None = None) -> tuple[str, GenMeta | None]:
         from transformers import GenerationConfig
 
         n = chat_cap(max_new_tokens)
-        ids = self.fit(chat_messages(messages), self.context - n)
+        mi = self.model_input(messages, max_new_tokens)
+        ids = mi.ids
         input_ids = self._torch.tensor([ids], dtype=self._torch.long)
         gen = self._greedy(GenerationConfig, n)
         with self._torch.inference_mode():
@@ -334,9 +395,15 @@ class HfChatEngine:
         new = out[0][len(ids):].tolist()
         for i, t in enumerate(new):
             if t in self.stop_ids:
-                new = new[:i]
+                new = new[: i + 1]
                 break
-        return self.tokenizer.decode(new, skip_special_tokens=True).strip()
+        visible = new[:-1] if new and new[-1] in self.stop_ids else new
+        text = self.tokenizer.decode(visible, skip_special_tokens=True).strip()
+        meta = GenMeta(new, finish_of(new, self.stop_ids), n, mi.sha256, list(ids)) if mi.roundtrip else None
+        return text, meta
+
+    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+        return self.generate_meta(messages, max_new_tokens)[0]
 
 
 class HttpEngine:
@@ -357,14 +424,26 @@ class HttpEngine:
     def model_hash(self) -> str:
         return self._hash
 
-    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+    def generate_meta(self, messages: list[dict], max_new_tokens: int | None = None) -> tuple[str, GenMeta | None]:
         body = {"model": self.model_id, "messages": messages}
         if max_new_tokens is not None:
             body["max_tokens"] = clamp_tokens(max_new_tokens)
         r = safe_http.request(self._client, "POST", f"{self.base_url}/v1/chat/completions", json=body)
         if r.status_code != 200:
             raise RuntimeError(f"serving {r.status_code}")
-        return r.json()["choices"][0]["message"]["content"]
+        data = r.json()
+        gen = data.get("n2sf_gen")
+        meta = None
+        if isinstance(gen, dict):
+            try:
+                meta = GenMeta([int(i) for i in gen["output_token_ids"]], str(gen["finish_reason"]), int(gen["max_new_tokens"]),
+                               str(gen["model_input_sha256"]), [int(i) for i in gen.get("input_ids", [])])
+            except (KeyError, TypeError, ValueError):
+                meta = None
+        return data["choices"][0]["message"]["content"], meta
+
+    def generate(self, messages: list[dict], max_new_tokens: int | None = None) -> str:
+        return self.generate_meta(messages, max_new_tokens)[0]
 
 
 def model_folder(models: Path, name: str) -> Path:

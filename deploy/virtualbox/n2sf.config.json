@@ -8,7 +8,7 @@
   "vms": {
     "gw": {"port": 2231, "role": "gw", "vbox": "n2sf-gw"},
     "term1": {"port": 2232, "role": "term", "vbox": "n2sf-term1", "term_addr": "10.10.1.21"},
-    "term2": {"port": 2233, "role": "term", "vbox": "n2sf-term2", "term_addr": "10.10.1.22"},
+    "term2": {"port": 2233, "role": "term2", "vbox": "n2sf-term2", "term_addr": "10.10.1.22"},
     "relay": {"port": 2234, "role": "relay", "vbox": "n2sf-relay"},
     "node": {"port": 2235, "role": "node", "vbox": "n2sf-node"}
   },
@@ -21,6 +21,7 @@
   "vbox": {
     "manage": "C:\\Program Files\\Oracle\\VirtualBox\\VBoxManage.exe",
     "node_memory_mb": 2048,
+    "memory_mb": {"gw": 5120, "term1": 1536, "term2": 768, "relay": 768, "node": 2048},
     "hostonly_ip": "192.168.60.1",
     "hostonly_mask": "255.255.255.0"
   }

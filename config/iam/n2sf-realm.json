@@ -28,6 +28,10 @@
       {
         "name": "n2sf-admin",
         "description": "관리자. 목적지 정지·재개 승인(작성자와 다른 계정만, GOV-POL-01)"
+      },
+      {
+        "name": "n2sf-auditor",
+        "description": "감사자. 사후 표본 감사(DeepProve) 표본 상태·등록부·기준선·대장·제안 열람(NFR-DPS-02)"
       }
     ]
   },
@@ -199,6 +203,25 @@
         "n2sf-user"
       ],
       "email": "lab-admin2@n2sf.example",
+      "requiredActions": []
+    },
+    {
+      "username": "lab-auditor",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Lab",
+      "lastName": "Auditor",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "${N2SF_KC_PW_LAB_AUDITOR}",
+          "temporary": false
+        }
+      ],
+      "realmRoles": [
+        "n2sf-auditor"
+      ],
+      "email": "lab-auditor@n2sf.example",
       "requiredActions": []
     }
   ]

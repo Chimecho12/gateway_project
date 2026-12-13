@@ -1,0 +1,5 @@
+# 관리 화면 브라우저 호환 시험(NFR-COM-05) 전용 의존성. 기본 실행·이미지에는 넣지 않는다.
+# 사용: pip install -r requirements-browser.txt && python -m playwright install chromium firefox
+#       (브라우저는 사용자 폴더 %LOCALAPPDATA%\ms-playwright 에 받는다. 저장소·이미지·VM 묶음에 넣지 않는다)
+#       N2SF_BROWSER_TESTS=1 python -m pytest -q testkit/scenarios/test_admin_browsers.py
+playwright==1.66.0

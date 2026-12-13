@@ -160,11 +160,15 @@ def test_op03b_runtime_refuses_a_resume_ring_holding_the_bundle_key(tmp_path):
         runtime.load_resume_ring(state)
 
 
-def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_path):
+def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_path, monkeypatch):
+    from testkit.fixtures import in_process_control, policy_client
+
     out = tmp_path / "state"
     provision_mod.provision(ROOT / "lab" / "datasets", out)
     control_keys = sorted(p.name for p in (out / "control" / "keys").iterdir())
     assert "resume_signing.json" in control_keys and "policy_signing.json" not in control_keys
+    assert "policy_approval_signing.json" in control_keys  # 2인 승인서 열쇠는 control 에만(서명 열쇠는 관리 PC 에만)
+    assert not any(p.name == "policy_approval_signing.json" for p in out.rglob("*.json") if "control" not in p.parts)
     assert not any(p.name == "policy_signing.json" for p in out.rglob("*.json") if "admin" not in p.parts)
     for comp in ("core", "pathmon", "control"):
         ids = {k["key_id"] for k in json.loads((out / comp / "rings" / "policy_resume.json").read_text(encoding="utf-8"))}
@@ -173,8 +177,11 @@ def test_op04_provision_separates_resume_key_and_policy_tool_raises_issue(tmp_pa
 
     live = out / "policy_live"
     assert policy_tool.next_issue(out, live) == 2
-    first = policy_tool.apply(out, live, ["plain_allowed"])
-    second = policy_tool.apply(out, live, ["default"])  # 기본 판으로 돌아갈 때도 새 번호로 서명한다(롤백 아님)
+    ctl = policy_client(out, in_process_control(monkeypatch, out, live, tmp_path / "control"))
+    first = policy_tool.apply(out, live, ["plain_allowed"], client=ctl)
+    second = policy_tool.apply(out, live, ["default"], client=ctl)  # 기본 판으로 돌아갈 때도 새 번호로 서명한다(롤백 아님)
+    assert first["approval"]["draft_id"] != second["approval"]["draft_id"]
+    assert first["approval"]["author_ref"] != first["approval"]["approver_ref"]
     issues = [json.loads((live / "policy_bundle.json").read_text(encoding="utf-8"))["issue"], policy_tool.next_issue(out, live)]
     assert issues == [3, 4] and first is not None and second is not None
 
@@ -274,7 +281,7 @@ def test_op06b_frontend_never_uses_local_storage():
 # OP07~OP09 compose·이미지 하드닝, 관리망 -------------------------------------------------------------------
 
 APP_SERVICES = ("terminal", "terminal_ui", "terminal_ui_gate", "gateway_core", "gateway_egress", "pathmon", "control", "control_gate", "dlp",
-                "node_int", "relay", "node")
+                "node_int", "relay", "node", "terminal_agent", "control_agent")
 
 
 def test_op07_every_app_service_is_non_root_read_only_and_capability_free():
@@ -297,6 +304,14 @@ def test_op08_only_control_gate_publishes_and_only_on_loopback_and_mgmt_is_inter
     nets = compose["networks"]
     assert all(nets[n]["internal"] is True for n in ("zone_a", "zone_b", "relay_net", "zone_c", "mgmt", "ui_net"))
     assert set(compose["services"]["control"]["networks"]) == {"zone_b", "mgmt"}
+    # 단말 사슬(D4): 에이전트 수신은 업무망에만(관리망·경계 내부망 없음), 에이전트는 단말 이미지로 따로. 등록부는 수신만 쓴다
+    agent_in, agent = compose["services"]["control_agent"], compose["services"]["terminal_agent"]
+    assert agent_in["networks"] == ["zone_a"] and agent["network_mode"] == "service:terminal" and agent["image"] == "n2sf-terminal:local"
+    assert "build" not in agent and agent["pull_policy"] == "never"  # terminal 이 빌드한 이미지 그대로(이미지 ID 가 바뀌지 않게)
+    assert any(str(v).endswith("/terminals:/data/terminals") for v in agent_in["volumes"])
+    for name in ("gateway_core", "control"):
+        assert any(str(v).endswith("/terminals:/data/terminals:ro") for v in compose["services"][name]["volumes"]), name
+    assert "--tls-port" in compose["services"]["gateway_core"]["command"] and "8088" in compose["services"]["gateway_core"]["command"]
     assert set(compose["services"]["control_gate"]["networks"]) == {"mgmt", "mgmt_edge"}
     assert "volumes" not in compose["services"]["control_gate"] and "environment" not in compose["services"]["control_gate"]
     # 업무 단말 화면은 단말 망(zone_a)과 중계용 internal 망에만 붙는다(인터넷으로 나가는 망 없음). 중계는 열쇠·상태가 없다
@@ -304,7 +319,7 @@ def test_op08_only_control_gate_publishes_and_only_on_loopback_and_mgmt_is_inter
     assert set(ui["networks"]) == {"zone_a", "ui_net"} and "ports" not in ui
     assert set(gate["networks"]) == {"ui_net", "ui_edge"} and "volumes" not in gate and "environment" not in gate
     assert ui["profiles"] == ["termui"] and gate["profiles"] == ["termui"]
-    assert ui["image"] == "n2sf-terminal:local" and ui["build"]["target"] == "terminal"
+    assert ui["image"] == "n2sf-terminal:local" and "build" not in ui and ui["pull_policy"] == "never"  # terminal 이 빌드한 같은 이미지(D5)
     assert ui["environment"]["N2SF_TOKEN_FILE"] == "/run/n2sf-ui/token.json"
     assert any(str(v).endswith(":/run/n2sf-ui") and "N2SF_UI_SOCK_DIR" in str(v) for v in ui["volumes"])
     assert all(":ro" in str(v) for v in ui["volumes"] if "/state" in str(v))
@@ -356,7 +371,7 @@ def test_op10b_provision_writes_random_passwords_only_to_the_iam_folder(tmp_path
     provision_mod.provision(ROOT / "lab" / "datasets", out)
     env = dict(line.split("=", 1) for line in (out / "iam" / "keycloak.env").read_text(encoding="utf-8").splitlines() if "=" in line)
     assert set(env) == set(provision_mod.KEYCLOAK_PASSWORD_ENV.values())
-    assert all(len(v) >= 16 for v in env.values()) and len(set(env.values())) == 4
+    assert all(len(v) >= 16 for v in env.values()) and len(set(env.values())) == len(env) == 5  # 감사자(lab-auditor, D7) 포함
     for p in out.rglob("*"):
         if p.is_file() and p.parent.name != "iam":
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -414,8 +429,11 @@ def test_op13_vm_state_split_gives_each_vm_only_its_own_secrets(tmp_path):
     vm_state.split(master, tmp_path / "vms")
     assert vm_state.check(tmp_path / "vms") == 0
     table = vm_state.secrets_by_vm()
-    assert table["pc"] == ["admin/keys/policy_signing.json", "issuer/issuer_key.json"]
-    assert "control/keys/resume_signing.json" in table["gw"] and table["term"] == ["terminal/keys/user-001.json"]
+    assert table["pc"] == ["admin/keys/audit_hmac.json", "admin/keys/policy_signing.json", "admin/pki/ca.key", "issuer/issuer_key.json"]
+    assert "control/keys/resume_signing.json" in table["gw"] and "control/keys/audit_hmac.json" in table["gw"]
+    assert {"core/tls/server.key", "control_agent/tls/server.key", "control_agent/keys/terminal_ref.json"} <= set(table["gw"])  # D4
+    assert table["term"] == ["agent/tls/device.key", "terminal/keys/user-001.json", "terminal/login/accounts.json",
+                             "terminal/tls/device.key", "terminal/tls/noagent.key"]  # 단말 인증서는 단말 VM 에만(D4)
     for vm in vm_state.VMS:
         assert not (tmp_path / "vms" / vm / "admin").exists() and not (tmp_path / "vms" / vm / "issuer").exists()
     (tmp_path / "vms" / "node" / "core").mkdir()  # 다른 VM 의 폴더가 섞이면 잡는다

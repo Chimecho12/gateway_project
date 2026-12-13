@@ -1,0 +1,48 @@
+{
+  "enabled": true,
+  "view": "registry",
+  "settings": {
+    "rate": 0.05,
+    "daily_cap": 5,
+    "retention_days": 7,
+    "window_n": 20,
+    "force": true
+  },
+  "rows": [
+    {
+      "dp_reg_id": "dp-mock-gemma3",
+      "model_id": "mock-gemma3",
+      "model_hash": "79ef705076aec0125bbc54118944f5af75c3bd647aaa6da2914ad2bce7ff013a",
+      "capacity": 256,
+      "status": "active",
+      "trailing": "gemma",
+      "vk_sha256": "e13781514c70889654d802314a0e468c967790d4cd66cbc4a0a49288fa308c30",
+      "prompt_rule": "gemma3",
+      "baseline": null
+    },
+    {
+      "dp_reg_id": "dp-mock-gpt2",
+      "model_id": "mock-gpt2",
+      "model_hash": "a045bb5fcacc312bab1893f8729906dbb576b171d055366f6d294e751ff5a026",
+      "capacity": 512,
+      "status": "active",
+      "trailing": "none",
+      "vk_sha256": "fda82a88adc06d5d82cbf5b105dfbfb4d10e9a3834dd7d814e2c6685587efc4f",
+      "prompt_rule": "gpt2",
+      "baseline": {
+        "baseline_id": "bl-mock-gpt2-1",
+        "n": 20,
+        "k": 20,
+        "ci95": [
+          0.8316,
+          1.0
+        ],
+        "u": 0.1391,
+        "window_n": 20,
+        "m_star": 6,
+        "measured_at": "2026-12-12",
+        "method": "mock"
+      }
+    }
+  ]
+}

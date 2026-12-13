@@ -33,7 +33,8 @@ INSTALL = ROOT / "deploy" / "vm" / "common" / "install-bundle.sh"
 VMSH = ROOT / "deploy" / "vm" / "common" / "n2sf-vm.sh"
 REHEARSAL = ROOT / "deploy" / "vm" / "sim" / "rehearsal"
 SUBCOMMANDS = ("doctor", "vm-prepare", "build", "push", "recover", "backups", "up", "down", "status", "logs", "check", "regress", "token", "ui",
-               "attack", "send", "observe", "path2", "wait", "resume", "reset", "model", "clip", "hf-token", "open")
+               "attack", "send", "observe", "path2", "policy-draft", "policy-sign", "wait", "resume", "reset", "model", "clip", "hf-token", "open",
+               "terminal", "terminal-draft", "terminal-sign", "relay", "audit", "zone-check", "memory", "snapshot")
 VM_PORTS = {"gw": 2231, "term1": 2232, "term2": 2233, "relay": 2234, "node": 2235}
 
 
@@ -189,14 +190,17 @@ def test_pc_tool_open_builds_screen_addresses_from_the_config_without_a_browser_
     # 가이드 4장: 관리자 B 탭(위험·통제)과 관리 대시보드를 같은 명령으로 연다. 자동 점검은 N2SF_NO_BROWSER=1 로 브라우저를 띄우지 않는다
     sim = {**os.environ, "N2SF_CONFIG": str(REHEARSAL / "rehearsal.config.json"), "N2SF_NO_BROWSER": "1"}
     expect = {"term": "http://127.0.0.1:18090/", "live": "http://127.0.0.1:18087/ui/pathctl/#/live",
-              "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts"}
+              "risk": "http://127.0.0.1:18087/ui/pathctl/#/risk", "admin": "http://127.0.0.1:18087/ui/admin/#/verdicts",
+              "flow": "http://127.0.0.1:18087/ui/pathctl/#/flow", "conditions": "http://127.0.0.1:18087/ui/pathctl/#/conditions",
+              "policy": "http://127.0.0.1:18087/ui/admin/#/policy", "terminals": "http://127.0.0.1:18087/ui/admin/#/terminals",
+              "dp-audit": "http://127.0.0.1:18087/ui/admin/#/dp-audit"}
     for page, url in expect.items():
         r = _ps_env("open", page, env=sim)
         assert r.returncode == 0 and f"주소: {url}" in r.stdout, (page, r.stdout + r.stderr)
     r = _ps_env("open", "risk", "-NoBrowser", env={**os.environ, "N2SF_CONFIG": str(ROOT / "deploy" / "virtualbox" / "n2sf.config.json")})
     assert r.returncode == 0 and "주소: http://192.168.60.10:8087/ui/pathctl/#/risk" in r.stdout
-    r = _ps_env("open", "flow", env=sim)
-    assert r.returncode == 2 and "사용: open <term|live|risk|admin>" in r.stdout
+    r = _ps_env("open", "nothing", env=sim)
+    assert r.returncode == 2 and "사용: open <term|live|flow|risk|conditions|admin|policy|terminals|dp-audit>" in r.stdout
     text = PS1.read_text(encoding="utf-8-sig")
     assert 'if ($env:N2SF_NO_BROWSER -eq "1") { $NoBrowser = [switch]$true }' in text
     ui = text[text.index("function Cmd-Ui"):text.index("function Cmd-Attack")]
@@ -232,7 +236,7 @@ def test_command_file_blocks_are_numbered_located_and_free_of_secrets():
     blocks = _command_blocks()
     assert len(blocks) >= 40
     for bid, b in blocks.items():
-        assert re.search(r"^# 실행 위치: \[(PC PowerShell|PC PowerShell\(관리자\)|VM 안)\]", b, re.M), bid
+        assert re.search(r"^# 실행 위치: \[(PC PowerShell|PC PowerShell\(관리자\)|VM 안|팀 PC WSL)\]", b, re.M), bid
         assert re.search(r"^# 바꿀 값: ", b, re.M), bid
         if "n2sf.ps1" in b and "Set-Location" in b:  # 저장소 폴더를 쓰는 블록은 맨 위에 $REPO 를 둔다
             assert '$REPO = "C:\\n2sf\\gateway_project"' in b, bid
@@ -251,7 +255,7 @@ def test_guide_points_only_at_command_blocks_that_exist_and_covers_every_scene()
     refs = set(re.findall(r"명령어 파일 \[(\d+-\d+)\]", guide))
     assert refs and refs <= set(blocks), refs - set(blocks)
     assert set(blocks) <= refs, set(blocks) - refs  # 명령어 파일의 블록은 모두 가이드 어딘가에서 쓴다
-    for scene in ("L1", "L2", "L3", "L4", "L5", "L6"):
+    for scene in ("L1", "L2", "L3", "L4", "L5", "L6", "L7"):
         assert re.search(rf"^#+ .*{scene}\b", guide, re.M), scene
     for img in re.findall(r"\]\((img/[^)]+)\)", guide):
         assert (LIVE_DEMO / img).is_file(), img
@@ -311,7 +315,7 @@ def test_configs_point_at_the_same_five_vms_and_hold_no_secrets():
     sim = json.loads((REHEARSAL / "rehearsal.config.json").read_text(encoding="utf-8"))
     for cfg in (real, sim):
         assert {vm: v["port"] for vm, v in cfg["vms"].items()} == VM_PORTS
-        assert {vm: v["role"] for vm, v in cfg["vms"].items()} == {"gw": "gw", "term1": "term", "term2": "term", "relay": "relay", "node": "node"}
+        assert {vm: v["role"] for vm, v in cfg["vms"].items()} == {"gw": "gw", "term1": "term", "term2": "term2", "relay": "relay", "node": "node"}
         assert cfg["ssh_host"] == "127.0.0.1" and cfg["ssh_user"] == "n2sflab"
         assert not {k.lower() for k in _keys(cfg)} & {"password", "passwd", "secret", "token", "private_key"}  # 열쇠는 경로만
     assert real["control_url"] == "http://192.168.60.10:8087" and real["ui_port"] == 8090
@@ -418,12 +422,31 @@ def test_each_bundle_holds_only_its_own_keys_and_no_pc_only_key(dist):
         assert (dist / "pc-state" / rel).is_file(), rel
 
 
+def test_terminal_login_passwords_stay_on_the_pc_and_only_for_terminal_accounts(dist):
+    # FR-OPS-07: 단말 화면 계정 비밀번호는 관리 PC(n2sf.ps1 clip user|experimenter)에만. term 에는 대조값만, 관리자 비밀번호는 없다
+    env = dist / "pc-state" / vm_bundle.TERMINAL_LOGIN_FILE
+    lines = [line for line in env.read_text(encoding="utf-8").splitlines() if line]
+    assert [line.split("=", 1)[0] for line in lines] == list(vm_bundle.TERMINAL_LOGIN_ENV)
+    assert all(len(line.split("=", 1)[1]) >= 16 for line in lines)
+    for role in vm_bundle.ROLES:
+        members = set(vm_bundle.state_names(dist / "vm-bundles" / role / "state.tar.gz"))
+        assert not any(n.endswith("terminal.env") or n.endswith("keycloak.env") and role != "gw" for n in members), role
+    with tarfile.open(dist / "vm-bundles" / "term" / "state.tar.gz") as tar:
+        accounts = json.loads(tar.extractfile("state/terminal/login/accounts.json").read())["accounts"]
+    assert set(accounts) == {"lab-user", "lab-experimenter"}
+    passwords = {line.split("=", 1)[1] for line in lines}
+    for entry in accounts.values():
+        assert entry["verifier"]["alg"] == "scrypt" and not passwords & {str(v) for v in entry["verifier"].values()}
+
+
 def test_state_archive_modes_keep_secrets_from_the_ssh_user(dist):
     with tarfile.open(dist / "vm-bundles" / "gw" / "state.tar.gz") as tar:
         modes = {m.name: m.mode for m in tar.getmembers()}
     assert modes["state"] == 0o711  # SSH 사용자는 목록을 못 보고 자기 소유 policy_live 로만 지나간다
-    secret = [n for n in modes if n.startswith("state/") and not n.startswith("state/policy_live")]
+    public = ("state/policy_live", "state/terminal_policy_live")  # PC 가 서명한 공개 문서. 컨테이너(10001)가 읽는다(D5)
+    secret = [n for n in modes if n.startswith("state/") and not n.startswith(public)]
     assert secret and all(modes[n] in (0o700, 0o600) for n in secret)
+    assert modes["state/terminal_policy_live"] == 0o755 and modes["state/policy_live"] == 0o755
 
 
 def test_code_archive_has_no_state_secrets_or_weights(dist):
@@ -485,9 +508,10 @@ def _claims(token: str) -> dict:
     return json.loads(base64.urlsafe_b64decode(p + "=" * (-len(p) % 4)))
 
 
-def _tool(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run([sys.executable, "-m", "lab.tools.vm_bundle", *args], cwd=ROOT, capture_output=True,
-                          encoding="utf-8", env={**os.environ, "PYTHONIOENCODING": "utf-8"}, check=False, timeout=120)
+def _tool(*args: str, drop: tuple[str, ...] = ()) -> subprocess.CompletedProcess:
+    env = {k: v for k, v in os.environ.items() if k not in drop}
+    return subprocess.run([sys.executable, "-m", "lab.tools.vm_bundle", *args], cwd=ROOT, capture_output=True, stdin=subprocess.DEVNULL,
+                          encoding="utf-8", env={**env, "PYTHONIOENCODING": "utf-8"}, check=False, timeout=120)
 
 
 def test_tokens_come_from_pc_state_and_admin_tokens_are_never_printed(dist, tmp_path):
@@ -505,57 +529,119 @@ def test_tokens_come_from_pc_state_and_admin_tokens_are_never_printed(dist, tmp_
     assert r.returncode != 0 and "알 수 없는 토큰 종류" in r.stderr
 
 
-def test_policy_signing_on_the_pc_raises_the_issue_and_switches_path2(dist, tmp_path):
+def _gw_control(dist: Path, pc: Path, tmp_path: Path, monkeypatch):
+    """gw 묶음의 state 를 풀어 그 위에 control 을 프로세스 안에서 띄운다(관리망 control 자리). 운영 중 정책 폴더는 PC 가 서명한 곳."""
+    import tarfile
+
+    from testkit.fixtures import in_process_control, policy_client
+
+    root = tmp_path / "gw"
+    with tarfile.open(dist / "vm-bundles" / "gw" / "state.tar.gz", "r:gz") as tar:
+        tar.extractall(root, filter="data")
+    client = in_process_control(monkeypatch, root / "state", pc / "policy_live", tmp_path / "gw-data")
+    return policy_client(pc, client)
+
+
+def _send_policy(pc: Path, ctl, variants: list[str], *, base: str | None = None) -> tuple[dict, str]:
+    """n2sf.ps1 Send-Policy 와 같은 흐름: PC 초안 내용(망 없이) → control 초안(관리자 A) → 승인(관리자 B) → 승인 초안 받아 PC 서명."""
+    args = ["policy-draft", "--pc-state", str(pc), *(["--base", base] if base else []), *variants]
+    r = _tool(*args)
+    assert r.returncode == 0, r.stdout + r.stderr
+    body = json.loads((pc / vm_bundle.DRAFT_OUT).read_text(encoding="utf-8"))
+    assert body["origin"] == "tool" and "issue" not in body["proposed"] and "sig" not in body["proposed"]
+    draft = ctl.create_draft(body["proposed"], body["reason"])
+    ctl.approve(draft["draft_id"])
+    f = pc / "policy_drafts" / f"{draft['draft_id']}.json"
+    f.write_text(json.dumps(ctl.detail(draft["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "self_approved_test")  # 시험 자동 승인(N2SF_LAB_ONLY=1)
+    assert r.returncode == 0, r.stdout + r.stderr
+    return json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8")), r.stdout
+
+
+def test_policy_signing_on_the_pc_raises_the_issue_and_switches_path2(dist, tmp_path, monkeypatch):
     pc = tmp_path / "pc"
     shutil.copytree(dist / "pc-state", pc)
-    on = vm_bundle.sign_policy(pc, ["ohttp_only"])
-    off = vm_bundle.sign_policy(pc, [])
-    assert off["issue"] > on["issue"]
+    ctl = _gw_control(dist, pc, tmp_path, monkeypatch)
+    on, out = _send_policy(pc, ctl, ["ohttp_only"])
+    assert f"초안 {on['approval']['draft_id']}" in out
+    off, _ = _send_policy(pc, ctl, [])
+    assert off["issue"] > on["issue"] and on["approval"]["author_ref"] != on["approval"]["approver_ref"]
     assert on["experiments"]["ohttp_only"] is True and off["experiments"]["ohttp_only"] is False
     live = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
     assert live["issue"] == off["issue"] and live["policy_version"] == off["policy_version"]
+    # 승인되지 않은 초안(관리자 A 만)은 서명하지 않는다. 같은 승인서를 두 번 쓰지도 않는다
+    r = _tool("policy-draft", "--pc-state", str(pc), "ohttp_only")
+    body = json.loads((pc / vm_bundle.DRAFT_OUT).read_text(encoding="utf-8"))
+    pending = ctl.create_draft(body["proposed"], body["reason"])
+    f = pc / "policy_drafts" / "pending.json"
+    f.write_text(json.dumps(ctl.detail(pending["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))
+    assert r.returncode != 0 and live == json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(pc / "policy_drafts" / f"{off['approval']['draft_id']}.json"))
+    assert r.returncode != 0
+    # W4 A-H1·A-H2: n2sf.ps1 policy-sign 은 policy-diff(이 PC 가 계산한 차이)를 보이고 yes 를 받은 뒤에만 --confirm 으로 서명한다
+    ctl.approve(pending["draft_id"])
+    f.write_text(json.dumps(ctl.detail(pending["draft_id"]), ensure_ascii=False), encoding="utf-8")
+    r = _tool("policy-diff", "--pc-state", str(pc), "--draft-file", str(f))
+    assert r.returncode == 0 and "experiments.ohttp_only" in r.stdout and f"바탕 발행 번호 {off['issue']}" in r.stdout, r.stdout + r.stderr
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f))  # 확인 방식이 없으면(컨테이너는 묻지 못한다) 서명하지 않는다
+    assert r.returncode != 0 and "서명 전 확인이 없다" in r.stderr, r.stdout + r.stderr
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "self_approved_test", drop=("N2SF_LAB_ONLY",))
+    assert r.returncode != 0 and "N2SF_LAB_ONLY" in r.stderr, r.stdout + r.stderr  # 시험 자동 승인 표시는 시험 조립에서만
+    assert live == json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    r = _tool("policy-sign", "--pc-state", str(pc), "--draft-file", str(f), "--confirm", "interactive")
+    assert r.returncode == 0, r.stdout + r.stderr
+    row = [json.loads(x) for x in (pc / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()][-1]
+    assert row["kind"] == "policy_sign" and row["confirm"] == "interactive" and row["diff_base_issue"] == off["issue"] and row["diff_total"] >= 1
 
 
 def _approved(bundle: dict) -> list[str]:
     return [m["model_id"] for d in bundle["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"]]
 
 
-def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path):
-    # model gpt2|mock: 열쇠는 그대로(같은 pc-state), 기본 판만 바꿔 서명한다. 모의 모델은 어느 쪽에서도 승인돼 있고,
+def test_policy_base_follows_the_node_model_without_new_keys(dist, tmp_path, monkeypatch):
+    # model gpt2|mock: 열쇠는 그대로(같은 pc-state), 기본 판만 바꿔 초안 → 2인 승인 → 서명한다. 모의 모델은 어느 쪽에서도 승인돼 있고,
     # 승인 목록 밖의 모델(R01 바꿔치기의 distilgpt2·mock-llm-2)은 어느 쪽에서도 승인되지 않는다(D-DRF 그대로)
     pc = tmp_path / "pc"
     shutil.copytree(dist / "pc-state", pc)
-    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
-    r = _tool("policy", "--pc-state", str(pc), "--base", "gpt2")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gpt2" in r.stdout, r.stdout + r.stderr
-    gpt2 = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    ctl = _gw_control(dist, pc, tmp_path, monkeypatch)
+    skip = ("policy_live", "audit", "policy_drafts", "policy_archive")
+    keys = {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and not set(skip) & set(p.parts) and p.name not in ("policy_base.json", "policy_issue.json")}
+    gpt2, out = _send_policy(pc, ctl, [], base="gpt2")
+    assert "ext-ai 승인 모델 mock-llm-1,gpt2" in out, out
     assert _approved(gpt2) == ["mock-llm-1", "gpt2"] and gpt2["policy_version"].endswith("-gpt2")
-    path2 = vm_bundle.sign_policy(pc, ["ohttp_only"])  # 뒤의 서명(경로 ②·회귀·reset)도 바뀐 기본 판 위에 선다
+    model = next(m for d in gpt2["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gpt2")
+    assert model["provenance"]["approved_in"] == gpt2["approval"]["draft_id"]  # 새로 승인한 모델의 근거(GOV-REF-01)
+    assert model["provenance"]["registered_by"] == gpt2["approval"]["author_ref"] and model["provenance"]["approved_by"] == gpt2["approval"]["approver_ref"]
+    path2, _ = _send_policy(pc, ctl, ["ohttp_only"])  # 뒤의 서명(경로 ②·회귀·reset)도 바뀐 기본 판 위에 선다
     assert _approved(path2) == ["mock-llm-1", "gpt2"] and path2["experiments"]["ohttp_only"] is True
-    r = _tool("policy", "--pc-state", str(pc), "--base", "mock")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1)" in r.stdout
-    mock = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    same = next(m for d in path2["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gpt2")
+    assert same["provenance"] == model["provenance"]  # 그대로 둔 항목은 처음 승인한 근거를 이어 간다
+    mock, out = _send_policy(pc, ctl, [], base="mock")
+    assert "ext-ai 승인 모델 mock-llm-1)" in out
     assert _approved(mock) == ["mock-llm-1"] and not mock["policy_version"].endswith("-gpt2")
     assert mock["issue"] > path2["issue"] > gpt2["issue"]  # gw 는 낮은 발행 번호를 받지 않는다
     for b in (gpt2, path2, mock):
         assert not {"distilgpt2", "mock-llm-2"} & set(_approved(b))
     # gpt2 ↔ gemma3: 바꾸는 동안 두 공개 모델을 함께 승인하는 판을 거친다(n2sf.ps1 model). 승인 목록 밖은 그대로 D-DRF
-    both = _tool("policy", "--pc-state", str(pc), "--base", "gpt2,gemma3")
-    assert both.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gpt2,gemma-3-270m-it" in both.stdout, both.stdout + both.stderr
-    both = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    both, out = _send_policy(pc, ctl, [], base="gpt2,gemma3")
+    assert "ext-ai 승인 모델 mock-llm-1,gpt2,gemma-3-270m-it" in out, out
     assert both["policy_version"].endswith("-gpt2-gemma3")
-    r = _tool("policy", "--pc-state", str(pc), "--base", "gemma3")
-    assert r.returncode == 0 and "ext-ai 승인 모델 mock-llm-1,gemma-3-270m-it)" in r.stdout, r.stdout + r.stderr
-    gemma = json.loads((pc / "policy_live" / "policy_bundle.json").read_text(encoding="utf-8"))
+    gemma, out = _send_policy(pc, ctl, [], base="gemma3")
+    assert "ext-ai 승인 모델 mock-llm-1,gemma-3-270m-it)" in out, out
     assert _approved(gemma) == ["mock-llm-1", "gemma-3-270m-it"] and gemma["policy_version"].endswith("-gemma3")
     sha = [m["file_sha256"] for d in gemma["destinations"] if d["dest_id"] == "ext-ai" for m in d["approved_models"] if m["model_id"] == "gemma-3-270m-it"]
     assert sha == [PINS["gemma3"].weights_sha256]
     assert gemma["issue"] > both["issue"] > mock["issue"]
     for b in (both, gemma):
         assert not {"distilgpt2", "mock-llm-2"} & set(_approved(b))
-    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and "policy_live" not in p.parts and p.name not in ("policy_base.json", "policy_issue.json")}
+    assert keys == {p.relative_to(pc): p.read_bytes() for p in pc.rglob("*") if p.is_file() and not set(skip) & set(p.parts)
+                    and p.name not in ("policy_base.json", "policy_issue.json")}
+    signs = [json.loads(line) for line in (pc / "admin" / "audit" / "admin_audit.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert [r["kind"] for r in signs].count("policy_sign") >= 5 and all(r["kid"] == "ADM-AUDIT-01" for r in signs)  # 정책 배포 기록(FR-LOG-08)
+    assert all(r["draft_id"] and r["approver_ref"] != r["author_ref"] for r in signs if r["kind"] == "policy_sign")
     for bad in ("llama", "gpt2,llama"):
-        assert _tool("policy", "--pc-state", str(pc), "--base", bad).returncode != 0
+        assert _tool("policy-draft", "--pc-state", str(pc), "--base", bad).returncode != 0
 
 
 def test_regress_plan_covers_the_22_rows_once_in_suite_order():
@@ -602,6 +688,7 @@ case "$1" in
   du|mv|rm) "$@"; exit $? ;;
   -v) exit 1 ;;
   test) shift; test "$@"; exit $? ;;
+  tee) cat > /dev/null; exit 0 ;;
   install) shift; while [ $# -gt 0 ]; do case "$1" in -o|-g|-m) shift 2 ;; -d) shift ;; *) mkdir -p "$1"; shift ;; esac; done ;;
 esac
 exit 0
@@ -656,8 +743,12 @@ def _tar_gz(path: Path, files: dict[str, str]) -> None:
 def _bundle(folder: Path, role: str, *, ui: bool = True, model: str = "mock") -> Path:
     folder.mkdir(parents=True)
     compose = "services:\n  terminal:\n    image: n2sf-terminal:local\n" + ("  terminal_ui:\n    image: n2sf-terminal:local\n" if ui else "")
-    _tar_gz(folder / "code.tar.gz", {"docker-compose.yml": compose, f"deploy/vm/{role}/compose.override.yml": "services: {}\n",
-                                     "deploy/vm/term/compose.ui.yml": "services: {}\n", "deploy/compose.gpt2.yml": "services: {}\n"})
+    code = {"docker-compose.yml": compose, f"deploy/vm/{role}/compose.override.yml": "services: {}\n",
+            "deploy/vm/term/compose.ui.yml": "services: {}\n", "deploy/compose.gpt2.yml": "services: {}\n"}
+    if role in ("term", "term2"):  # 단말 방화벽 적용기(호스트 서비스, D5)가 쓰는 파일
+        code.update({"lab/agent/applier.py": "# applier\n", "config/terminal/profile.json": "{}\n", "config/terminal/isolate.json": "{}\n",
+                     "deploy/vm/term/n2sf-term-fw.service": (ROOT / "deploy" / "vm" / "term" / "n2sf-term-fw.service").read_text(encoding="utf-8")})
+    _tar_gz(folder / "code.tar.gz", code)
     state = {"state/core/key.json": "{}"}
     if role == "gw":
         state["state/policy_live/policy_bundle.json"] = json.dumps({"policy_version": "p-test", "issue": 1})

@@ -1,0 +1,4 @@
+# 팀 PC 검증자(dpverify) venv. 가중치·torch 없이 토큰 수 세기(tokenizers), 묶음 서명 확인·결과 서명(cryptography)만.
+tokenizers==0.23.3
+cryptography==51.0.0
+pyrage==1.4.0

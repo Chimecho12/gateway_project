@@ -9,6 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 MODE="${1:-local}"
 export PYTHONIOENCODING=utf-8  # 호스트(Windows) Python 이 파이프에 콘솔 코드 페이지(cp949)로 쓰면 결과 줄의 "일치" 를 못 읽는다
+export N2SF_LAB_ONLY=1  # 시험 조립 명시: 경로 ② 판을 시험용 자동 2인 승인으로 바꾼다(lab.tools.policy, W4 A-H2)
 PY="${PYTHON:-python3}"
 ST="${N2SF_STATE_ROOT:-state}"
 export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
@@ -16,6 +17,7 @@ export N2SF_ISSUER_STATE="${N2SF_ISSUER_STATE:-$ST/issuer}"
 issue_tokens || exit 2
 export N2SF_CORE_URL="${N2SF_CORE_URL:-http://127.0.0.1:8080}" N2SF_CONTROL_URL="${N2SF_CONTROL_URL:-http://127.0.0.1:8087}"
 export N2SF_STATE="$(pwd)/$ST/terminal"
+export N2SF_TERMINAL_CORE_URL="${N2SF_TERMINAL_CORE_URL:-https://127.0.0.1:8088}"  # local: 단말 인증서(mTLS) 수신
 export N2SF_ATTACK_RESULTS="${N2SF_ATTACK_RESULTS:-.run/attacks/results.jsonl}"
 mkdir -p "$(dirname "$N2SF_ATTACK_RESULTS")"
 LIVE="${N2SF_POLICY_LIVE_DIR:-$ST/policy_live}"
@@ -53,4 +55,6 @@ ctl uncertified off
 "$PY" -m lab.tools.policy apply default --state "$ST" --live "$LIVE"
 "$PY" -m lab.terminal.attack table --out "${N2SF_PATH_TABLE_OUT:-docs/path_comparison.md}"
 echo "불일치 $FAIL 건"
+# 회차 기록(FR-TST-09, run/archive). 결과 요약 줄과 종료 코드는 바꾸지 않는다(기록 실패는 경고만)
+"$PY" -m lab.tools.run_archive record --script path_table --mode "$MODE" --pass 0 --fail "$FAIL" >&2 || echo "회차 기록 못 함" >&2
 [ "$FAIL" -eq 0 ]

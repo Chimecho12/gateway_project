@@ -1,4 +1,4 @@
-// 화면이 쓰는 유일한 HTTP 경로. control(관리망) 또는 pathmon 의 /v1/* 만 부른다.
+// 화면이 쓰는 유일한 HTTP 경로. control(관리망) 관리 API /admin/*(정본) 또는 /v1/*(옛 경로·pathmon 중계)만 부른다.
 // 응답은 JSON 으로만 읽고(HTML 로 해석하지 않음), 원문·식별자 원값 필드가 하나라도 있으면 그리지 않는다.
 import { clearToken, getToken } from "./auth";
 
@@ -99,10 +99,69 @@ export function apiGetConditional<T>(path: string, etag: string | null, signal?:
   return exchange<T>(path, { signal, etag });
 }
 
-async function exchange<T>(path: string, opts: RequestOptions): Promise<Conditional<T>> {
-  if (!/^\/v1\/[A-Za-z0-9/_.?=&%-]*$/.test(path) || path.includes("..")) {
+function checkPath(path: string): void {
+  if (!/^\/(?:v1|admin)\/[A-Za-z0-9/_.?=&%-]*$/.test(path) || path.includes("..")) {
     throw new ApiError("bad_path", 0, `허용하지 않는 경로: ${path}`);
   }
+}
+
+/** 내려받기 결과. sha256 은 서버가 x-n2sf-export-sha256 으로 알려 준 파일 해시(화면에 보여 대조용). */
+export interface Download {
+  blob: Blob;
+  filename: string;
+  sha256: string | null;
+}
+
+/**
+ * 증적 내보내기 같은 첨부 파일 받기(FR-LOG-07). JSON 이 아닌 파일(CSV)도 받으므로 본문을 해석하지 않고 Blob 으로만 넘긴다.
+ * 서버가 attachment 로 보낸 응답만 받는다. 오류 응답은 JSON 으로 읽어 같은 ApiError 로 바꾼다.
+ */
+export async function apiDownload(path: string): Promise<Download> {
+  checkPath(path);
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.authorization = `Bearer ${token}`;
+  let res: Response;
+  try {
+    res = await fetch(path, { method: "GET", headers, credentials: "omit", cache: "no-store", redirect: "error" });
+  } catch {
+    throw new ApiError("network", 0, "서버에 닿지 않음");
+  }
+  if (!res.ok) {
+    let data: unknown = null;
+    try {
+      data = JSON.parse(await res.text());
+    } catch {
+      data = null;
+    }
+    const err = errorFrom(res.status, data);
+    if (err.kind === "auth") clearToken();
+    throw err;
+  }
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const m = /^attachment; filename="(n2sf-evidence-[0-9TZ]+\.(?:json|csv))"$/.exec(disposition);
+  if (!m?.[1]) throw new ApiError("http", res.status, "내려받기 응답 형식이 아니다");
+  return { blob: await res.blob(), filename: m[1], sha256: res.headers.get("x-n2sf-export-sha256") };
+}
+
+/** 받은 Blob 을 파일로 저장하게 한다. 임시 주소는 바로 거둔다(revokeObjectURL). */
+export function saveDownload(d: Download): void {
+  const url = URL.createObjectURL(d.blob);
+  try {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = d.filename;
+    a.rel = "noopener";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function exchange<T>(path: string, opts: RequestOptions): Promise<Conditional<T>> {
+  checkPath(path);
   const headers: Record<string, string> = { accept: "application/json" };
   const token = getToken();
   if (token) headers.authorization = `Bearer ${token}`;

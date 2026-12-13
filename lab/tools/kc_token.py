@@ -17,7 +17,7 @@ from backend.common.oidc import jwk_thumbprint
 
 BASE = os.environ.get("N2SF_KC_URL", "http://keycloak:8080/realms/n2sf").rstrip("/")
 CLIENT_ID = "n2sf-terminal"
-USERS = ("lab-user", "lab-experimenter", "lab-admin", "lab-admin2")
+USERS = ("lab-user", "lab-experimenter", "lab-admin", "lab-admin2", "lab-auditor")
 
 
 def token(user: str, password: str) -> str:

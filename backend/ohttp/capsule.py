@@ -121,3 +121,38 @@ def open_request(key_id: int, private_key: bytes, enc_request: bytes) -> tuple[b
     except Exception as exc:
         raise OhttpError("요청 캡슐을 열 수 없음(변조 또는 키 불일치)") from exc
     return request, ServerContext(enc, ctx.export(RESPONSE_LABEL, NK))
+
+
+def encode_key_configs(configs: list[bytes]) -> bytes:
+    """application/ohttp-keys(RFC 9458 3.2절): 키 설정마다 2바이트 길이를 앞에 붙여 잇는다."""
+    out = b""
+    for c in configs:
+        if not 0 < len(c) < 0x10000:
+            raise OhttpError("키 설정 길이 오류")
+        out += len(c).to_bytes(2, "big") + c
+    return out
+
+
+def decode_key_configs(data: bytes) -> list[bytes]:
+    """application/ohttp-keys 를 키 설정 목록으로. 잘렸거나 지원하지 않는 설정이 있으면 OhttpError."""
+    out, pos = [], 0
+    while pos < len(data):
+        if pos + 2 > len(data):
+            raise OhttpError("키 설정 목록이 잘림")
+        size = int.from_bytes(data[pos : pos + 2], "big")
+        config = data[pos + 2 : pos + 2 + size]
+        if size == 0 or len(config) != size:
+            raise OhttpError("키 설정 목록이 잘림")
+        parse_key_config(config)
+        out.append(config)
+        pos += 2 + size
+    if not out:
+        raise OhttpError("키 설정 없음")
+    return out
+
+
+def request_key_id(enc_request: bytes) -> int:
+    """요청 캡슐 머리말의 key_id(노드가 어느 비밀키로 열지 고른다)."""
+    if not enc_request:
+        raise OhttpError("빈 요청 캡슐")
+    return enc_request[0]

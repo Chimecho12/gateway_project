@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:n2sf:control:evidence-export:1",
+  "title": "증적 내보내기 묶음 판 1(FR-LOG-07, IF-UI-02)",
+  "description": "통제 ID 별 판정 건수·확인 상태·최근 사례(request_ref·시각·기록 위치)·기록 위치. 판정 기록 색인만으로 만들며 원문·탐지 값·sub·단말 ID·요청 ID 원값·열쇠는 담지 않는다. digest 는 digest 칸을 뺀 묶음의 JCS SHA-256",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "export_version",
+    "generated_at",
+    "policy_version",
+    "dictionary_version",
+    "record_version",
+    "period",
+    "records",
+    "location",
+    "controls",
+    "digest"
+  ],
+  "properties": {
+    "export_version": {
+      "const": "1"
+    },
+    "generated_at": {
+      "type": "number"
+    },
+    "policy_version": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "dictionary_version": {
+      "type": "string",
+      "maxLength": 16
+    },
+    "record_version": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 8
+    },
+    "period": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "since",
+        "until"
+      ],
+      "properties": {
+        "since": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "until": {
+          "type": [
+            "number",
+            "null"
+          ]
+        }
+      }
+    },
+    "records": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "type": "string",
+            "maxLength": 200
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ]
+      }
+    },
+    "controls": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "control_id",
+          "confirmed",
+          "scope",
+          "count",
+          "by_action",
+          "by_code",
+          "recent",
+          "location"
+        ],
+        "properties": {
+          "control_id": {
+            "type": "string",
+            "maxLength": 32
+          },
+          "confirmed": {
+            "type": "boolean",
+            "description": "통제 ID 를 원문으로 확인했는가(NFR-POL-07). 아니면 '부록 1 확인 필요'"
+          },
+          "scope": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "by_action": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "by_code": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "recent": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "request_ref",
+                "ts",
+                "action",
+                "codes",
+                "location"
+              ],
+              "properties": {
+                "request_ref": {
+                  "anyOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$"
+                    }
+                  ]
+                },
+                "ts": {
+                  "type": "number"
+                },
+                "action": {
+                  "enum": [
+                    "PASS",
+                    "BLOCK",
+                    "HOLD"
+                  ]
+                },
+                "codes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 16
+                  }
+                },
+                "location": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "maxLength": 80
+                }
+              }
+            }
+          },
+          "location": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          }
+        }
+      }
+    },
+    "digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    }
+  }
+}
