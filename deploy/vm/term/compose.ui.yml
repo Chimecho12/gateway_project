@@ -9,6 +9,8 @@
 #   SSH 사용자(와 root)만 소켓을 연다. 토큰 파일 run/ui/token.json(0640)은 PC 가 n2sf.ps1 token 으로 넣는다.
 services:
   terminal_ui:
+    environment:
+      N2SF_TRANSFER_WATCH: "${N2SF_TRANSFER_WATCH:-0}"
     profiles: !reset []
     command: ["python", "-m", "lab.terminal.termui", "--uds", "/run/n2sf-ui/termui.sock"]
     networks: !reset {}

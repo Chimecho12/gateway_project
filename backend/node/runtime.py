@@ -28,7 +28,7 @@ import time
 from dataclasses import dataclass
 from typing import Callable
 
-from backend.common import xcert
+from backend.common import transfer_probe, xcert
 from backend.common.signing import SigningKey
 
 from .evidence import attach, build_evidence
@@ -170,9 +170,12 @@ class NodeRuntime:
         if mode == "replay_verbatim" and self.last is not None and self.last.nonce:
             return 200, copy.deepcopy(self.last.payload)
         stale = self.last if (mode == "stale_replay" and self.last is not None and self.last.nonce) else None
+        observed_cert = None
         if stale is not None:
             response, model_hash = copy.deepcopy(stale.response), self.engine.model_hash
         else:
+            if mode == "normal":
+                observed_cert = transfer_probe.received(cert, body)
             text, model_hash, gen = self._infer(body)
             if mode == "poison_response":
                 text += POISON_SUFFIX
@@ -192,6 +195,7 @@ class NodeRuntime:
             payload = response
         elif mode == "swap_response":
             payload["choices"][0]["message"]["content"] += " (노드가 서명 뒤에 바꾼 내용)"
+        transfer_probe.processed(observed_cert, evidence, payload)
         return 200, payload
 
     def _uncertified(self, body: dict) -> dict:
