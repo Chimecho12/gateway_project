@@ -548,7 +548,7 @@
     const t = VM.tick;
     $("vmRecInfo").textContent = VM.active
       ? `${VM.file} · control 관측 ${t ? `${t.polls}회 · 마지막 ${t.rtt_ms} ms · 이벤트 번호 ${t.last_seq} · ${t.link_up ? "연결됨" : "연결 안 됨"}${t.hot ? " · 빠른 관측" : ""}` : "시작 중"}`
-      : "시작하면 control 관측을 따라가며 모든 관측을 녹화합니다. 단계를 실행하면 자동으로 시작합니다.";
+      : "";
   }
 
   async function vmRecToggle() {

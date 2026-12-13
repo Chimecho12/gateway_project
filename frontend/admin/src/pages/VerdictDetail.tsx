@@ -7,7 +7,6 @@ import { PageHead } from "../../../shared/components/Shell";
 import { StageTrail } from "../../../shared/components/StageTrail";
 import { KeyValues, Loadable } from "../../../shared/components/Status";
 import { STAGE_NAMES, stageEvidence } from "../../../shared/components/VerdictEvidence";
-import { CLAIMS } from "../../../shared/claims";
 import { fmtTime, shortRef } from "../../../shared/format";
 import { href } from "../../../shared/router";
 import type { AuditAttachment, VerdictRecord } from "../../../shared/types/api";
@@ -122,7 +121,6 @@ export function VerdictDetail({ requestRef }: { requestRef: string }) {
                   <div className="card" data-testid="audit-card">
                     <h2>사후 표본 감사</h2>
                     <KeyValues items={auditRows(r.audit as unknown as AuditAttachment)} />
-                    <p className="small muted">실시간 판정과 따로 정하는 감사 결과다(판정 코드는 바뀌지 않는다). 정지는 제안만 하고 사람이 결정한다.</p>
                   </div>
                 ) : null}
                 <div className="card">
@@ -144,9 +142,8 @@ export function VerdictDetail({ requestRef }: { requestRef: string }) {
                     {otherCodes(r, current).length > 0 ? (
                       <CodeExplain codes={otherCodes(r, current)} />
                     ) : (
-                      <p className="small muted">이 요청의 코드는 모두 고른 단계의 근거에 있다.</p>
+                      <p className="small muted">다른 단계의 코드 없음</p>
                     )}
-                    <p className="small muted">{CLAIMS.mapping}</p>
                   </div>
                 </div>
               </>

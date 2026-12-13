@@ -4,7 +4,6 @@
 import { DataTable } from "../../../shared/components/DataTable";
 import { PageHead } from "../../../shared/components/Shell";
 import { KeyValues, Loadable, Refresh } from "../../../shared/components/Status";
-import { CLAIMS } from "../../../shared/claims";
 import { shortRef } from "../../../shared/format";
 import type { DeliveryView, DropReason, OhttpView, RejectReason } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
@@ -35,7 +34,6 @@ export function DeliveryCard() {
   return (
     <div className="card">
       <h2>텔레메트리 전달</h2>
-      <p className="small muted">{CLAIMS.delivery}</p>
       <Loadable state={state}>
         {(d) => (
           <>
@@ -77,7 +75,7 @@ export function OhttpPage() {
   const state = useApi<OhttpView>("/v1/pathmon/ohttp", 5000);
   return (
     <>
-      <PageHead title="OHTTP 상태" lead={`${CLAIMS.ohttpEffect} ${CLAIMS.ohttpEnd}`} right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />} />
+      <PageHead title="OHTTP 상태" right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />} />
       <Loadable state={state}>
         {(o) => {
           const req = o.counts["message/ohttp-req"];
@@ -103,8 +101,7 @@ export function OhttpPage() {
                     {o.unencapsulated_responses}
                   </p>
                   <p className="small muted" data-testid="unencapsulated-window">
-                    최근 {o.unencapsulated_window.window_s}초 {o.unencapsulated_window.count}건. 정책: {o.unencapsulated_policy ?? "-"}(상태 번호와 상관없이 버리고 센다.
-                    판정 코드는 200 이면 T-RES, 400 이면 T-REQ, 그 밖은 T-NET)
+                    최근 {o.unencapsulated_window.window_s}초 {o.unencapsulated_window.count}건 · 정책 {o.unencapsulated_policy ?? "-"}
                   </p>
                 </div>
               </div>
@@ -138,10 +135,6 @@ export function OhttpPage() {
                     },
                   ]}
                 />
-                <p className="small muted">
-                  핀 대조는 egress 송신 검사(TransportGuard)의 B-KEY 검사이고 늘 켜져 있다. egress 는 보낼 때마다 릴레이를 거쳐 노드의 키 설정 게시값을 받아
-                  핀과 비교하고, 다르거나 핀이 없으면 보내지 않는다(PC03). 핀 갱신은 관리자 승인 뒤 정책 서명으로만 한다(제안은 위험 규칙 화면).
-                </p>
               </div>
               <div className="grid-2">
                 <div className="card">
@@ -160,7 +153,6 @@ export function OhttpPage() {
                       ["다를 때 동작", o.posting.on_mismatch === "suspend" ? "경고 뒤 목적지 정지" : "경고만"],
                     ]}
                   />
-                  <p className="small muted">모든 기관이 같은 릴레이에서 같은 게시값을 받는다고 가정한다(조건 C2). 이 기관만 다른 키 설정을 받았으면 표시한다.</p>
                 </div>
                 <div className="card">
                   <h2>크기 패딩(PC09)</h2>
@@ -170,10 +162,6 @@ export function OhttpPage() {
                       ["구간 크기", `${o.padding.bucket_bytes}바이트`],
                     ]}
                   />
-                  <p className="small muted">
-                    켜면 egress 가 캡슐 안 BHTTP 요청 끝에 0 바이트를 붙여 구간 배수로 맞춘다. 꺼진 채 캡슐을 보내면 정책 판마다 한 번 패딩 권고(PC09)를 낸다.
-                    릴레이는 여전히 구간 단위의 크기를 본다.
-                  </p>
                 </div>
               </div>
             </>

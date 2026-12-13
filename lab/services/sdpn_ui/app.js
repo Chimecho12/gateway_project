@@ -433,7 +433,7 @@
 
   function renderTrajectory(decisions) {
     const pts = decisions.slice(-40);
-    if (!pts.length) { $("liveTrajectory").innerHTML = '<p class="empty">요청이 누적되면 신뢰도 추이가 표시됩니다.</p>'; return; }
+    if (!pts.length) { $("liveTrajectory").innerHTML = '<p class="empty">아직 요청이 없습니다.</p>'; return; }
     const W = 540, H = 132, L = 34, R = 10, T = 10, B = 20;
     const x = (i) => L + (pts.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
     const y = (v) => T + (1 - Math.max(0, Math.min(1, v))) * (H - T - B);

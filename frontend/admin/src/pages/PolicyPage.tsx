@@ -47,7 +47,6 @@ export function PolicyPage() {
     <>
       <PageHead
         title="정책"
-        lead="control 이 서명·승인서를 확인해 적재한 현재 정책 묶음이다. 바꾸려면 초안을 만들고 다른 관리자가 승인한 뒤 관리 PC 도구가 서명·배포한다. 정지는 자동(닫는 방향)으로 될 수 있고, 재개는 두 관리자 승인을 거친다."
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       <Loadable state={state}>

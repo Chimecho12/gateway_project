@@ -11,7 +11,6 @@ import { StageTrail } from "../../../shared/components/StageTrail";
 import { KeyValues, Loadable, Refresh } from "../../../shared/components/Status";
 import { STAGE_NAMES, stageEvidence } from "../../../shared/components/VerdictEvidence";
 import { describeError } from "../../../shared/api";
-import { CLAIMS } from "../../../shared/claims";
 import { RESULT_LABEL, toneOfResult } from "../../../shared/codes";
 import { fmtMs, fmtTime, shortRef } from "../../../shared/format";
 import { firstStage, traceRows, type TraceRow } from "../../../shared/trace";
@@ -29,7 +28,6 @@ export function TraceList() {
     <>
       <PageHead
         title="요청 추적"
-        lead={`요청을 고르면 단계별 결과·코드·통제 ID 와 판정 근거를 연다. ${CLAIMS.noRaw}`}
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       <Loadable state={state}>
@@ -60,7 +58,7 @@ export function TraceList() {
 }
 
 function StepFacts({ row }: { row: TraceRow }) {
-  if (row.steps.length === 0) return <p className="muted small">이 단계까지 오지 않았다(앞 단계에서 끝났거나 이 경로에 없는 단계).</p>;
+  if (row.steps.length === 0) return <p className="muted small">도달 안 함</p>;
   return (
     <>
       {row.steps.map((s, i) => (

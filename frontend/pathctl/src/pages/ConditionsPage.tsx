@@ -4,7 +4,6 @@
 import { DataTable } from "../../../shared/components/DataTable";
 import { PageHead } from "../../../shared/components/Shell";
 import { Loadable, Refresh } from "../../../shared/components/Status";
-import { CLAIMS } from "../../../shared/claims";
 import type { ConditionsView, ConditionState } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
 
@@ -44,7 +43,7 @@ export function ConditionsPage() {
   const board = useApi<ConditionsView>("/v1/pathmon/conditions", 5000);
   return (
     <>
-      <PageHead title="비식별 조건" lead={CLAIMS.controlScope} right={<Refresh onClick={board.reload} updatedAt={board.updatedAt} loading={board.loading} />} />
+      <PageHead title="비식별 조건" right={<Refresh onClick={board.reload} updatedAt={board.updatedAt} loading={board.loading} />} />
       <Loadable state={board}>
         {(b) => (
           <div className="card" data-testid="conditions">

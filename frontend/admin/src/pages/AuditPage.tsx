@@ -57,7 +57,6 @@ export function AuditPage() {
     <>
       <PageHead
         title="조작 기록"
-        lead="관리 조작과 판정 기록 조회·내보내기를 추가 전용 사슬(HMAC)로 남긴 기록이다. 행위자는 참조값만 보인다."
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       <div className="card row">

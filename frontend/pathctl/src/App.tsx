@@ -36,7 +36,7 @@ export function App() {
   else body = <FlowPage />;
   return (
     <TokenGate app="경로 관제" allowAnonymous>
-      <Shell title="경로 관제" sub="기관 밖 구간의 경로·보호 방식·판정 관제" nav={NAV} current={page === "trace" ? "trace" : NAV.some((n) => n.id === page) ? page : "flow"}>
+      <Shell title="경로 관제" nav={NAV} current={page === "trace" ? "trace" : NAV.some((n) => n.id === page) ? page : "flow"}>
         {body}
       </Shell>
     </TokenGate>

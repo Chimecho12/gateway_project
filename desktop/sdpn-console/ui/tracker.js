@@ -320,7 +320,7 @@
     </div>
     <div class="trk-body">
       <section class="trk-topo">
-        <div class="trk-sec-h"><b>실제 5-VM 경로</b><small data-r="topoNote">관측된 것만 표시 · 점선 = 배정(아직 응답 전), 실선 = 완료(실측)</small></div>
+        <div class="trk-sec-h"><b>실제 5-VM 경로</b></div>
         ${topoSvg()}
         <div class="trk-now" data-r="now"></div>
       </section>
@@ -331,9 +331,9 @@
       </aside>
     </div>
     <div class="trk-lower">
-      <section class="trk-pane"><div class="trk-sec-h"><b>요청 · gw 실측 단계 시간</b><small>gw core perf_counter 측정값</small></div><div data-r="wf" class="trk-wf"></div></section>
-      <section class="trk-pane"><div class="trk-sec-h"><b>관측 기록</b><small>gw core 이벤트 · 연결 · VirtualBox · 단계</small></div><div data-r="log" class="trk-log"></div></section>
-      <section class="trk-pane"><div class="trk-sec-h"><b>PC 도구 출력</b><small>n2sf.ps1 실제 출력(비밀값 가림)</small></div><pre data-r="tool" class="trk-tool"></pre></section>
+      <section class="trk-pane"><div class="trk-sec-h"><b>요청 · gw 실측 단계 시간</b></div><div data-r="wf" class="trk-wf"></div></section>
+      <section class="trk-pane"><div class="trk-sec-h"><b>관측 기록</b></div><div data-r="log" class="trk-log"></div></section>
+      <section class="trk-pane"><div class="trk-sec-h"><b>PC 도구 출력</b></div><pre data-r="tool" class="trk-tool"></pre></section>
     </div>
     <div class="trk-tl">
       <div class="trk-tl-ctl">
@@ -350,7 +350,7 @@
         <div class="trk-tl-head" data-r="head"></div>
       </div>
     </div>
-    <div class="trk-empty" data-r="empty"><b>관측 기록이 아직 없습니다</b><span>왼쪽에서 환경 점검 뒤 ‘추적·녹화 시작’ 을 누르거나 녹화 목록에서 재생할 기록을 고르세요.</span></div>`;
+    <div class="trk-empty" data-r="empty"><b>관측 기록이 아직 없습니다</b></div>`;
   }
 
   // ------------------------------------------------------------------ 추적기

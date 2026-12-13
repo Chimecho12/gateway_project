@@ -9,7 +9,6 @@ import { DataTable } from "../../../shared/components/DataTable";
 import { FlowDiagram, type FlowEdgeSpec, type FlowNodeSpec } from "../../../shared/components/FlowDiagram";
 import { PageHead } from "../../../shared/components/Shell";
 import { KeyValues, Loadable, Refresh } from "../../../shared/components/Status";
-import { CLAIMS } from "../../../shared/claims";
 import { RESULT_LABEL, toneOfHealth, toneOfResult, type Tone } from "../../../shared/codes";
 import { countsText, fmtTime, shortRef } from "../../../shared/format";
 import { navigate } from "../../../shared/router";
@@ -212,7 +211,6 @@ function RelayTable({ f }: { f: FlowView }) {
           { key: "s", header: "상태", render: (r) => <span className={`badge tone-${r.pc05 === "bad" ? "bad" : r.pc05 === "ok" ? "ok" : "idle"}`}>{PC05_LABEL[r.pc05] ?? r.pc05}</span> },
         ]}
       />
-      <p className="small muted">전환 단추는 없다. 위험·통제의 전환 제안을 초안으로 불러와 두 관리자가 승인하고 관리 PC 가 서명해야 바뀐다(GOV-POL-03).</p>
     </div>
   );
 }
@@ -226,7 +224,7 @@ export function FlowPage() {
   const spec = useMemo(() => (flow.data ? buildFlow(flow.data, ohttp.data) : null), [flow.data, ohttp.data]);
   return (
     <>
-      <PageHead title="흐름도" lead={`${CLAIMS.ohttpScope} ${CLAIMS.inside}`} right={<Refresh onClick={flow.reload} updatedAt={flow.updatedAt} loading={flow.loading} />} />
+      <PageHead title="흐름도" right={<Refresh onClick={flow.reload} updatedAt={flow.updatedAt} loading={flow.loading} />} />
       <Loadable state={flow}>
         {(f) => {
           const seg = f.segments.find((s) => s.segment_id === selected);
@@ -235,13 +233,10 @@ export function FlowPage() {
               <ExperimentBanner reasons={experimentReasons({ transport_mode: f.transport_mode })} />
               <div className="card">
                 {spec ? <FlowDiagram label="경로 흐름도" nodes={spec.nodes} edges={spec.edges} selected={selected} onSelectEdge={onSelect} /> : null}
-                <p className="small muted">
-                  선 이름표를 누르면 그 구간을 누가 보는지 아래에 연다. 선 색: 초록 정상, 주황 주의(차단 코드 있음), 빨강 이상(노드 쪽 위반 코드). 점선은 대기 경로다.
-                </p>
               </div>
               <div className="grid-2">
                 <div className="card">
-                  {seg ? <SeesTable s={seg} /> : selected?.includes("relay-b") ? <RelayNote r={relayPair(f).backup} /> : <p className="muted">구간을 고르면 여기에 보인다.</p>}
+                  {seg ? <SeesTable s={seg} /> : selected?.includes("relay-b") ? <RelayNote r={relayPair(f).backup} /> : <p className="muted">고른 구간이 없다.</p>}
                 </div>
                 <div className="card">
                   <h3>구간 목록</h3>

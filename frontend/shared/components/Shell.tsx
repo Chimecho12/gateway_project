@@ -10,14 +10,13 @@ export interface NavItem {
   later?: boolean;
 }
 
-export function Shell({ title, sub, nav, current, children }: { title: string; sub: string; nav: NavItem[]; current: string; children: ReactNode }) {
+export function Shell({ title, nav, current, children }: { title: string; nav: NavItem[]; current: string; children: ReactNode }) {
   const token = useToken();
   const info = tokenInfo(token);
   return (
     <div className="shell">
       <nav className="shell-nav" aria-label="화면 메뉴">
         <h1>{title}</h1>
-        <p className="sub">{sub}</p>
         <ul>
           {nav.map((n) => (
             <li key={n.id}>
@@ -49,7 +48,7 @@ export function Shell({ title, sub, nav, current, children }: { title: string; s
 
 export function PageHead({ title, lead, right }: { title: string; lead?: ReactNode; right?: ReactNode }) {
   return (
-    <header className="row" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
+    <header className="row page-head" style={{ justifyContent: "space-between", alignItems: "flex-start" }}>
       <div>
         <h2 className="page-title">{title}</h2>
         {lead ? <p className="page-lead">{lead}</p> : null}

@@ -10,7 +10,6 @@ import { DataTable } from "../../../shared/components/DataTable";
 import { PageHead } from "../../../shared/components/Shell";
 import { Loadable, Refresh } from "../../../shared/components/Status";
 import { apiPost, describeError } from "../../../shared/api";
-import { CLAIMS } from "../../../shared/claims";
 import { fmtTime, shortRef } from "../../../shared/format";
 import type { ActionsView, ApprovalProposal, ApprovalsView, ControlProposal, RuleRow, RulesView } from "../../../shared/types/api";
 import { useApi } from "../../../shared/useApi";
@@ -111,7 +110,7 @@ export function RiskPage() {
 
   return (
     <>
-      <PageHead title="위험·통제" lead={CLAIMS.controlScope} right={<Refresh onClick={rules.reload} updatedAt={rules.updatedAt} loading={rules.loading} />} />
+      <PageHead title="위험·통제" right={<Refresh onClick={rules.reload} updatedAt={rules.updatedAt} loading={rules.loading} />} />
       {message ? (
         message.ok ? (
           <div className="banner banner-later" role="status">
@@ -125,7 +124,7 @@ export function RiskPage() {
       <div className="card">
         <h2>재개 승인</h2>
         {!token ? (
-          <p className="small muted">재개 요청·승인은 관리망 control 에서 연 화면에서 관리자 토큰으로 한다(이 화면은 경계 VM 내부 읽기 전용).</p>
+          <p className="small muted">관리망 control 화면에서만 할 수 있다.</p>
         ) : (
           <>
             <p className="small">

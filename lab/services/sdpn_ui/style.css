@@ -60,7 +60,9 @@ body.workbench .wb-top {
 }
 body.workbench .wb-top .pane-head { padding: 8px 16px; }
 body.workbench .wb-top .topo-canvas { flex: 1; display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 2px 8px; }
-body.workbench .wb-top .topo-svg { max-height: 196px; }
+/* 토폴로지는 받은 높이 안에서만 비율대로 맞춘다(그림의 본래 높이가 페이지 높이를 밀지 않도록 크기 격리) */
+body.workbench .wb-top .topo-canvas { contain: size; min-height: 150px; }
+body.workbench .wb-top .topo-svg { width: 100%; height: 100%; }
 body.workbench .wb-top .timeline-9 { padding: 7px 12px; }
 body.workbench .wb-top .verdict-strip { padding: 7px 16px; }
 body.workbench .studio-right {
@@ -72,7 +74,7 @@ body.workbench .studio-right {
 }
 body.workbench .studio-right .axis-gauge { padding: 18px 16px 10px; }
 body.workbench .studio-right .formula-box { margin: 8px 16px; padding: 8px 10px; }
-body.workbench .studio-right .feat-table-wrap { max-height: 180px; }
+body.workbench .studio-right .feat-table-wrap { flex: 1 1 0; min-height: 130px; max-height: none; }
 body.workbench .dock-body {
   grid-column: 2;
   grid-row: 2;
@@ -83,12 +85,13 @@ body.workbench .dock-body {
   flex-direction: column;
   gap: 12px;
 }
-body.workbench #dockNetflow,
-body.workbench #dockGov { display: block !important; }
+body.workbench #dockNetflow { display: flex !important; flex-direction: column; flex: 1 1 0; min-height: 150px; }
+body.workbench #dockGov { display: block !important; flex: none; }
 body.workbench #dockTrace,
 body.workbench #dockChart { display: none !important; }
 body.workbench .gov-grid { grid-template-columns: 1fr; gap: 10px; }
 body.workbench .tbl-scroll { max-height: 125px; }
+body.workbench #dockNetflow .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
 
 button, input { font: inherit; }
 button { cursor: pointer; border: 0; transition: background .12s ease, border-color .12s ease, color .12s ease; }
@@ -467,11 +470,49 @@ td { padding: 8px; border-bottom: 1px solid var(--line-soft); color: var(--ink);
 .link-strip b { display: block; font-size: 12.5px; }
 .link-strip small { display: block; font-family: var(--mono); font-size: 10.5px; color: var(--muted); margin-top: 3px; }
 
-.note-line { font-size: 11px; color: var(--muted); margin-top: 10px; line-height: 1.55; }
 .svg-wrap { width: 100%; overflow-x: auto; }
 .svg-wrap svg { display: block; width: 100%; height: auto; }
 .empty { font-size: 11.5px; color: var(--muted); text-align: center; padding: 16px 8px; }
 .toast { position: fixed; right: 18px; bottom: 18px; background: #0f172a; color: #fff; padding: 9px 14px; border-radius: 7px; font-size: 12px; z-index: 60; box-shadow: 0 6px 20px rgba(15, 23, 42, .22); }
+
+/* 창 크기를 따라 늘어나는 배치(가로 1181px 이상, 워크벤치 제외).
+   탭 판은 화면 높이를 다 채우고, 표·목록 같은 스크롤 영역이 남는 높이를 나눠 갖는다.
+   flex-basis 0 + min-height 로 두어 내용이 길어도 페이지를 밀지 않고 영역 안에서 스크롤한다.
+   창이 작으면 min-height 까지만 줄고 그 아래로는 페이지가 스크롤된다. */
+@media (min-width: 1181px) {
+  /* 실시간 데이터 평면: 아래 도킹 영역과 오른쪽 특징표가 남는 높이를 채운다 */
+  body:not(.workbench) #liveTab .studio-split { flex: 1 0 auto; min-height: 0; }
+  body:not(.workbench) #liveTab .dock-body { flex: 1 1 0; min-height: 250px; display: flex; flex-direction: column; }
+  body:not(.workbench) #liveTab .dock-pane { flex: 1 1 0; min-height: 0; display: flex; flex-direction: column; }
+  body:not(.workbench) #liveTab #dockGov, body:not(.workbench) #liveTab #dockChart { display: block; flex: none; }
+  body:not(.workbench) #liveTab .trace-split { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  body:not(.workbench) #liveTab .request-list { max-height: none; }
+  body:not(.workbench) #liveTab .trace-right { min-height: 0; }
+  body:not(.workbench) #liveTab .timeline { flex: 1 1 0; min-height: 90px; max-height: none; }
+  body:not(.workbench) #liveTab #dockNetflow .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+  body:not(.workbench) #liveTab .feat-table-wrap { flex: 1 1 0; min-height: 240px; max-height: none; }
+
+  /* 게이트웨이 · 경로: 두 줄의 표가 높이를 반씩 나눠 끝까지 채운다 */
+  #gatewayTab > .split-2 { flex: 1 1 0; min-height: 230px; grid-template-rows: minmax(0, 1fr); }
+  #gatewayTab > .split-2 > .flat-section { display: flex; flex-direction: column; min-height: 0; }
+  #gatewayTab .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+
+  /* 정량 평가: 공격 시나리오 표가 아래 남는 공간을 다 채운다(행 높이를 늘린다) */
+  #evalTab > .split-2 { flex: none; }
+  #evalTab > .flat-section { flex: 1 0 auto; display: flex; flex-direction: column; }
+  #evalTab > .flat-section > .tbl-scroll { flex: 1 0 auto; max-height: none; overflow: visible; }
+  #evalTab > .flat-section > .tbl-scroll > table { height: 100%; }
+  #evalTab > .flat-section thead tr { height: 1px; }
+
+  /* 단말 신뢰 · 할당표: 단말 표가 남는 높이를 채우고 할당 규칙 표는 그대로 */
+  #termsTab > .flat-section:first-child { flex: 1 1 0; min-height: 200px; display: flex; flex-direction: column; }
+  #termsTab > .flat-section:first-child .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }
+  #termsTab > .flat-section + .flat-section { flex: none; }
+  #termsTab > .flat-section + .flat-section .tbl-scroll { max-height: none; }
+
+  /* 시스템 구성 · 헬스: 위 두 칸이 늘어나 세로 구분선이 아래까지 이어진다 */
+  #envTab > .split-2 { flex: 1 0 auto; }
+}
 
 @media (max-width: 1180px) {
   .studio-split, .split-2, .gov-grid { grid-template-columns: 1fr; }

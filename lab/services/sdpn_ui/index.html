@@ -239,7 +239,7 @@
               <span id="decision" class="v-code">READY</span>
               <div class="v-copy">
                 <b id="reason">업무 단말 또는 시연 시나리오에서 질의를 보내면 실시간 패킷이 추적됩니다.</b>
-                <span id="decisionDetail">게이트웨이 판정과 NetFlow 레코드만 반영하며 질문·응답 원문은 수집하지 않습니다.</span>
+                <span id="decisionDetail"></span>
               </div>
               <span id="grade" class="v-grade">등급 —</span>
             </div>
@@ -259,10 +259,10 @@
                 <div class="trace-split">
                   <div id="requestList" class="request-list"><p class="empty">아직 관측된 요청이 없습니다.</p></div>
                   <div class="trace-right">
-                    <div id="timeline" class="timeline"><p class="empty">요청을 선택하면 단계별 이벤트와 ML 수식이 표시됩니다.</p></div>
+                    <div id="timeline" class="timeline"><p class="empty">선택된 요청이 없습니다.</p></div>
                     <table class="mini-tbl">
                       <thead><tr><th>후보 목적지</th><th>구역</th><th>적격</th><th>제외 사유</th><th>집행</th></tr></thead>
-                      <tbody id="candidates"><tr><td colspan="5" class="empty">요청 선택 시 후보 목적지 비교가 표시됩니다.</td></tr></tbody>
+                      <tbody id="candidates"><tr><td colspan="5" class="empty">선택된 요청이 없습니다.</td></tr></tbody>
                     </table>
                   </div>
                 </div>
@@ -373,7 +373,7 @@
             <!-- 수식 블록 (시안 B) -->
             <div class="formula-box">
               <div class="f-sym">TS = 1 − σ(((b + Σ wᵢ · zᵢ) − c) / T)</div>
-              <div id="formulaSubst" class="f-subst">요청이 들어오면 실제 대입된 절편(b), 로짓 합(Σ wᵢzᵢ), 위험 확률(p_risk)이 표시됩니다.</div>
+              <div id="formulaSubst" class="f-subst">—</div>
               <div class="f-qu">
                 <span>위험 확인 q(u): <b id="quState">0</b></span>
                 <span id="quDetail">결정적 위반 0/2 · C등급 0/3</span>
@@ -387,7 +387,7 @@
                   <tr><th>Feature</th><th class="r">Raw</th><th class="r">z-score</th><th class="r">Weight</th><th class="c">Impact</th><th class="r">Δz</th></tr>
                 </thead>
                 <tbody id="calcTerms">
-                  <tr><td colspan="6" class="empty">요청 선택 시 14종 특징 계산이 표시됩니다.</td></tr>
+                  <tr><td colspan="6" class="empty">선택된 요청이 없습니다.</td></tr>
                 </tbody>
               </table>
             </div>
@@ -466,12 +466,10 @@
             <div class="sec-head"><h2>ML 모델 vs 기준선 정량 평가 (Hold-out n=720)</h2><code id="evalAucPill">ROC-AUC —</code></div>
             <div id="evalCompareChart" class="svg-wrap"></div>
             <div class="cm-strip" id="evalConfusion"></div>
-            <p class="note-line">동일 테스트셋(720건) 기준 NetFlow 단독(8종)의 높은 오탐률(33.4%)을 게이트웨이 위반 특징과 결합해 1.7% 이하로 억제하고, 휴리스틱 대비 미탐(FN)을 44.9% 줄였습니다.</p>
           </div>
           <div class="flat-section">
             <div class="sec-head"><h2>OHTTP 비식별화 실측 (O01 · FR-TST-05)</h2><code>Wilson 95% CI</code></div>
             <div id="evalOhttpBox" class="ohttp-list"></div>
-            <p class="note-line">조건 C1~C4(릴레이-노드 비공모, 공용 릴레이/키 설정, 식별자 제거, 익명 집합 N≥2) 아래에서 외부용 확인서 v2(O2)는 노드 운영자 귀속률이 우연 수준(1/N) 구간에 머뭅니다.</p>
           </div>
         </div>
 
@@ -536,10 +534,10 @@
           <div class="flat-section">
             <div class="sec-head"><h2>핵심 구성 요소 상세</h2><code>운영 아키텍처</code></div>
             <ul class="clean-list">
-              <li class="cl-row"><div><b>신뢰도 모델 (ml-logreg-l2-v1.0)</b><small>NetFlow 8종 + 게이트웨이 6종 기반 단조성 제약 L2 로지스틱 회귀 + Platt 온도 보정</small></div><span class="st-txt st-ok">● 적용됨</span></li>
-              <li class="cl-row"><div><b>네트워크 흐름 수집 (UDP NetFlow/IPFIX)</b><small>실제 5-tuple·송수신 바이트·패킷·지연·TCP 플래그 실시간 수집(포트 9996)</small></div><span class="st-txt st-ok">● 적용됨</span></li>
-              <li class="cl-row"><div><b>단말 격리 집행 (n2sf_guard · nftables)</b><small>S-QRN 격리 시 terminal_fw 가 단말 망에 inet n2sf_term isolate(TP-ISO-1) 자동 집행</small></div><span class="st-txt st-ok">● 적용됨</span></li>
-              <li class="cl-row"><div><b>관리자 인증 · 감사 사슬 (OIDC + HMAC)</b><small>n2sf-admin JWT 서명 검증 · actor_ref 2인 승인 · admin_audit.jsonl 무결성 사슬</small></div><span class="st-txt st-ok">● 적용됨</span></li>
+              <li class="cl-row"><div><b>신뢰도 모델 (ml-logreg-l2-v1.0)</b></div><span class="st-txt st-ok">● 적용됨</span></li>
+              <li class="cl-row"><div><b>네트워크 흐름 수집 (UDP NetFlow/IPFIX)</b></div><span class="st-txt st-ok">● 적용됨</span></li>
+              <li class="cl-row"><div><b>단말 격리 집행 (n2sf_guard · nftables)</b></div><span class="st-txt st-ok">● 적용됨</span></li>
+              <li class="cl-row"><div><b>관리자 인증 · 감사 사슬 (OIDC + HMAC)</b></div><span class="st-txt st-ok">● 적용됨</span></li>
             </ul>
           </div>
         </div>

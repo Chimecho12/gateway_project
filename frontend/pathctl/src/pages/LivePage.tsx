@@ -10,7 +10,6 @@ import { CodeBadge, CodeList } from "../../../shared/components/CodeBadge";
 import { DataTable } from "../../../shared/components/DataTable";
 import { PageHead } from "../../../shared/components/Shell";
 import { StageTrail } from "../../../shared/components/StageTrail";
-import { CLAIMS } from "../../../shared/claims";
 import { RESULT_LABEL, codeInfo, toneOfResult } from "../../../shared/codes";
 import { fmtTime, shortRef } from "../../../shared/format";
 import { approvedModelsOf } from "../../../shared/models";
@@ -162,7 +161,6 @@ export function LivePage() {
     <div className="live">
       <PageHead
         title="실시간 관제"
-        lead={`1초마다 새 요청만 읽어 맨 위에 보인다. ${CLAIMS.noRaw}`}
         right={
           <div className="small muted live-status" data-testid="live-status">
             {down ? "수신 실패" : v ? `수신 중 · 순번 ${v.seq}` : "연결 중…"}
@@ -211,7 +209,7 @@ export function LivePage() {
           </div>
         </div>
       </div>
-      {latest ? <Latest r={latest} /> : <div className="card muted">{v ? "pathmon 이 받은 요청이 아직 없다. 업무 단말 화면에서 질문을 보낸다." : "불러오는 중…"}</div>}
+      {latest ? <Latest r={latest} /> : <div className="card muted">{v ? "pathmon 이 받은 요청이 아직 없다." : "불러오는 중…"}</div>}
       <div className="card">
         <h2>최근 요청(새 요청이 맨 위)</h2>
         <DataTable

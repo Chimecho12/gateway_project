@@ -6,7 +6,6 @@ import { DataTable, type Column } from "../../../shared/components/DataTable";
 import { GradeMark } from "../../../shared/components/GradeMark";
 import { PageHead } from "../../../shared/components/Shell";
 import { Loadable, Refresh } from "../../../shared/components/Status";
-import { CLAIMS } from "../../../shared/claims";
 import { DICTIONARY } from "../../../shared/codes";
 import { fmtTime, shortRef } from "../../../shared/format";
 import { navigate } from "../../../shared/router";
@@ -70,7 +69,6 @@ export function VerdictsPage() {
     <>
       <PageHead
         title="판정 기록"
-        lead={`요청마다 단계 결과·판정 코드·통제 ID·근거·policy_version·scope_version·defaults_used 를 보인다. ${CLAIMS.noRaw}`}
         right={<Refresh onClick={state.reload} updatedAt={state.updatedAt} loading={state.loading} />}
       />
       <div className="card">

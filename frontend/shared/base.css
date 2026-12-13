@@ -19,8 +19,7 @@ code, .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 
 .shell { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
 .shell-nav { background: #1c2433; color: #e7eaf0; padding: var(--space-4) var(--space-3); }
-.shell-nav h1 { font-size: var(--text-lg); margin: 0 0 var(--space-1); }
-.shell-nav .sub { font-size: var(--text-xs); color: #aab3c2; margin: 0 0 var(--space-4); }
+.shell-nav h1 { font-size: var(--text-lg); margin: 0 0 var(--space-4); }
 .shell-nav ul { list-style: none; margin: 0; padding: 0; }
 .shell-nav li { margin: 2px 0; }
 .shell-nav a { display: flex; justify-content: space-between; gap: var(--space-2); color: #e7eaf0; text-decoration: none; padding: 6px var(--space-2); border-radius: var(--radius); }
@@ -30,8 +29,9 @@ code, .mono { font-family: var(--font-mono); font-size: var(--text-sm); }
 .shell-nav .foot { margin-top: var(--space-6); font-size: var(--text-xs); color: #aab3c2; }
 .shell-nav .foot button { margin-top: var(--space-2); }
 .shell-main { padding: var(--space-5) var(--space-6); min-width: 0; }
-.page-title { font-size: var(--text-xl); margin: 0 0 var(--space-1); }
-.page-lead { color: var(--c-muted); margin: 0 0 var(--space-4); }
+.page-head { margin-bottom: var(--space-4); }
+.page-title { font-size: var(--text-xl); margin: 0; }
+.page-lead { color: var(--c-muted); margin: var(--space-1) 0 0; }
 
 .card { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius); padding: var(--space-4); margin-bottom: var(--space-4); }
 .card h2 { font-size: var(--text-lg); margin: 0 0 var(--space-3); }

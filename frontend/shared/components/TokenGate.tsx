@@ -2,7 +2,6 @@
 // pathmon 이 낸 경로 관제 화면은 경계 VM 내부 읽기 API 를 쓰므로 토큰 없이 볼 수 있다(승인·관측은 control 에서만).
 import { useState, type FormEvent, type ReactNode } from "react";
 import { looksLikeJwt, setToken, useToken } from "../auth";
-import { CLAIMS } from "../claims";
 
 export function TokenGate({ app, allowAnonymous = false, children }: { app: string; allowAnonymous?: boolean; children: ReactNode }) {
   const token = useToken();
@@ -23,9 +22,6 @@ export function TokenGate({ app, allowAnonymous = false, children }: { app: stri
     <main className="login">
       <div className="card">
         <h2>{app}: 관리자 토큰</h2>
-        <p className="notice">
-          관리망 control 의 API 는 관리자 역할(n2sf-admin) 토큰만 받는다. 토큰은 이 탭의 sessionStorage 에만 두고, 역할 판단은 매 요청 control 이 다시 한다.
-        </p>
         <form onSubmit={submit}>
           <label className="field" htmlFor="token">
             액세스 토큰(Bearer)
@@ -52,7 +48,6 @@ export function TokenGate({ app, allowAnonymous = false, children }: { app: stri
             Keycloak(--profile iam): realm n2sf 의 관리자 계정(lab-admin)으로 받은 액세스 토큰. 승인은 재개 요청 작성자와 다른 관리자 토큰으로 한다(GOV-POL-01).
           </li>
         </ul>
-        <p className="notice">{CLAIMS.noRaw}</p>
       </div>
     </main>
   );

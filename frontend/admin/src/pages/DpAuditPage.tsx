@@ -63,7 +63,6 @@ export function DpAuditPage() {
     <>
       <PageHead
         title="사후 감사"
-        lead="응답을 보낸 뒤 고른 표본을 팀 PC 에서 DeepProve 로 증명·검증한 결과(A-*)와 최근 n건 집계(G-*). 실시간 판정과 따로이며, 정지는 제안만 한다."
         right={<Refresh onClick={reloadAll} updatedAt={samples.updatedAt} loading={samples.loading} />}
       />
       {message ? (
