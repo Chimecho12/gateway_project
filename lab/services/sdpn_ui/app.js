@@ -183,8 +183,9 @@
     $("statEnforcement").textContent = `방화벽: ${fw.applied_profile || fw.wanted_profile || "base"} · 차단 ${(k.block || 0) + (k.quarantine || 0)} · 위협 ${k.threat || 0}`;
 
     renderDonut(k);
-    if (decisions.length && (S.follow || !decisions.find((d) => d.request === S.selected))) {
-      S.selected = decisions[decisions.length - 1].request;
+    if (S.follow || !decisions.some((d) => d.request === S.selected)) {
+      S.follow = true;
+      S.selected = decisions.at(-1)?.request ?? null;
     }
     const sel = decisions.find((d) => d.request === S.selected);
     renderRequests(decisions);
@@ -299,7 +300,12 @@
   // ---- 선택 요청 상세 + Explainable ML 인스펙터 -----------------------------------------
   function renderSelected(d) {
     renderIntegrity(d);
-    if (!d) return;
+    if (!d) {
+      $("requestBadge").textContent = "요청 대기";
+      $("animStatus").textContent = "실시간 스트림 대기";
+      S.lastAnimatedReq = null;
+      return;
+    }
     const dec = decisionOf(d);
     const meta = DECISION[dec] || DECISION.BLOCK;
     const blocked = d.action !== "PASS";
@@ -483,9 +489,25 @@
   }
 
   function renderRequests(decisions) {
+    const rows = decisions.slice().reverse();
+    // 분할 시연은 요청 추적 탭이 숨겨져 있어 무결성 패널에서 같은 요청을 선택한다.
+    if (workbench) {
+      const picker = $("wbRequest");
+      if (picker.options.length !== rows.length + 1 || rows.some((d, i) => picker.options[i + 1].value !== d.request)) {
+        picker.options.length = 1;
+        for (const d of rows) {
+          const item = document.createElement("option");
+          item.value = d.request;
+          item.textContent = `${timeStr(d.ts)} · ${d.request} · ${d.action}`;
+          picker.add(item);
+        }
+      }
+      picker.disabled = !rows.length;
+      picker.value = S.follow ? "" : S.selected;
+    }
     const list = $("requestList");
     if (!decisions.length) { list.innerHTML = '<p class="empty">아직 요청이 없습니다.</p>'; return; }
-    list.innerHTML = decisions.slice().reverse().map((d) => {
+    list.innerHTML = rows.map((d) => {
       const dec = decisionOf(d);
       const chip = d.action === "PASS" ? ((DECISION[dec] || {}).chip || dec) : `${d.action} · ${(d.codes || [])[0] || ""}`;
       return `<button class="request-item${d.request === S.selected ? " selected" : ""}" data-req="${esc(d.request)}" type="button">` +
@@ -795,20 +817,12 @@
   }
 
   function switchDock(dock) {
-    // 분할 시연에서는 기존 NetFlow와 단말 방화벽·OIDC를 한 묶음으로 유지한다.
-    if (workbench && dock === "gov") dock = "netflow";
     S.activeDock = dock;
-    document.querySelectorAll(".dtab").forEach((b) => {
-      const active = b.dataset.dock === dock;
-      b.classList.toggle("active", active);
-      b.setAttribute("aria-pressed", String(active));
-    });
+    document.querySelectorAll(".dtab").forEach((b) => b.classList.toggle("active", b.dataset.dock === dock));
     for (const d of ["trace", "integrity", "netflow", "chart", "gov"]) {
       const id = "dock" + d.charAt(0).toUpperCase() + d.slice(1);
-      const visible = d === dock || (workbench && dock === "netflow" && d === "gov");
-      $(id).classList.toggle("hidden", !visible);
+      $(id).classList.toggle("hidden", d !== dock);
     }
-    if (workbench) document.querySelector(".dock-body").scrollTop = 0;
   }
 
   window.addEventListener("message", (ev) => {
@@ -881,7 +895,11 @@
   });
 
   const initialHash = (location.hash || "").replace("#", "");
-  if (workbench) switchDock("netflow");
+  if (workbench) $("wbRequest").addEventListener("change", (ev) => {
+    S.selected = ev.target.value;
+    S.follow = !S.selected;
+    render();
+  });
   if (["live", "gateway", "eval", "terms", "env"].includes(initialHash)) switchTab(initialHash);
 
   loadDemoTokens(true);

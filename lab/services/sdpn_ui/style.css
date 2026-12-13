@@ -35,7 +35,7 @@ body {
 }
 body.embedded .app-topbar { display: none; }
 
-/* 시안 C: 3-Pane 워크벤치 배치 (?workbench=1 — 상단 토폴로지 / 하단 좌: ML 수식 · 우: NetFlow & OIDC) */
+/* 시안 C: 3-Pane 워크벤치 배치 (?workbench=1 — 상단 토폴로지 / 하단 좌: ML 수식 · 우: 응답 무결성 · NetFlow · OIDC) */
 body.workbench .rail,
 body.workbench .kpi-strip,
 body.workbench .dock-tabs { display: none !important; }
@@ -78,24 +78,33 @@ body.workbench .studio-right .feat-table-wrap { flex: 1 1 0; min-height: 130px; 
 body.workbench .dock-body {
   grid-column: 2;
   grid-row: 2;
-  padding: 0 12px 12px;
+  padding: 12px 16px;
   overflow-y: auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
-.wb-tabs { display: none; }
-body.workbench .wb-tabs {
-  position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap;
-  background: var(--bg); border-bottom: 1px solid var(--line);
+body.workbench #dockIntegrity { display: block !important; flex: none; }
+body.workbench #dockNetflow { display: flex !important; flex-direction: column; flex: 1 1 0; min-height: 150px; }
+body.workbench #dockGov { display: block !important; flex: none; }
+body.workbench #dockTrace,
+body.workbench #dockChart { display: none !important; }
+body.workbench .int-grid { gap: 12px; }
+body.workbench .int-events { max-height: 96px; }
+.wb-request { display: none; }
+body.workbench .wb-request {
+  display: flex; align-items: center; gap: 10px; margin-bottom: 10px;
+  font-size: 12px; font-weight: 700;
 }
-body.workbench .wb-tabs .dtab { padding: 8px 6px; font-size: 11.5px; }
-body.workbench .dock-pane { flex: none; }
-body.workbench #dockNetflow { display: flex; flex-direction: column; flex: 1 1 0; min-height: 150px; }
-body.workbench .int-grid, body.workbench .trace-split { grid-template-columns: minmax(0, 1fr); }
+.wb-request select {
+  flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line);
+  border-radius: 5px; background: var(--bg); color: var(--ink); font: 11px var(--mono);
+}
 body.workbench .int-col { overflow-wrap: anywhere; }
-body.workbench .int-col td, body.workbench .int-col .kv-row b { white-space: normal; }
+@media (max-width: 1250px) {
+  body.workbench .int-grid { grid-template-columns: minmax(0, 1fr); }
+}
 body.workbench .gov-grid { grid-template-columns: 1fr; gap: 10px; }
 body.workbench .tbl-scroll { max-height: 125px; }
 body.workbench #dockNetflow .tbl-scroll { flex: 1 1 0; min-height: 0; max-height: none; }

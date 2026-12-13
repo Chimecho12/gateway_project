@@ -40,35 +40,41 @@ async function dashboard(query = "&workbench=1", initial: object = snapshot) {
 
 afterEach(() => document.body.replaceChildren());
 
-it("VM 분할 시연에서 요청별 무결성·감사와 추적을 열고 NetFlow·OIDC로 돌아온다", async () => {
+it("VM 분할 시연은 무결성·감사 아래 NetFlow·OIDC를 유지하며 선택 요청과 최신 요청을 구분한다", async () => {
   const { get, visible, panes, push } = await dashboard();
-  expect(visible(get(".wb-tabs"))).toBe(true);
-  expect(panes()).toEqual(["dockNetflow", "dockGov"]);
-  get(".wb-tabs [data-dock=integrity]").click();
-  expect(panes()).toEqual(["dockIntegrity"]);
+  expect(visible(get(".wb-request"))).toBe(true);
+  expect(panes()).toEqual(["dockIntegrity", "dockNetflow", "dockGov"]);
   expect(get("#intReqTag").textContent).toBe("VM-01");
   expect(get("#intSteps").querySelectorAll(".s-ok")).toHaveLength(6);
   expect(get("#dpState").textContent).toBe("켜짐");
   expect(get("#dpSampled").textContent).toBe("1 · 0");
   expect(visible(get("#dpAuditLink"))).toBe(true);
-  push({ ...snapshot, last_seq: 4, decisions: [decision, { request: "VM-02", action: "BLOCK", integrity: null }] });
+  const rows = [decision, { request: "VM-02", action: "BLOCK", integrity: null }];
+  push({ ...snapshot, last_seq: 4, decisions: rows });
   expect(get("#intLayers").textContent).toContain("보내지 않은 요청");
-  get(".wb-tabs [data-dock=trace]").click();
-  expect(panes()).toEqual(["dockTrace"]);
-  get('#requestList [data-req="VM-01"]').click();
-  get(".wb-tabs [data-dock=integrity]").click();
+  const picker = get("#wbRequest") as HTMLSelectElement;
+  const select = (value: string) => {
+    picker.value = value;
+    picker.dispatchEvent(new Event("change"));
+  };
+  select("VM-01");
+  push({ ...snapshot, last_seq: 5, decisions: [...rows, { ...decision, request: "VM-03" }] });
   expect(get("#intReqTag").textContent).toBe("VM-01");
+  expect(get("#requestBadge").textContent).toContain("VM-01");
   expect(get("#intSteps").childElementCount).toBe(6);
-  get(".wb-tabs [data-dock=netflow]").click();
-  expect(panes()).toEqual(["dockNetflow", "dockGov"]);
+  select("");
+  expect(get("#intReqTag").textContent).toBe("VM-03");
+  expect(panes()).toEqual(["dockIntegrity", "dockNetflow", "dockGov"]);
   push({ ...snapshot, last_seq: 0, decisions: [] });
   expect(get("#intSteps").childElementCount).toBe(0);
-  expect(get("#intReqTag").textContent).not.toContain("VM-01");
+  expect(get("#intReqTag").textContent).toBe("—");
+  expect(get("#requestBadge").textContent).toBe("요청 대기");
+  expect(picker.disabled).toBe(true);
+  expect(picker.options).toHaveLength(1);
 });
 
 it("구버전 스냅샷은 무결성과 감사 필드 미지원을 알린다", async () => {
   const { get, visible } = await dashboard("&workbench=1", { decisions: [{ request: "old", action: "PASS" }] });
-  get(".wb-tabs [data-dock=integrity]").click();
   expect(get("#intLayers").textContent).toContain("미지원");
   expect(get("#dpState").textContent).toContain("미지원");
   expect(get("#dpSampled").textContent).toBe("—");
@@ -80,7 +86,6 @@ it("테스트 모드에서는 모의 결과를 구별하고 감사자 링크를 
     ...snapshot, test_mode: true, dp_audit: { ...snapshot.dp_audit, simulated: true },
     decisions: [{ ...decision, integrity: { ...decision.integrity, simulated: true } }],
   });
-  get(".wb-tabs [data-dock=integrity]").click();
   expect(get("#intReqTag").textContent).toContain("모의");
   expect(get("#dpState").textContent).toContain("모의");
   expect(visible(get("#dpAuditLink"))).toBe(false);
@@ -88,7 +93,7 @@ it("테스트 모드에서는 모의 결과를 구별하고 감사자 링크를 
 
 it("일반 관제는 요청 추적을 먼저 열고 기존 탭으로 전환한다", async () => {
   const { get, visible, panes } = await dashboard("");
-  expect(visible(get(".wb-tabs"))).toBe(false);
+  expect(visible(get(".wb-request"))).toBe(false);
   expect(panes()).toEqual(["dockTrace"]);
   get("#dockTabs [data-dock=integrity]").click();
   expect(panes()).toEqual(["dockIntegrity"]);
