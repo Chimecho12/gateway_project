@@ -268,7 +268,9 @@ def test_standalone_test_mode_attachments_raise_request_grade():
         with httpx.Client(timeout=5.0) as cl:
             page = safe_http.request(cl, "GET", f"{base}/termui/").text
             assert "%%" not in page and "/test/attachments" in page
+            assert 'id="viewer"' in page and "openViewer" in page  # 첨부 열람 창
             listed = safe_http.request(cl, "GET", f"{base}/test/attachments").json()
+            assert all(s["text"] and s["basis"] for s in listed["samples"])  # 열람 창이 쓰는 본문·판정 근거
             assert [s["name"] for s in listed["samples"]] == [s["name"] for s in samples] and listed["max_attachments"] == 3
 
             def ask(grade: str, **kw):

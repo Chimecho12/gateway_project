@@ -2024,5 +2024,8 @@ mod tests {
         let html = termui_html();
         assert!(!html.contains("%%"));
         assert!(html.contains("/test/attachments") && html.contains("TEST MODE"));
+        assert!(html.contains("id=\"viewer\"") && html.contains("openViewer")); // 첨부 열람 창
+        let samples = sample_attachments();
+        assert!(samples.iter().all(|s| s["text"].as_str().is_some_and(|t| !t.is_empty()) && s["basis"].as_str().is_some_and(|b| !b.is_empty())));
     }
 }
