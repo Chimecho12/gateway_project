@@ -322,7 +322,7 @@
     if (source !== "자동") rememberMode("local");
     if (S.testMode && task === "scenario") {
       try {
-        log(`[테스트 모드 · ${source}] 7단계 시연 시나리오 시작`);
+        log(`[테스트 모드 · ${source}] 9단계 시연 시나리오 시작`);
         await invoke("run_test_scenario");
         S.running = "scenario";
         if (S.view === "env") switchView("console", "live");
@@ -368,7 +368,7 @@
     } else if (task === "scenario") {
       banner(
         isTm
-          ? "시나리오를 마쳤습니다. ‘격리 관리’에서 관리자 A가 해제를 요청하고 관리자 B가 승인하세요."
+          ? "9단계 시연 시나리오를 마쳤습니다."
           : "시나리오를 마쳤습니다. 격리 해제는 ‘격리 관리’에서 요청하세요.",
         "ok"
       );

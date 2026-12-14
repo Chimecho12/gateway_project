@@ -957,7 +957,7 @@
     try {
       const r = await fetch("/test/scenario", { method: "POST" });
       const data = await r.json().catch(() => ({}));
-      toast(r.ok ? "테스트 모드 7단계 시연 시나리오를 시작했습니다." : (data.message || "이미 실행 중입니다."));
+      toast(r.ok ? "테스트 모드 9단계 시연 시나리오를 시작했습니다." : (data.message || "이미 실행 중입니다."));
     } catch (err) { toast(`실행 오류: ${err.message}`); }
   });
   $("export").addEventListener("click", () => {

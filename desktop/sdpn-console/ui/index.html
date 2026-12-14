@@ -32,7 +32,7 @@
     <div class="bar-actions">
       <span class="status-inline" data-tauri-drag-region><i id="stackDot" class="sdot sdot-muted"></i><span id="stackPill">점검 중</span></span>
       <button id="toggleTestMode" class="btn test-btn small" type="button" title="Docker 없이 내장 ML·NetFlow·OIDC 엔진으로 테스트 모드 실행">테스트 모드</button>
-      <button class="btn primary small" data-task="scenario" type="button" title="7단계 라이브 시연 시나리오 실행">시나리오 실행</button>
+      <button class="btn primary small" data-task="scenario" type="button" title="시연 시나리오 실행">시나리오 실행</button>
       <button id="recheck" class="btn ghost small" type="button">다시 점검</button>
     </div>
 
@@ -143,7 +143,7 @@
         <button id="reloadTerm" class="btn ghost xs" type="button" title="새로고침">↻</button>
       </div>
 
-      <!-- 좌측 모드 A: 실시간 연동 7단계 시나리오 체크리스트 (시안 C) -->
+      <!-- 좌측 모드 A: 실시간 연동 시나리오 체크리스트(테스트 모드는 9항목 모두 자동 실행) -->
       <div id="leftScenarioPane" class="scenario-pane">
         <div class="sc-intro">
           <b>시연 순서</b>
@@ -157,10 +157,10 @@
           <li data-sc="qrn"><span class="sc-dot"></span><div><b>업무 단말 격리</b><small>게이트웨이와 단말 방화벽의 상태를 확인합니다.</small></div></li>
           <li data-sc="rel"><span class="sc-dot"></span><div><b>관리자 두 명이 격리 해제</b><small>요청자와 승인자가 달라야 합니다.</small></div></li>
           <li data-sc="tres"><span class="sc-dot"></span><div><b>변조된 응답 차단</b><small>전송 검사에서 차단하는 모의 사례입니다.</small></div></li>
-          <li data-sc="evi"><span class="sc-dot"></span><div><b>서명과 다른 응답 차단</b><small>처리 증거와 응답 해시를 대조하는 모의 사례입니다.</small></div></li>
+          <li data-sc="evi"><span class="sc-dot"></span><div><b>서명과 다른 응답 차단</b><small>두 번째 단말에서 처리 증거와 응답 해시를 대조하는 모의 사례입니다.</small></div></li>
         </ol>
         <div class="sc-footer">
-          <button class="btn primary" data-task="scenario" type="button" style="width:100%">7단계 시나리오 실행</button>
+          <button class="btn primary" data-task="scenario" type="button" style="width:100%">시나리오 실행</button>
           <button id="openTermDirect" class="btn" type="button" style="width:100%">업무 단말 열기</button>
         </div>
       </div>
