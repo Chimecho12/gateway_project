@@ -4,11 +4,14 @@
   const overlay = window.N2SF_INTEGRITY_OVERLAY;
   const button = () => document.getElementById("openIntegrity");
   const invoke = (command, args) => window.__TAURI__.core.invoke(command, args);
-  let active = false, generation = 0, selected = null, timer;
+  // 단말 조회는 2초 안에 답이 없어도 비어 있다고 돌아온다. 한 번 비었다고 창을 닫으면 다음 조회에서 같은 창이 다시 뜬다
+  const MISSES_TO_CLEAR = 3;
+  let active = false, generation = 0, selected = null, misses = 0, timer;
 
   function reset(id) {
     generation++;
     selected = id;
+    misses = 0;
     overlay.clearVm();
     button().textContent = "무결성 분석";
   }
@@ -46,7 +49,8 @@
       if (typeof ref === "string" && /^[a-f0-9]{12}$/.test(ref)) id = ref;
     } catch { /* 로그아웃, 연결 해제, 새로고침 시 이전 질의도 지운다. */ }
     if (!active || version !== generation) return;
-    if (id !== selected) {
+    misses = id === null && selected !== null ? misses + 1 : 0;
+    if (id !== selected && (id !== null || misses >= MISSES_TO_CLEAR)) {
       reset(id);
       if (id) void open(id, generation);
     }

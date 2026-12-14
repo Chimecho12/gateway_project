@@ -24,6 +24,7 @@
 .ia-hops { display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding-bottom: 2px; }
 .ia-hop { flex: 1 1 0; min-width: 104px; display: flex; flex-direction: column; gap: 3px; padding: 8px 9px; border: 1.5px solid #bfdbfe; border-radius: 7px; background: #edf3ff; animation: ia-hop .35s ease-out both; }
 @keyframes ia-hop { from { opacity: 0; transform: translateX(-6px); } }
+.ia-still, .ia-still .ia-hop { animation: none; }
 .ia-hop b { font-size: 12px; }
 .ia-hop-sub { font-family: var(--mono); font-size: 10.5px; color: var(--sub); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ia-hop-meta { font-family: var(--mono); font-size: 10.5px; color: var(--blue); font-weight: 600; }
