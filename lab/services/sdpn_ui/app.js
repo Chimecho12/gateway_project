@@ -200,6 +200,8 @@
     renderNetflow(fc);
     renderGovernance(s);
     renderTerminals(s.terminals || []);
+    renderTermTrend();
+    renderEnvEvents();
     renderEvalModels(s.model_meta);
     renderAuditSummary(s);
 
@@ -442,14 +444,9 @@
     $("dpResults").textContent = !s.integrity?.dp ? "—" : res.length ? res.map(([k, n]) => `${k === "A-OK" ? "통과" : k} ${n}건`).join(" · ") : "집계 전";
     $("dpResults").className = res.some(([k]) => k !== "A-OK") ? "bad" : res.length ? "ok" : "";
     const recent = S.events.filter((e) => e.type.startsWith("audit.")).slice(-6).reverse();
-    $("dpEvents").innerHTML = recent.length ? recent.map((e) => {
-      let text = "";
-      if (e.type === "audit.sample") text = `${DP_OUTCOME_KO[e.outcome] || e.outcome}${e.reason ? " · " + (DP_REASON_KO[e.reason] || e.reason) : ""}${e.dp_reg_id ? " · " + e.dp_reg_id : ""}`;
-      else if (e.type === "audit.result") text = `${e.code} · ${e.dp_reg_id || "-"} · 신뢰 모드 ${e.trust_mode || "L"}`;
-      else if (e.type === "audit.exported") text = e.dp_reg_id || "-";
-      else text = e.reason || "";
-      return `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(text)}${e.simulated ? " · 모의" : ""}</span></div>`;
-    }).join("") : '<p class="empty">사후 감사 이벤트가 없습니다.</p>';
+    $("dpEvents").innerHTML = recent.length ? recent.map((e) =>
+      `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(eventText(e))}</span></div>`).join("")
+      : '<p class="empty">사후 감사 이벤트가 없습니다.</p>';
   }
 
   function renderMathInspector(d) {
@@ -585,18 +582,36 @@
       : '<tr><td colspan="6" class="empty">아직 수집된 네트워크 흐름 기록이 없습니다.</td></tr>';
   }
 
+  function eventText(e) {
+    if (e.type === "score.calculated") return `TS ${fmt(e.trust)} · logit ${fmt(e.logit, 3)} · ${e.flow_source || ""}`;
+    if (e.type === "route.decided") return `${e.decision_ko || e.decision}${e.rule_row ? " [" + e.rule_row + "]" : ""}${e.code ? " · " + e.code : ""}`;
+    if (e.type === "threat.detected") return `${(e.codes || []).join(", ")} → TS ${fmt(e.trust_after)}`;
+    if (e.type === "request.completed") return `${e.action} · ${(e.codes || []).join(", ")} · ${e.route || "-"} · TS ${fmt(e.trust_after)}`;
+    if (e.type === "integrity.failed") return `${LAYER_KO[e.layer] || e.layer} · ${(e.codes || []).join(", ")}${e.failed_step ? ` · ${e.failed_step}/6 ${EVIDENCE_STEP_KO[e.failed_step - 1] || ""}` : ""}`;
+    const sim = e.simulated ? " · 모의" : "";
+    if (e.type === "audit.sample") return `${DP_OUTCOME_KO[e.outcome] || e.outcome}${e.reason ? " · " + (DP_REASON_KO[e.reason] || e.reason) : ""}${e.dp_reg_id ? " · " + e.dp_reg_id : ""}${sim}`;
+    if (e.type === "audit.result") return `${e.code} · ${e.dp_reg_id || "-"} · 신뢰 모드 ${e.trust_mode || "L"}${sim}`;
+    if (e.type === "audit.exported") return `${e.dp_reg_id || "-"}${sim}`;
+    if (e.type.startsWith("audit.")) return `${e.reason || ""}${sim}`;
+    return e.detail || e.action || e.reason || "";
+  }
+
   function renderTimeline(d) {
     const evs = S.events.filter((e) => e.request === d.request || (!e.request && e.terminal === d.terminal && e.ts >= d.ts - 3 && e.ts <= d.ts + 3));
-    $("timeline").innerHTML = evs.length ? evs.map((e) => {
-      let text = "";
-      if (e.type === "score.calculated") text = `TS ${fmt(e.trust)} · logit ${fmt(e.logit, 3)} · ${e.flow_source || ""}`;
-      else if (e.type === "route.decided") text = `${e.decision_ko || e.decision}${e.rule_row ? " [" + e.rule_row + "]" : ""}${e.code ? " · " + e.code : ""}`;
-      else if (e.type === "threat.detected") text = `${(e.codes || []).join(", ")} → TS ${fmt(e.trust_after)}`;
-      else if (e.type === "request.completed") text = `${e.action} · ${(e.codes || []).join(", ")} · ${e.route || "-"} · TS ${fmt(e.trust_after)}`;
-      else if (e.type === "integrity.failed") text = `${LAYER_KO[e.layer] || e.layer} · ${(e.codes || []).join(", ")}${e.failed_step ? ` · ${e.failed_step}/6 ${EVIDENCE_STEP_KO[e.failed_step - 1] || ""}` : ""}`;
-      else text = e.detail || e.action || "";
-      return `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(text)}</span></div>`;
-    }).join("") : '<p class="empty">이벤트가 없습니다.</p>';
+    $("timeline").innerHTML = evs.length ? evs.map((e) =>
+      `<div class="event"><time>${timeStr(e.ts)}</time><b>${esc(EVENT_KO[e.type] || e.type)}</b><span>${esc(eventText(e))}</span></div>`).join("")
+      : '<p class="empty">이벤트가 없습니다.</p>';
+  }
+
+  // 시스템 상태: 최근 이벤트 100건(최신 먼저). 남는 높이를 채우고 넘치면 안에서 스크롤한다
+  function renderEnvEvents() {
+    if (S.activeTab !== "env") return;
+    const evs = S.events.slice(-100).reverse();
+    $("envEventCount").textContent = S.events.length ? `${S.events.length}건` : "";
+    $("envEvents").innerHTML = evs.length ? evs.map((e) =>
+      `<tr><td class="mono">${timeStr(e.ts)}</td><td>${esc(EVENT_KO[e.type] || e.type)}</td><td class="mono">${esc(e.terminal || "-")}</td>` +
+      `<td class="mono">${esc(e.request || "-")}</td><td>${esc(eventText(e))}</td></tr>`).join("")
+      : '<tr><td colspan="5" class="empty">아직 이벤트가 없습니다.</td></tr>';
   }
 
   function renderTrajectory(decisions) {
@@ -648,11 +663,54 @@
       : '<tr><td colspan="13" class="empty">아직 관측된 단말이 없습니다.</td></tr>';
   }
 
+  // ---- 단말별 신뢰도 추이: 상자 크기 그대로 그린다(글자·점이 늘어나지 않게) ----------------------------
+  const TERM_COLORS = ["#2155c9", "#0b7661", "#7c3aed", "#c2410c", "#0e7490", "#be185d"];
+  function renderTermTrend() {
+    const box = $("termTrend");
+    if (!S.snap || S.activeTab !== "terms" || !box.clientWidth) return;
+    const pts = (S.snap.decisions || []).slice(-60).filter((d) => Number.isFinite(d.trust_after));
+    const terms = [...new Set(pts.map((d) => d.terminal || "-"))];
+    const color = (t) => TERM_COLORS[Math.max(0, terms.indexOf(t)) % TERM_COLORS.length];
+    const latest = new Map((S.snap.terminals || []).map((t) => [t.terminal, t.trust]));
+    $("termTrendLegend").innerHTML = terms.map((t) =>
+      `<span><i style="background:${color(t)}"></i>${esc(t)}<b>${fmt(latest.get(t))}</b></span>`).join("");
+    if (!pts.length) { box.innerHTML = '<p class="empty">아직 요청이 없습니다.</p>'; return; }
+    const W = box.clientWidth, H = box.clientHeight, L = 44, R = 18, T = 10, B = 24;
+    const x = (i) => L + (pts.length === 1 ? (W - L - R) / 2 : (i * (W - L - R)) / (pts.length - 1));
+    const y = (v) => T + (1 - Math.max(0, Math.min(1, v))) * (H - T - B);
+    const th1 = S.snap.theta_1 ?? 0.7, th2 = S.snap.theta_2 ?? 0.4;
+    const band = (hi, lo, fill) => `<rect x="${L}" y="${y(hi)}" width="${W - L - R}" height="${y(lo) - y(hi)}" fill="${fill}"/>`;
+    const tick = (v, label, c = "#536478") => `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-opacity=".35" stroke-dasharray="3 3"/>` +
+      `<text x="${L - 8}" y="${y(v) + 4}" font-size="11" text-anchor="end" fill="${c}">${label}</text>`;
+    const lines = terms.map((t) => {
+      const path = pts.map((d, i) => [d, i]).filter(([d]) => (d.terminal || "-") === t)
+        .map(([d, i], k) => `${k ? "L" : "M"}${x(i).toFixed(1)},${y(d.trust_after).toFixed(1)}`).join(" ");
+      return `<path d="${path}" fill="none" stroke="${color(t)}" stroke-width="2" stroke-linejoin="round"/>`;
+    }).join("");
+    const dots = pts.map((d, i) => {
+      const sel = d.request === S.selected;
+      const blocked = d.action !== "PASS";
+      return `<circle data-dot-req="${esc(d.request)}" cx="${x(i).toFixed(1)}" cy="${y(d.trust_after).toFixed(1)}" r="${sel ? 6 : 4.5}" ` +
+        `fill="${color(d.terminal || "-")}" stroke="${blocked ? "#dc2626" : "#fff"}" stroke-width="${blocked ? 2.5 : 1.5}" style="cursor:pointer">` +
+        `<title>${esc(d.request)} · ${esc(d.terminal || "-")} · TS ${fmt(d.trust_after)} · ${esc(actionName(d.action))}</title></circle>`;
+    }).join("");
+    const first = pts[0], last = pts.at(-1);
+    box.innerHTML = `<svg viewBox="0 0 ${W} ${H}" font-family="inherit">` +
+      band(1, th1, "#f0fdf4") + band(th1, th2, "#fffbeb") + band(th2, 0, "#fef2f2") +
+      tick(1, "1.00") + tick(th1, `θ1 ${fmt(th1)}`, "#0b7661") + tick(th2, `θ2 ${fmt(th2)}`, "#b91c1c") + tick(0, "0.00") +
+      lines + dots +
+      `<text x="${L}" y="${H - 6}" font-size="11" fill="#536478">${esc(timeStr(first.ts))} · ${esc(first.request)}</text>` +
+      (pts.length > 1 ? `<text x="${W - R}" y="${H - 6}" font-size="11" text-anchor="end" fill="#536478">${esc(last.request)} · ${esc(timeStr(last.ts))}</text>` : "") +
+      `</svg>`;
+  }
+  if (typeof ResizeObserver !== "undefined") new ResizeObserver(() => renderTermTrend()).observe($("termTrend"));
+
   // ---- 정량 평가 차트 (스위스 라이트) ---------------------------------------------------
   function renderEvalModels(meta) {
     if (!meta?.evaluation) {
       $("evalSize").textContent = "평가 데이터 없음";
       $("evalCompareChart").replaceChildren();
+      $("evalLegend").replaceChildren();
       $("evalConfusion").replaceChildren();
       $("evalAucPill").textContent = "저장된 평가 결과가 없습니다.";
       return;
@@ -670,16 +728,20 @@
       { label: "F1 점수", k: "f1" },
       { label: "ROC-AUC", k: "roc_auc" },
     ];
-    const W = 520, H = 185, L = 28, R = 12, T = 26, B = 26;
+    // 범례와 막대가 같은 목록에서 색을 받는다
+    const series = [
+      { m: ml, c: "#2563eb", name: "결합 모델", note: "14개 항목" },
+      { m: hu, c: "#0f766e", name: "기존 규칙" },
+      { m: fl, c: "#94a3b8", name: "네트워크 흐름", note: "8개 항목" },
+    ];
+    $("evalLegend").innerHTML = series.map((x) =>
+      `<span><i style="background:${x.c}"></i>${esc(x.name)}${x.note ? `<small>${esc(x.note)}</small>` : ""}</span>`).join("");
+    const W = 520, H = 172, L = 28, R = 12, T = 14, B = 26;
     const plotW = W - L - R, plotH = H - T - B;
     const grpW = plotW / metrics.length;
     const bars = metrics.map((m, i) => {
       const gx = L + i * grpW + 10;
-      const vals = [
-        { v: ml[m.k], c: "#2563eb", name: "ML 결합" },
-        { v: hu[m.k], c: "#0f766e", name: "휴리스틱" },
-        { v: fl[m.k], c: "#94a3b8", name: "흐름단독" },
-      ];
+      const vals = series.map((x) => ({ v: x.m[m.k], c: x.c, name: x.name }));
       return vals.map((b, j) => {
         if (!Number.isFinite(b.v)) return "";
         const bh = Math.max(0, b.v * plotH);
@@ -690,20 +752,17 @@
       }).join("") + `<text x="${gx + 29}" y="${H - 7}" text-anchor="middle" font-size="10" fill="#334155">${m.label}</text>`;
     }).join("");
 
-    $("evalCompareChart").innerHTML = `<svg viewBox="0 0 ${W} ${H}">` +
-      `<text x="${L}" y="13" font-size="10" fill="#2563eb" font-weight="700">■ 결합 모델 (14개 항목)</text>` +
-      `<text x="${L + 112}" y="13" font-size="10" fill="#0f766e" font-weight="700">■ 기존 규칙</text>` +
-      `<text x="${L + 216}" y="13" font-size="10" fill="#64748b" font-weight="700">■ 네트워크 흐름 (8개 항목)</text>` +
+    $("evalCompareChart").innerHTML = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="모델 성능 비교">` +
       `<line x1="${L}" x2="${W - R}" y1="${T + plotH}" y2="${T + plotH}" stroke="#cbd5e1"/>${bars}</svg>`;
 
     const cm = ml.confusion_matrix || {};
     const sizes = [cm.tp, cm.tn, cm.fp, cm.fn];
     $("evalSize").textContent = sizes.every(Number.isSafeInteger) ? `별도 평가 데이터 ${sizes.reduce((s, n) => s + n, 0)}건` : "평가 건수 미확인";
     $("evalConfusion").innerHTML =
-      `<div class="cm-cell"><span>위험 탐지</span><b class="ok">${esc(cm.tp ?? "—")}</b></div>` +
-      `<div class="cm-cell"><span>정상 판정</span><b class="ok">${esc(cm.tn ?? "—")}</b></div>` +
-      `<div class="cm-cell"><span>오탐 (오탐률 ${Number.isFinite(ml.fpr) ? (ml.fpr * 100).toFixed(1) + "%" : "—"})</span><b style="color:#d97706">${esc(cm.fp ?? "—")}</b></div>` +
-      `<div class="cm-cell"><span>미탐</span><b class="bad">${esc(cm.fn ?? "—")}</b></div>`;
+      `<div class="cm-cell"><span>위험 탐지</span><b>${esc(cm.tp ?? "—")}</b></div>` +
+      `<div class="cm-cell"><span>정상 판정</span><b>${esc(cm.tn ?? "—")}</b></div>` +
+      `<div class="cm-cell"><span>오탐 · ${Number.isFinite(ml.fpr) ? (ml.fpr * 100).toFixed(1) + "%" : "—"}</span><b class="cm-warn">${esc(cm.fp ?? "—")}</b></div>` +
+      `<div class="cm-cell"><span>미탐</span><b class="cm-bad">${esc(cm.fn ?? "—")}</b></div>`;
   }
 
   // ---- OIDC 인증 & 게이트웨이 통합 조회 --------------------------------------------------
@@ -881,7 +940,8 @@
       if (!getToken("B") && !getToken("A")) loadDemoTokens(true);
       else loadGatewayUnified();
     }
-    if (tab === "env") loadSystemHealth();
+    if (tab === "env") { loadSystemHealth(); renderEnvEvents(); }
+    if (tab === "terms") renderTermTrend();
   }
 
   function switchDock(dock) {

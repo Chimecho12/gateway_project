@@ -19,7 +19,6 @@
 .tu-standalone > .tu-head { padding: 10px 20px; min-height: 58px; margin: 0; background: white; border-bottom: 1px solid var(--c-border); }
 .tu-standalone .tu-head h1 { font-size: 15px; padding-left: 16px; margin-right: 12px; border-left: 1px solid var(--c-border); }
 .tu-brand { font-weight: 800; font-size: 17px; margin-right: 8px; }
-.tu-brand span { color: var(--c-accent); }
 .tu-standalone > :is(.tu-login, .banner) { margin: 12px 20px 0; }
 .tu-grid { flex: 1; display: grid; grid-template-columns: clamp(188px, 19vw, 300px) minmax(0, 1fr) clamp(285px, 27vw, 400px); }
 .tu-grid > .tu-history { min-width: 0; margin: 0; border: none; border-right: 1px solid var(--c-border); border-radius: 0; padding: 24px 14px; }

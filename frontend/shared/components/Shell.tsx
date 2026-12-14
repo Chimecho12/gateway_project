@@ -47,7 +47,7 @@ export function Shell({ title, nav, current, children }: { title: string; nav: N
           <svg width="21" height="24" viewBox="0 0 20 24" aria-hidden="true">
             <path fill="currentColor" fillRule="evenodd" d="M10 1 1 5v6c0 6 4 10 9 12 5-2 9-6 9-12V5zm0 4v14c3-2 5-4 5-8V7z" />
           </svg>
-          CUSTODY <span>N2SF</span>
+          CUSTODY
         </div>
         <h1>{title}</h1>
         <div className="shell-auth">

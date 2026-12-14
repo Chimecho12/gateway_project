@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>CUSTODY N2SF · 하이브리드 AI 게이트웨이 통합 관제</title>
+  <title>CUSTODY · 하이브리드 AI 게이트웨이 통합 관제</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js" defer></script>
 </head>
@@ -15,7 +15,7 @@
         <path d="M12 2L4 5.6v5.7c0 5.1 3.4 9.8 8 11.2 4.6-1.4 8-6.1 8-11.2V5.6L12 2z" fill="#0f172a"/>
         <path d="M12 6.2L7.5 8.3v3.3c0 2.9 1.9 5.6 4.5 6.6V6.2z" fill="#ffffff"/>
       </svg>
-      <strong>CUSTODY N2SF</strong>
+      <strong>CUSTODY</strong>
     </div>
 
     <div class="tb-right">
@@ -446,44 +446,46 @@
           <div class="kpi-cell"><div class="kpi-top"><span>관리자 기록 무결성</span><i id="gwAuditDot" class="sdot sdot-green"></i></div><strong id="gwAuditCount">—</strong><small id="gwAuditSub">—</small></div>
         </div>
 
-        <div class="split-2">
-          <div class="flat-section">
-            <div class="sec-head"><h2>요청별 판정 기록</h2></div>
-            <div class="tbl-scroll">
-              <table>
-                <thead><tr><th>시각</th><th>요청 참조</th><th>등급</th><th>목적지·경로</th><th>판정·코드</th></tr></thead>
-                <tbody id="gwRecords"><tr><td colspan="5" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
-              </table>
+        <!-- 두 열의 아래 끝을 맞춘다. 늘어나는 목록(판정 기록·관리자 이력)이 남는 높이를 받는다 -->
+        <div class="col-grid fill">
+          <div class="col-stack">
+            <div class="flat-section grow">
+              <div class="sec-head"><h2>요청별 판정 기록</h2></div>
+              <div class="tbl-scroll">
+                <table>
+                  <thead><tr><th>시각</th><th>요청 참조</th><th>등급</th><th>목적지·경로</th><th>판정·코드</th></tr></thead>
+                  <tbody id="gwRecords"><tr><td colspan="5" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
+            </div>
+            <div class="flat-section">
+              <div class="sec-head"><h2>단말 상태와 방화벽 규칙</h2></div>
+              <div class="tbl-scroll">
+                <table>
+                  <thead><tr><th>단말 참조</th><th>상태</th><th>집행기</th><th>프로필</th><th>규칙</th><th>경과(s)</th></tr></thead>
+                  <tbody id="gwTerminals"><tr><td colspan="6" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
             </div>
           </div>
-          <div class="flat-section">
-            <div class="sec-head"><h2>단말 상태와 방화벽 규칙</h2></div>
-            <div class="tbl-scroll">
-              <table>
-                <thead><tr><th>단말 참조</th><th>상태</th><th>집행기</th><th>프로필</th><th>규칙</th><th>경과(s)</th></tr></thead>
-                <tbody id="gwTerminals"><tr><td colspan="6" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
-              </table>
+          <div class="col-stack">
+            <div class="flat-section">
+              <div class="sec-head"><h2>경로별 감시 규칙</h2></div>
+              <div class="tbl-scroll">
+                <table>
+                  <thead><tr><th>규칙</th><th>감시 대상</th><th>발동</th><th>상태</th></tr></thead>
+                  <tbody id="gwPathRules"><tr><td colspan="4" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
             </div>
-          </div>
-        </div>
-
-        <div class="split-2">
-          <div class="flat-section">
-            <div class="sec-head"><h2>경로별 감시 규칙</h2></div>
-            <div class="tbl-scroll">
-              <table>
-                <thead><tr><th>규칙</th><th>감시 대상</th><th>발동</th><th>상태</th></tr></thead>
-                <tbody id="gwPathRules"><tr><td colspan="4" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
-              </table>
-            </div>
-          </div>
-          <div class="flat-section">
-            <div class="sec-head"><h2>관리자 작업 이력</h2></div>
-            <div class="tbl-scroll">
-              <table>
-                <thead><tr><th>시각</th><th>이벤트</th><th>관리자 참조</th><th>상세</th></tr></thead>
-                <tbody id="gwAuditRows"><tr><td colspan="4" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
-              </table>
+            <div class="flat-section grow">
+              <div class="sec-head"><h2>관리자 작업 이력</h2></div>
+              <div class="tbl-scroll">
+                <table>
+                  <thead><tr><th>시각</th><th>이벤트</th><th>관리자 참조</th><th>상세</th></tr></thead>
+                  <tbody id="gwAuditRows"><tr><td colspan="4" class="empty">관리자 인증 후 표시됩니다.</td></tr></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
@@ -495,6 +497,7 @@
         <div class="split-2">
           <div class="flat-section">
             <div class="sec-head"><h2>모델 성능 비교</h2><span id="evalSize">별도 평가 데이터</span></div>
+            <div id="evalLegend" class="chart-legend"></div>
             <div id="evalCompareChart" class="svg-wrap"></div>
             <p id="evalAucPill">결합 모델 평가 결과를 기다리고 있습니다.</p>
             <div class="cm-strip" id="evalConfusion"></div>
@@ -507,7 +510,7 @@
           </div>
         </div>
 
-        <div class="flat-section">
+        <div class="flat-section grow">
           <div class="sec-head"><h2>시나리오별 예상 동작</h2><span>설계 기준</span></div>
           <div class="tbl-scroll">
             <table>
@@ -544,6 +547,11 @@
           </div>
         </div>
 
+        <div class="flat-section grow">
+          <div class="sec-head"><h2>단말별 신뢰도 추이</h2><div id="termTrendLegend" class="chart-legend"></div></div>
+          <div id="termTrend" class="trend-box" role="img" aria-label="단말별 신뢰도 추이"></div>
+        </div>
+
         <div class="flat-section">
           <div class="sec-head"><h2>등급과 신뢰도에 따른 처리 기준</h2><code>선택한 요청에 적용된 규칙을 표시합니다.</code></div>
           <div class="tbl-scroll">
@@ -565,30 +573,42 @@
       <!-- ======================= TAB 5: 시스템 구성 · 헬스 ======================= -->
       <section id="envTab" class="tab-panel hidden">
         <div class="page-title"><h1>시스템 상태</h1></div>
-        <div class="split-2">
-          <div class="flat-section">
-            <div class="sec-head"><h2>서비스 연결 상태</h2><button id="refreshHealthBtn" class="btn-outline" type="button">다시 점검</button></div>
-            <ul id="healthList" class="clean-list"><li class="cl-row">점검 중...</li></ul>
+        <div class="col-grid">
+          <div class="col-stack">
+            <div class="flat-section grow">
+              <div class="sec-head"><h2>서비스 연결 상태</h2><button id="refreshHealthBtn" class="btn-outline" type="button">다시 점검</button></div>
+              <ul id="healthList" class="clean-list"><li class="cl-row">점검 중...</li></ul>
+            </div>
           </div>
-          <div class="flat-section">
-            <div class="sec-head"><h2>연결 정보</h2></div>
-                  <div class="rail-meta">
-        <div class="rm-row"><span>신뢰도 모델</span><code id="sideModel">확인 중</code></div>
-        <div class="rm-row"><span>네트워크 흐름</span><code id="sideFlow">확인 중</code></div>
-        <div class="rm-row"><span>단말 방화벽</span><code id="sideFw">확인 중</code></div>
-        <div class="rm-row"><span>관리자 인증</span><code id="sideAuth">미인증</code></div>
-        <div class="rm-row"><span>수신 방식</span><code id="sidebarMode">확인 중</code></div>
-      </div>
-
+          <div class="col-stack">
+            <div class="flat-section">
+              <div class="sec-head"><h2>연결 정보</h2></div>
+              <div class="rail-meta">
+                <div class="rm-row"><span>신뢰도 모델</span><code id="sideModel">확인 중</code></div>
+                <div class="rm-row"><span>네트워크 흐름</span><code id="sideFlow">확인 중</code></div>
+                <div class="rm-row"><span>단말 방화벽</span><code id="sideFw">확인 중</code></div>
+                <div class="rm-row"><span>관리자 인증</span><code id="sideAuth">미인증</code></div>
+                <div class="rm-row"><span>수신 방식</span><code id="sidebarMode">확인 중</code></div>
+              </div>
+            </div>
+            <div class="flat-section grow">
+              <div class="sec-head"><h2>관련 화면</h2></div>
+              <div class="link-strip">
+                <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener"><b>업무 단말</b><small>http://127.0.0.1:8090/</small></a>
+                <a href="/ui/admin/" target="_blank" rel="noopener"><b>관리 콘솔</b><small>/ui/admin/</small></a>
+                <a href="/ui/pathctl/#/live" target="_blank" rel="noopener"><b>경로 관제</b><small>/ui/pathctl/#/live</small></a>
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="flat-section">
-          <div class="sec-head"><h2>관련 화면</h2></div>
-          <div class="link-strip">
-            <a href="http://127.0.0.1:8090/" target="_blank" rel="noopener"><b>업무 단말</b><small>http://127.0.0.1:8090/</small></a>
-            <a href="/ui/admin/" target="_blank" rel="noopener"><b>관리 콘솔</b><small>/ui/admin/</small></a>
-            <a href="/ui/pathctl/#/live" target="_blank" rel="noopener"><b>경로 관제</b><small>/ui/pathctl/#/live</small></a>
+        <div class="flat-section grow">
+          <div class="sec-head"><h2>최근 이벤트</h2><span id="envEventCount"></span></div>
+          <div class="tbl-scroll fill-scroll">
+            <table>
+              <thead><tr><th>시각</th><th>이벤트</th><th>단말</th><th>요청</th><th>내용</th></tr></thead>
+              <tbody id="envEvents"><tr><td colspan="5" class="empty">아직 이벤트가 없습니다.</td></tr></tbody>
+            </table>
           </div>
         </div>
       </section>
