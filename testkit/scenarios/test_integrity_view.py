@@ -151,3 +151,20 @@ def test_python_test_mode_simulates_layers_and_audit_with_core_stage_names():
         assert all(e.get("simulated") for e in snap["events"] if e["type"].startswith("audit."))
     finally:
         rt.close()
+
+
+def test_python_test_mode_scenario_runs_every_listed_step():
+    from lab.tools import test_mode
+
+    rt = test_mode.TestModeRuntime(seed=False)
+    try:
+        rt.run_scenario(pause=0)
+        snap = rt.snapshot()
+        rows = [(d["terminal"], d["codes"]) for d in snap["decisions"]]
+        one, two = test_mode.DEFAULT_TERMINAL, test_mode.SECOND_TERMINAL
+        assert rows == [(one, []), (one, ["S-INT"]), (one, ["R-THR"]), (one, ["S-RST"]), (one, ["B-RSK"]), (one, ["B-RSK"]),
+                        (one, ["S-QRN"]), (one, ["B-TRN", "T-RES"]), (two, ["D-EVI"])]
+        assert snap["governance"]["quarantined"] == []
+        assert snap["governance"]["n2sf_guard"]["wanted_profile"] == "base"
+    finally:
+        rt.close()

@@ -32,6 +32,11 @@ from lab.tools.test_mode_answer import MOCK_MODEL, MODEL_TAGS, AnalysisStore, Mo
 ROOT = Path(__file__).resolve().parents[2]
 UI_DIR = ROOT / "lab" / "services" / "sdpn_ui"
 DEFAULT_TERMINAL = "a1b2c3d4e5f6"
+# 응답 실패(T-RES·D-EVI) 한 번이면 그 단말의 신뢰도가 θ1 아래로 내려가 다음 외부 요청은 내부 AI 로 전환된다.
+# 그래서 서명과 다른 응답(D-EVI) 모의 사례는 두 번째 단말이 보낸다
+SECOND_TERMINAL = "b7c8d9e0f1a2"
+# 분할 시연의 '시연 순서' 9항목(프롬프트 주입은 두 번). 데스크톱 test_mode.rs 의 SCENARIO 와 같다
+SCENARIO_STEPS = ("ext", "sint", "rthr", "rst", "brsk", "brsk", "qrn", "rel", "tres", "evi")
 TOKEN_ADMIN_A = "testmode.jwt.admin-author.n2sf-admin.sigA"
 TOKEN_ADMIN_B = "testmode.jwt.admin-approver.n2sf-admin.sigB"
 
@@ -461,7 +466,14 @@ class TestModeRuntime:
             self.gov("admin-author@test-mode", "request_resume", DEFAULT_TERMINAL)
             return self.gov("admin-approver@test-mode", "approve_resume", DEFAULT_TERMINAL)
         grade, req, text, kind = mapping.get(step, mapping["ext"])
-        return self.submit(DEFAULT_TERMINAL, grade, req, text, kind=kind)
+        return self.submit(SECOND_TERMINAL if step == "evi" else DEFAULT_TERMINAL, grade, req, text, kind=kind)
+
+    def run_scenario(self, pause: float = 0.95) -> None:
+        self.gov("scenario@test-mode", "reset", None)
+        for i, step in enumerate(SCENARIO_STEPS):
+            if i:
+                time.sleep(pause)
+            self.run_step(step)
 
     def start_scenario_async(self) -> bool:
         with self._lock:
@@ -471,10 +483,7 @@ class TestModeRuntime:
 
         def _worker() -> None:
             try:
-                self.gov("scenario@test-mode", "reset", None)
-                for step in ("ext", "sint", "rthr", "rst", "brsk", "brsk", "qrn"):
-                    self.run_step(step)
-                    time.sleep(0.95)
+                self.run_scenario()
             finally:
                 with self._lock:
                     self._scenario_running = False

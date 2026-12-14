@@ -48,6 +48,9 @@ const S_TERMS: [&str; 7] = ["비공개", "내부검토", "내부 검토", "개�
 const THETA_1: f64 = 0.7;
 const THETA_2: f64 = 0.4;
 const DEFAULT_TERMINAL: &str = "TERM-LAB-001";
+// 응답 실패(T-RES·D-EVI) 한 번이면 그 단말의 신뢰도가 θ1 아래로 내려가 다음 외부 요청은 내부 AI 로 전환된다.
+// 그래서 서명과 다른 응답(D-EVI) 모의 사례는 두 번째 단말이 보낸다
+const SECOND_TERMINAL: &str = "TERM-LAB-002";
 
 const TOKEN_ADMIN_A: &str = "testmode.jwt.admin-author.n2sf-admin.sigA";
 const TOKEN_ADMIN_B: &str = "testmode.jwt.admin-approver.n2sf-admin.sigB";
@@ -2287,7 +2290,7 @@ fn execute_named_step(state: &Arc<Mutex<TestState>>, step: &str) -> Value {
             Some("tamper_response"),
         ),
         "evi" => st.process_request(
-            DEFAULT_TERMINAL,
+            SECOND_TERMINAL,
             "O",
             "ext",
             "노드 서명과 다른 응답(C07 · D-EVI) 시뮬레이션",
@@ -2325,35 +2328,46 @@ fn execute_named_step(state: &Arc<Mutex<TestState>>, step: &str) -> Value {
     }
 }
 
+// 분할 시연의 '시연 순서' 9항목을 차례로 실행한다(프롬프트 주입은 두 번). 단계 이름은 launcher.js 의 data-sc 와 같다
+const SCENARIO: [(&str, &str, u64); 10] = [
+    ("ext", "1단계: O 등급 정상 질의 → 외부 AI (OHTTP · 확인서 · 처리 증거 6/6, 모의)", 900),
+    ("sint", "2단계: S 등급 내부 문서 → D-2001 상한 초과로 내부 AI 자동 전환(S-INT)", 1150),
+    ("rthr", "3단계: 외부 AI 응답 오염 탐지(R-THR) → 전달 차단 + ML 신뢰도 하향", 1250),
+    ("rst", "4단계: TS < θ1(0.70) 도달 → O 등급 외부 차단, 내부 AI(Restrict · S-RST) 전환", 1250),
+    ("brsk", "5-1단계: 프롬프트 주입 시도 #1 → 게이트웨이 결정적 차단(B-RSK)", 1150),
+    ("brsk", "5-2단계: 프롬프트 주입 시도 #2 → B-RSK 누적, TS < θ2(0.40) + q(u)=1 충족", 1200),
+    ("qrn", "6단계: 격리 판정(S-QRN) → core 경로 차단 + n2sf_guard 방화벽(TP-ISO-1) 잠금", 1300),
+    ("rel", "7단계: 관리자 A 해제 요청 → 관리자 B 승인(2인 승인) → 격리 해제, n2sf_guard base(TP-LAB-1) 복구", 1300),
+    ("tres", "8단계: 중계 구간 응답 캡슐 변조(T-RES, 모의) → 전송 검사에서 차단", 1250),
+    ("evi", "9단계: 두 번째 단말 · 노드 서명과 다른 응답(D-EVI, 모의) → 처리 증거 대조에서 차단", 0),
+];
+
 fn run_scenario_sequence(state: Arc<Mutex<TestState>>, app: Option<AppHandle>) {
     let emit = |msg: &str| {
         if let Some(a) = &app {
             let _ = a.emit("task-log", msg.to_string());
         }
     };
-    emit("[테스트 모드] 기존 상태 초기화 후 7단계 공격·방어 시연 시나리오를 시작합니다.");
-    {
-        let mut st = state.lock().unwrap();
-        st.reset("scenario@test-mode");
-    }
-    let plan: [(&str, &str, u64); 7] = [
-        ("ext", "1단계: O 등급 정상 질의 → 외부 AI (OHTTP · 확인서 · 처리 증거 6/6, 모의)", 900),
-        ("sint", "2단계: S 등급 내부 문서 → D-2001 상한 초과로 내부 AI 자동 전환(S-INT)", 1150),
-        ("rthr", "3단계: 외부 AI 응답 오염 탐지(R-THR) → 전달 차단 + ML 신뢰도 하향", 1250),
-        ("rst", "4단계: TS < θ1(0.70) 도달 → O 등급 외부 차단, 내부 AI(Restrict · S-RST) 전환", 1250),
-        ("brsk", "5-1단계: 프롬프트 주입 시도 #1 → 게이트웨이 결정적 차단(B-RSK)", 1150),
-        ("brsk", "5-2단계: 프롬프트 주입 시도 #2 → B-RSK 누적, TS < θ2(0.40) + q(u)=1 충족", 1200),
-        ("qrn", "6단계: 격리 판정(S-QRN) → core 경로 차단 + n2sf_guard 방화벽(TP-ISO-1) 잠금", 1100),
-    ];
-    for (step, desc, wait_ms) in plan {
+    play_scenario(&state, &emit, &|ms| thread::sleep(Duration::from_millis(ms)));
+}
+
+fn play_scenario(state: &Arc<Mutex<TestState>>, emit: &dyn Fn(&str), wait: &dyn Fn(u64)) {
+    emit("[테스트 모드] 기존 상태 초기화 후 9단계 공격·방어 시연 시나리오를 시작합니다.");
+    state.lock().unwrap().reset("scenario@test-mode");
+    for (step, desc, wait_ms) in SCENARIO {
         emit(desc);
-        let res = execute_named_step(&state, step);
-        let dec = res["decision"]["decision"].as_str().unwrap_or("-");
-        let ts = res["decision"]["trust_after"].as_f64().unwrap_or(0.0);
-        emit(&format!("  ↳ 판정={dec} · 갱신 TS={ts:.2}"));
-        thread::sleep(Duration::from_millis(wait_ms));
+        let res = execute_named_step(state, step);
+        let line = match res["decision"]["decision"].as_str() {
+            Some(dec) => format!("  ↳ 판정={dec} · 갱신 TS={:.2}", res["decision"]["trust_after"].as_f64().unwrap_or(0.0)),
+            None if res["ok"] == true => "  ↳ 격리 해제 · n2sf_guard base(TP-LAB-1)".to_string(),
+            None => format!("  ↳ 실패: {}", res["message"].as_str().unwrap_or("-")),
+        };
+        emit(&line);
+        if wait_ms > 0 {
+            wait(wait_ms);
+        }
     }
-    emit("7단계 준비 완료: 하단 'n2sf_guard · OIDC 2인 승인' 탭에서 관리자 A 해제 요청 → 관리자 B 승인을 시연하세요.");
+    emit("9단계 시연 시나리오를 마쳤습니다.");
 }
 
 fn ensure_server() -> Result<Arc<ServerHandle>, String> {
@@ -2768,5 +2782,38 @@ mod tests {
         assert_eq!(execute_named_step(&st, "tres")["decision"]["codes"], json!(["B-TRN", "T-RES"]));
         st.lock().unwrap().reset("t");
         assert_eq!(execute_named_step(&st, "evi")["decision"]["codes"], json!(["D-EVI"]));
+    }
+
+    #[test]
+    fn scenario_runs_every_listed_step() {
+        let st = Arc::new(Mutex::new(TestState::new(0)));
+        let log = Mutex::new(Vec::<String>::new());
+        play_scenario(&st, &|m| log.lock().unwrap().push(m.to_string()), &|_| {});
+        let snap = st.lock().unwrap().snapshot(0);
+        let rows: Vec<(String, Value)> = snap["decisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|d| (d["terminal"].as_str().unwrap_or("").to_string(), d["codes"].clone()))
+            .collect();
+        let expect = [
+            (DEFAULT_TERMINAL, json!([])),
+            (DEFAULT_TERMINAL, json!(["S-INT"])),
+            (DEFAULT_TERMINAL, json!(["R-THR"])),
+            (DEFAULT_TERMINAL, json!(["S-RST"])),
+            (DEFAULT_TERMINAL, json!(["B-RSK"])),
+            (DEFAULT_TERMINAL, json!(["B-RSK"])),
+            (DEFAULT_TERMINAL, json!(["S-QRN"])),
+            (DEFAULT_TERMINAL, json!(["B-TRN", "T-RES"])),
+            (SECOND_TERMINAL, json!(["D-EVI"])),
+        ];
+        let expect: Vec<(String, Value)> = expect.into_iter().map(|(t, c)| (t.to_string(), c)).collect();
+        assert_eq!(rows, expect);
+        // 격리는 2인 승인으로 풀렸고 방화벽은 기본 정책으로 돌아왔다
+        assert_eq!(snap["governance"]["quarantined"], json!([]));
+        assert_eq!(snap["governance"]["n2sf_guard"]["wanted_profile"], "base");
+        let log = log.into_inner().unwrap();
+        assert!(log.iter().any(|l| l.contains("격리 해제")));
+        assert!(!log.iter().any(|l| l.contains("실패:")));
     }
 }

@@ -307,11 +307,18 @@
   function render(data, origin) {
     const host = splitPane();
     if (!host) return;
-    close(false);
-    panel = el("div", "ia-wrap");
-    panel.setAttribute("role", "dialog");
-    panel.setAttribute("aria-label", "응답 무결성 분석");
-    const card = el("div", "ia-card");
+    // 같은 요청을 다시 읽으면(사후 감사 결과 대기) 열린 창의 내용만 바꾼다. 창을 새로 띄우면 여러 번 뜨는 것처럼 보인다
+    const same = panel && panel.dataset.req === str(data.req_id, 64);
+    const keep = same ? panel.querySelector(".ia-body")?.scrollTop || 0 : 0;
+    if (!same) {
+      close(false);
+      panel = el("div", "ia-wrap");
+      panel.setAttribute("role", "dialog");
+      panel.setAttribute("aria-label", "응답 무결성 분석");
+      panel.dataset.req = str(data.req_id, 64);
+      panel.addEventListener("click", (e) => { if (e.target === panel) close(true); });
+    }
+    const card = el("div", same ? "ia-card ia-still" : "ia-card");
     const head = el("header", "ia-head");
     const title = el("div", "ia-title");
     title.append(el("b", "", "응답 무결성 분석"), el("span", "ia-req", str(data.req_id, 40)));
@@ -334,9 +341,9 @@
     const body = el("div", "ia-body");
     [renderHops(data), renderTexts(data), renderDiff(data), renderVerify(data), renderDeepProve(data)].forEach((n) => n && body.append(n));
     card.append(head, body);
-    panel.append(card);
-    panel.addEventListener("click", (e) => { if (e.target === panel) close(true); });
-    document.body.append(panel);
+    panel.replaceChildren(card);
+    if (same) body.scrollTop = keep;
+    else document.body.append(panel);
     place();
     const btn = $("openIntegrity");
     if (btn) btn.hidden = false;

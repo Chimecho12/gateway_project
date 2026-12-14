@@ -666,7 +666,7 @@ function Terminal({ panel, info, infoError, loadInfo, endSession }: TerminalProp
     <div className="tu tu-standalone" data-logged-in={sessionOk}>
       {previewDialog}
       <header className="tu-head">
-        <div className="tu-brand">CUSTODY <span>N2SF</span></div>
+        <div className="tu-brand">CUSTODY</div>
         <h1>업무 단말</h1>
         <span className="tu-meta">단말 {info?.terminal ?? "-"}</span>
         {testIssuer ? (

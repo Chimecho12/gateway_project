@@ -52,11 +52,28 @@ test("같은 요청은 한 번만 열고 사용자가 다시 열거나 로그아
   await tick();
   assert.deepEqual(s.shown, [id, id]);
   s.select(null);
-  await s.poll();
+  for (let i = 0; i < 3; i++) await s.poll();
   assert.equal(s.button.hidden, true);
   s.button.click();
   await tick();
   assert.equal(s.shown.length, 2);
+});
+
+test("단말 조회가 한두 번 비어도 같은 요청의 창을 닫았다가 다시 띄우지 않는다", async () => {
+  const s = setup();
+  s.set(true);
+  await tick();
+  await s.poll();
+  assert.deepEqual(s.shown, [id]);
+  for (let round = 0; round < 3; round++) {
+    s.select(null);
+    await s.poll();
+    await s.poll();
+    s.select(id);
+    await s.poll();
+  }
+  assert.deepEqual(s.shown, [id]);
+  assert.equal(s.button.hidden, false);
 });
 
 test("관리망 조회 중 다른 질의를 선택하면 이전 판정이 늦게 도착해도 열지 않는다", async () => {
